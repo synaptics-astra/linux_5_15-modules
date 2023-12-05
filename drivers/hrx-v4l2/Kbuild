@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-2.0
+# Copyright 2021 Synaptics Incorporated
+
+#
+# kernel module: hrx-v4l2.ko
+#
+
+AVIO_ABS_PATH := $(srctree)/drivers/soc/berlin/modules/avio
+AVIO_INC_PATH := -I$(AVIO_ABS_PATH)/include
+ifeq ($(CONFIG_AVIO_DOLPHIN),y)
+AVIO_INC_PATH += -I$(AVIO_ABS_PATH)/fw_inc/dolphin
+endif
+ifeq ($(CONFIG_AVIO_DOLPHIN_A0),y)
+AVIO_INC_PATH += -I$(AVIO_ABS_PATH)/fw_inc/dolphin_a0
+endif
+AVIO_INC_PATH += -I$(AVIO_ABS_PATH)/common
+AVIO_INC_PATH += -I$(AVIO_ABS_PATH)/dhub/include
+AVIO_INC_PATH += -I$(AVIO_ABS_PATH)/dhub
+AVIO_INC_PATH += -I$(AVIO_ABS_PATH)
+
+MSGQ_INC_PATH := -I$(srctree)/drivers/soc/berlin/modules/msgQ
+EXTERN_INC_PATH := $(MSGQ_INC_PATH)
+
+EXTERN_INC_PATH += -I$(srctree)/drivers/soc/berlin/modules/shm
+EXTERN_INC_PATH += -I$(srctree)/drivers/soc/berlin/modules/berlin_inc
+
+VPP_ABS_PATH := $(srctree)/drivers/soc/berlin/modules/vpp
+VPP_INC_PATH += -I$(VPP_ABS_PATH)/include
+
+HEADER_PATH +=  $(AVIO_INC_PATH)    \
+				$(EXTERN_INC_PATH)  \
+				$(VPP_INC_PATH)	\
+
+ccflags-y += $(HEADER_PATH)
+ccflags-y += -Werror
+CFLAGS_REMOVE_hrx-drv.o += -mgeneral-regs-only
+
+obj-m += hrx-v4l2.o
+hrx-v4l2-y := hrx-drv.o hrx-video.o hrx-edid.o
+hrx-v4l2-y += hrx-reg.o hrx-phy.o hrx-hdmi.o hrx-vip.o
+hrx-v4l2-y += hrx-vip-framequeue.o hrx-vip-bcmbuf.o
+hrx-v4l2-y += hrx-isr.o hrx-vip-isr.o hrx-dmaheap.o
+hrx-v4l2-y += hrx-vip-scl.o
