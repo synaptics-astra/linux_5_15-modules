@@ -7,6 +7,7 @@
 #include "hrx-vip-scl.h"
 #include "hrx-video.h"
 #include "hrx-vip.h"
+#include "hrx-aip.h"
 #include "hrx-dmaheap.h"
 
 #define VIP_DHUB_BURST_OPT (256)
@@ -56,7 +57,7 @@ void vip_disable_vsync_intr(struct syna_hrx_v4l2_dev *hrx_dev)
 
 static int vip_set_dhub_ch_config(struct syna_hrx_v4l2_dev *hrx_dev, int dmaId, u8 uchInverseScanMode, s32 mtuByte)
 {
-	HDL_dhub *dhub = hrx_dev->dhub;
+	HDL_dhub *dhub = hrx_dev->dhub_vpp;
 	u32 RegAddr;
 	T32dHubChannel_CFG cfg, hCfg;
 
@@ -135,7 +136,7 @@ u32 vip_dhub_cfg_2nd_dma(struct syna_hrx_v4l2_dev *hrx_dev, VIP_DHUB_CFG_2NDDMA_
 {
 	s32 burst = 0, step1 = 0, size1 = 0, step2 = 0, size2 = 0;
 	s32 mtu = 0;
-	u32 RetVal;
+	u32 RetVal =0;
 	u32 addr;
 
 	if (!(pstCfg2NDDMAParam->width & (VIP_DHUB_BURST_OPT-1))) {
@@ -708,7 +709,7 @@ static int vip_watcher_task(void *param)
 			prev_vcount_vip_tg = vcount_vip_tg;
 		else {
 			if ((hrx_dev->hdmi_state == HDMI_STATE_POWER_ON) && (hrx_dev->hrx_v4l2_state == HRX_V4L2_STREAMING_ON)) {
-				dev_info(hrx_dev->dev, "Restarting vip\n");
+				dev_dbg(hrx_dev->dev, "Restarting vip\n");
 				vip_stop(hrx_dev);
 				vip_start(hrx_dev);
 			}

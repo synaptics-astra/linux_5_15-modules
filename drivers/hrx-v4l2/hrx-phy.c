@@ -395,6 +395,12 @@ bool has_clock(struct syna_hrx_v4l2_dev *hrx_dev)
 	return clock_status;
 }
 
+bool has_audio_clock(struct syna_hrx_v4l2_dev *hrx_dev)
+{
+	return !(hrx_reg_read(hrx_dev, HDMI_CMU_STATUS) &
+			HDMI_CMU_STATUS_AUDIO_CK_OFF);
+}
+
 bool is_scrambled(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	return hrx_reg_read(hrx_dev, HDMI_SCDC_REGBANK_STATUS1) &

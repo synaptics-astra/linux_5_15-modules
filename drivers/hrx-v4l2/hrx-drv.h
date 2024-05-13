@@ -31,6 +31,8 @@
 #include "hal_dhub_wrap.h"
 #include "drv_msg.h"
 #include "vpp_mem.h"
+#include "shm.h"
+#include "hdmi_in_if.h"
 
 #include "hdmirx.h"
 #include "hdmirxpipe.h"
@@ -40,6 +42,9 @@
 #include "hrx-vip-bcmbuf.h"
 #include "hrx-vip-framequeue.h"
 
+#include "hrx-aip-buffer.h"
+#include "hrx-aip-fifo-cmd.h"
+
 #define STEPWISE_SUPPORT
 
 /* HRX queue commands */
@@ -47,9 +52,7 @@ typedef enum HRX_CMD_ID_T {
 	HRX_CMD_HANDLE_5V = 0x00,
 	HRX_CMD_PACKET_CHANGE,
 	HRX_CMD_CLOCK_CHANGE,
-#ifdef HRX_AUDIO_SUPPORT
 	HRX_CMD_AUDIO_CHANGE,
-#endif
 	HRX_CMD_MAX
 } HRX_CMD_ID;
 
@@ -87,6 +90,12 @@ typedef enum hrx_v4l2_state_t {
 	HRX_V4L2_STREAMING_ON,
 	HRX_V4L2_STREAMING_OFF,
 } hrx_v4l2_state;
+
+typedef enum hrx_alsa_state_t {
+	HRX_ALSA_NO_INIT = 0,
+	HRX_ALSA_STREAMING_ON,
+	HRX_ALSA_STREAMING_OFF,
+} hrx_alsa_state;
 
 typedef enum {
 	HRX_POL_POSITIVE = 0,
@@ -283,7 +292,7 @@ typedef struct tag_hrx_app_timing_param {
 	u16						HActive;
 	u16						HFrontPorch;
 	u8						HSyncWidth;
-	u16 					DACHFrontPorch;
+	u16						DACHFrontPorch;
 	u16						DACHSyncWidth;
 	hrx_mw_signal_polarity	HSyncPol;
 	u16						VTotal;
@@ -479,6 +488,28 @@ typedef struct tag_hrx_auto_detect_vid_params {
 	hrx_hdr_infoframe				hdmiHDRIF;
 } hrx_auto_detect_video_params;
 
+typedef struct tag_hrx_auto_detect_aud_params {
+	unsigned int	N;
+	unsigned int	CTS;
+	unsigned int	SampFreq;
+	unsigned int	rx_tmdsfreq;
+	unsigned int	NumOfChannels;
+	unsigned int	SampleSize;
+	bool			IsLinearPCM;
+	bool			IsHBR;
+} hrx_auto_detect_audio_params, *phrx_auto_detect_audio_params;
+
+enum dw_earctx_audio_format {
+	EARCTX_AUDIO_FORMAT_ASP = 0,
+	EARCTX_AUDIO_FORMAT_OBA = 1,
+	EARCTX_AUDIO_FORMAT_DTS = 2,
+	EARCTX_AUDIO_FORMAT_HBR = 3,
+	EARCTX_AUDIO_FORMAT_MSA = 4,
+	EARCTX_AUDIO_FORMAT_OBMSA = 5,
+	EARCTX_AUDIO_FORMAT_3D = 6,
+	EARCTX_AUDIO_FORMAT_3D_OBA = 7,
+};
+
 // To provide range to Vt and Ht
 #define VTOT_TOLARANCE_VAL	5
 #define HTOT_TOLARANCE_VAL	15
@@ -498,6 +529,9 @@ typedef struct tag_hrx_auto_detect_vid_params {
 #define VID_RES_ID_START	HRX_SD_720X480I_59_94HZ
 #define VID_RES_ID_END		HRX_HD_3840X2160P_50HZ
 #define VID_TOTAL_RES_IDS	(VID_RES_ID_END - VID_RES_ID_START + 1)
+
+extern resource_size_t hrx_base_glbl;
+extern struct platform_device *pdev_glbl;
 
 typedef struct hdmi_rx_drv_t {
 // fill it with driver priv information
@@ -526,17 +560,26 @@ struct syna_hrx_v4l2_dev {
 	struct video_device		*vdev;
 	struct v4l2_m2m_dev		*m2m_dev;
 	struct mutex			mutex;
-	struct list_head 		queued_bufs;
-	spinlock_t 				queued_lock;
+	struct list_head		queued_bufs;
+	spinlock_t				queued_lock;
+	spinlock_t				aip_spinlock;
 
 	struct semaphore vip_sem;
 	struct semaphore hrx_sem;
+	struct semaphore aip_sem;
+	struct semaphore aip_main_sem;
+
 	AMPMsgQ_t vip_msg_queue;
 	AMPMsgQ_t hrx_msg_queue;
+	AMPMsgQ_t aip_msg_queue;
+	AMPMsgQ_t aip_main_msg_queue;
 
 	struct task_struct *hrx_isr_task;
 	struct task_struct *vip_isr_task;
 	struct task_struct *vip_watcher_task;
+	struct task_struct *aip_isr_task;
+	struct task_struct *aip_main_task;
+	struct task_struct *aip_watcher_task;
 
 	/* Interrupts */
 	u32 otg_intr;
@@ -547,6 +590,7 @@ struct syna_hrx_v4l2_dev {
 	u32 mic3_intr;
 
 	HDL_dhub *dhub;
+	HDL_dhub *dhub_vpp;
 
 	/* Status */
 	bool regbank_ready;
@@ -601,6 +645,8 @@ struct syna_hrx_v4l2_dev {
 	s32 vbi_dmaWID;	// VIP ancillary packet write client DMA channel ID
 
 	VPP_MEM_LIST *mem_list;
+	VPP_MEM_LIST *aip_mem_list;
+
 
 	//We need 2 buffers: prepare one while waiting for HW to execute one
 	BCMBUF vbi_bcm_buf[2];
@@ -695,13 +741,70 @@ struct syna_hrx_v4l2_dev {
 	u8	spd_info[30];
 	bool Is14EdidLoaded;
 	u32 gpio_hpd;
-};
 
+	u32 cts;
+	int sample_freq_source;
+	bool audio_locked;
+	unsigned int audio_sf;
+	hrx_auto_detect_audio_params audio_params;
+	bool audFifoDis;
+	int audErrCnt;
+	struct semaphore aip_main_task_sem;
+	struct semaphore aip_freeze_sem;
+	AIP_BUFFER aip_buf;
+	AIP_FIFO aip_fifo;
+
+	int nDmaChunkSize;
+	ENUM_AIP_SOURCE_TYPE eSourceType;
+
+	int nCmdSeqId;
+	int nCmdResult;
+
+	AIP_OBJ_STATUS aip_status;
+	AIP_SIGNAL_STATUS eSignalStatus;
+	AIP_SIGNAL_STATUS ePreSignalStatus;
+	int nInputThres;
+	ENUM_AIP_MONO_MODE eMonoMode;  /**< mono mode, only valid when input is stereo */
+	unsigned int nMode;
+
+	// For Freeze
+	bool bFreeze;
+	bool bInitTimeUpdated;
+
+	AIP_TIME_STAMP sInitTime;
+	AIP_TIME_STAMP sCurrentTime;
+
+	bool bSourceTypeUpdated;
+	int aip_i2s_pair;
+	struct shm_client *client;
+	struct aip_shm shm;
+	hrx_alsa_state hrx_alsa_state;
+
+	aip_frame_alloc_cb pFrameAllocCB;
+	aip_frame_free_cb pFrameFreeCB;
+	aip_event_cb pEventCB;
+	void *pFrameAllocCtx;
+	void *pFrameFreeCtx;
+	void *pEventCtx;
+	AIP_ALSA_CMD_DATA in_data;
+	bool aip_hold_enable;
+
+};
 
 int hrx_isr_state_update(struct syna_hrx_v4l2_dev *hrx_dev, MV_CC_MSG_t msg);
 void hrx_intr_reset(struct syna_hrx_v4l2_dev *hrx_dev);
 bool hrx_is_hdmi2(struct syna_hrx_v4l2_dev *hrx_dev);
 int hrx_get_tg_params(struct syna_hrx_v4l2_dev *hrx_dev, VIP_TG_PARAMS *pParams);
+
+int syna_hrx_audio_init(struct syna_hrx_v4l2_dev *hrx_dev);
+void syna_hrx_audio_exit(struct syna_hrx_v4l2_dev *hrx_dev);
+
+int hrx_get_aud_err(struct syna_hrx_v4l2_dev *hrx_dev, u32 *pAudErr);
+int hrx_toggle_hpd(struct syna_hrx_v4l2_dev *hrx_dev, bool hpd);
+bool hrx_is_5v_connected(struct syna_hrx_v4l2_dev *hrx_dev);
+int aip_alsa_get_hrx_status(ENUM_HRX_STATUS *hrx_status);
+
+extern int aip_alsa_set_ops(const struct alsa_aip_ops *ptr);
 
 #define HRX_ISR_MSGQ_SIZE						128
 #define MEMMAP_AVIO_REG_BASE					0xF7400000

@@ -305,7 +305,7 @@ int bcmbuf_DHUB_CFGQ_Commit(HDL_dhub2d *pDhubHandle,
 	} else {
 		u32 bcmFlush;
 
-		pr_info("hrx: BCM_SCHED_Q5 status: %d, flushing\n", status);
+		pr_debug("hrx: BCM_SCHED_Q5 status: %d, flushing\n", status);
 		bcmFlush = 1 << 5;
 		glb_reg_write(BCM_REG_BASE + RA_AVIO_BCM_FLUSH, bcmFlush);
 		msleep_interruptible(2);

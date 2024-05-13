@@ -16,6 +16,7 @@ endif
 AVIO_INC_PATH += -I$(AVIO_ABS_PATH)/common
 AVIO_INC_PATH += -I$(AVIO_ABS_PATH)/dhub/include
 AVIO_INC_PATH += -I$(AVIO_ABS_PATH)/dhub
+AVIO_INC_PATH += -I$(AVIO_ABS_PATH)/aio/
 AVIO_INC_PATH += -I$(AVIO_ABS_PATH)
 
 MSGQ_INC_PATH := -I$(srctree)/drivers/soc/berlin/modules/msgQ
@@ -27,12 +28,16 @@ EXTERN_INC_PATH += -I$(srctree)/drivers/soc/berlin/modules/berlin_inc
 VPP_ABS_PATH := $(srctree)/drivers/soc/berlin/modules/vpp
 VPP_INC_PATH += -I$(VPP_ABS_PATH)/include
 
+ALSA_ABS_PATH := $(srctree)/sound/soc/syna
+ALSA_INC_PATH += -I$(ALSA_ABS_PATH)/inc
+
 HEADER_PATH +=  $(AVIO_INC_PATH)    \
 				$(EXTERN_INC_PATH)  \
 				$(VPP_INC_PATH)	\
+				$(ALSA_INC_PATH) \
 
 ccflags-y += $(HEADER_PATH)
-ccflags-y += -Werror
+ccflags-y += -Werror -flarge-source-files
 CFLAGS_REMOVE_hrx-drv.o += -mgeneral-regs-only
 
 obj-m += hrx-v4l2.o
@@ -41,3 +46,6 @@ hrx-v4l2-y += hrx-reg.o hrx-phy.o hrx-hdmi.o hrx-vip.o
 hrx-v4l2-y += hrx-vip-framequeue.o hrx-vip-bcmbuf.o
 hrx-v4l2-y += hrx-isr.o hrx-vip-isr.o hrx-dmaheap.o
 hrx-v4l2-y += hrx-vip-scl.o
+hrx-v4l2-y += hrx-audio.o hrx-aip.o hrx-aip-buffer.o
+hrx-v4l2-y += hrx-aip-fifo-cmd.o hrx-aip-isr.o
+hrx-v4l2-y += hrx-aip-hal.o hrx-aip-i2s.o hrx-aip-alsa-if.o

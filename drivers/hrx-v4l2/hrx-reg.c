@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0
+/* Copyright 2017 Synopsys Inc. */
 /* Copyright 2021 Synaptics Incorporated */
 
 #include "hrx-reg.h"
+
+#include <linux/fs.h>
+#include <linux/uaccess.h>
+#include <linux/buffer_head.h>
+#include <linux/string.h>
+
 
 const VPP_REG_INFO vpp_hdrx_pipe_reg_table[] = {
 	{"FA_HDMIRX_PIPE_CTRL									", 0x0000},
@@ -290,6 +297,212 @@ const VPP_REG_INFO vpp_hdrx_pipe_reg_table[] = {
 	{"FA_HDMIRX_PIPE_EDR_HDMIRX_CFG3						", 0x03ec},
 };
 
+const AUD_REG_INFO aud_hdrx_reg_table[] = {
+#if 0
+	{"HDMI_AUDIO_FIFO_CONFIG			", 0x0460},
+	{"HDMI_AUDIO_FIFO_CONTROL			", 0x0464},
+	{"HDMI_AUDIO_FIFO_THR_PASS			", 0x0468},
+	{"HDMI_AUDIO_FIFO_THR				", 0x046C},
+	{"HDMI_AUDIO_FIFO_MUTE_THR			", 0x0470},
+	{"HDMI_AUDIO_FIFO_STATUS1			", 0x0474},
+	{"HDMI_AUDIO_FIFO_STATUS2			", 0x0478},
+
+/* id_audio_processor Registers */
+	{"HDMI_AUDIO_PROC_CONFIG0			", 0x0480},
+	{"HDMI_AUDIO_PROC_CONFIG1			", 0x0484},
+	{"HDMI_AUDIO_PROC_CONFIG2			", 0x0488},
+	{"HDMI_AUDIO_PROC_CONFIG3			", 0x048C},
+	{"HDMI_AUDIO_PROC_STATUS1			", 0x0490},
+	{"HDMI_AUDIO_PROC_STATUS2			", 0x0494},
+
+	{"HDMI_MAINUNIT_0_INT_STATUS      ", 0x5010},
+	{"HDMI_MAINUNIT_0_INT_MASK_N      ", 0x5014},
+	{"HDMI_MAINUNIT_0_INT_CLEAR       ", 0x5018},
+	{"HDMI_MAINUNIT_0_INT_FORCE       ", 0x501C},
+	{"HDMI_MAINUNIT_1_INT_STATUS      ", 0x5020},
+	{"HDMI_MAINUNIT_1_INT_MASK_N      ", 0x5024},
+	{"HDMI_MAINUNIT_1_INT_CLEAR       ", 0x5028},
+	{"HDMI_MAINUNIT_1_INT_FORCE       ", 0x502C},
+	{"HDMI_MAINUNIT_2_INT_STATUS      ", 0x5030},
+	{"HDMI_MAINUNIT_2_INT_MASK_N      ", 0x5034},
+	{"HDMI_MAINUNIT_2_INT_CLEAR       ", 0x5038},
+	{"HDMI_MAINUNIT_2_INT_FORCE       ", 0x503C},
+#endif
+/* id_avpunit_interrupt Registers */
+	{"HDMI_AVPUNIT_0_INT_STATUS       ", 0x5040},
+	{"HDMI_AVPUNIT_0_INT_MASK_N       ", 0x5044},
+	{"HDMI_AVPUNIT_0_INT_CLEAR        ", 0x5048},
+	{"HDMI_AVPUNIT_0_INT_FORCE        ", 0x504C},
+	{"HDMI_AVPUNIT_1_INT_STATUS       ", 0x5050},
+	{"HDMI_AVPUNIT_1_INT_MASK_N       ", 0x5054},
+	{"HDMI_AVPUNIT_1_INT_CLEAR        ", 0x5058},
+	{"HDMI_AVPUNIT_1_INT_FORCE        ", 0x505C},
+	{"HDMI_AVPUNIT_2_INT_MASK_N		  ", 0x5064},
+#if 0
+/* id_packet_interrupt Registers */
+	{"HDMI_PKT_0_INT_STATUS           ", 0x5080},
+	{"HDMI_PKT_0_INT_MASK_N           ", 0x5084},
+	{"HDMI_PKT_0_INT_CLEAR            ", 0x5088},
+	{"HDMI_PKT_0_INT_FORCE            ", 0x508C},
+	{"HDMI_PKT_1_INT_STATUS           ", 0x5090},
+	{"HDMI_PKT_1_INT_MASK_N           ", 0x5094},
+	{"HDMI_PKT_1_INT_CLEAR            ", 0x5098},
+	{"HDMI_PKT_1_INT_FORCE            ", 0x509C},
+
+/* id_scdc_interrupt Registers */
+	{"HDMI_SCDC_INT_STATUS            ", 0x50C0},
+	{"HDMI_SCDC_INT_MASK_N            ", 0x50C4},
+	{"HDMI_SCDC_INT_CLEAR             ", 0x50C8},
+	{"HDMI_SCDC_INT_FORCE             ", 0x50CC},
+
+/* id_hdcp_interrupt Registers */
+	{"HDMI_HDCP_INT_STATUS            ", 0x50D0},
+	{"HDMI_HDCP_INT_MASK_N            ", 0x50D4},
+	{"HDMI_HDCP_INT_CLEAR             ", 0x50D8},
+	{"HDMI_HDCP_INT_FORCE             ", 0x50DC},
+
+/* id_cec_interrupt Registers */
+	{"HDMI_CEC_INT_STATUS             ", 0x5100},
+	{"HDMI_CEC_INT_MASK_N             ", 0x5104},
+	{"HDMI_CEC_INT_CLEAR              ", 0x5108},
+	{"HDMI_CEC_INT_FORCE              ", 0x510C},
+
+	{"RA_HDMI_RX_WRAP_PHY_SRAM_CTRL			", 0x0024},
+	{"RA_HDMI_RX_WRAP_PHY_SRAM_CTRL_STATUS	", 0x0028},
+	{"RA_HDMI_RX_WRAP_HDMI_CONTROLLER_STATUS	", 0x000C},
+	{"HDMI_CORE_ID					", 0x0000},
+	{"HDMI_VER_NUMBER				", 0x0004},
+	{"HDMI_VER_TYPE					", 0x0008},
+	{"HDMI_CONFIG_REG				", 0x000C},
+	{"HDMI_CORE_TIMESTAMP_HHMM		", 0x0014},
+	{"HDMI_CORE_TIMESTAMP_MMDD		", 0x0018},
+	{"HDMI_CORE_TIMESTAMP_YYYY		", 0x001C},
+
+/* id_reset_manager Registers */
+	{"HDMI_GLOBAL_SWRESET_REQUEST	", 0x0020},
+	{"HDMI_GLOBAL_SWENABLE			", 0x0024},
+
+/* id_timer_base Registers */
+	{"HDMI_GLOBAL_TIMER_REF_BASE	", 0x0028},
+
+/* id_core Registers */
+	{"HDMI_CORE_CONFIG				", 0x0050},
+
+/* id_cmu Registers */
+	{"HDMI_CMU_CONFIG0				", 0x0060},
+	{"HDMI_CMU_CONFIG3				", 0x006C},
+	{"HDMI_CMU_CONFIG4				", 0x0070},
+	{"HDMI_CMU_STATUS				", 0x007C},
+	{"HDMI_CMU_AUDIO_COUNT			", 0x0080},
+	{"HDMI_CMU_TMDSQP_COUNT			", 0x0084},
+	{"HDMI_CMU_FRLCLK_FREQ			", 0x0098},
+	{"HDMI_CMU_MAIN_CONFIG			", 0x00BC},
+
+/* id_phy_logic Registers */
+	{"HDMI_PHY_CONFIG				", 0x00C0},
+	{"HDMI_PHY_STATUS				", 0x00C8},
+	{"HDMI_PHY_JTAG_CONFIG			", 0x00CC},
+	{"HDMI_PHY_JTAG_TAP_TCLK		", 0x00D0},
+	{"HDMI_PHY_JTAG_TAP_IN			", 0x00D4},
+	{"HDMI_PHY_JTAG_TAP_OUT			", 0x00D8},
+	{"HDMI_PHY_JTAG_ADDR			", 0x00DC},
+	{"HDMI_PHYCREG_CONFIG0			", 0x00E0},
+	{"HDMI_PHYCREG_CONFIG1			", 0x00E4},
+	{"HDMI_PHYCREG_CONFIG2			", 0x00E8},
+	{"HDMI_PHYCREG_CONTROL			", 0x00F0},
+	{"HDMI_PHYCREG_STATUS			", 0x00F4},
+	{"HDMI_I2C_SLAVE_CONFIG0		", 0x0160},
+	{"HDMI_I2C_SLAVE_CONFIG1		", 0x0164},
+
+/* id_snps_audio_pll Registers */
+	{"SNPS_AUDPLL_CONFIG1			", 0x0180},
+	{"SNPS_AUDPLL_CONFIG2			", 0x0184},
+	{"SNPS_AUDPLL_CONFIG3			", 0x0188},
+	{"SNPS_AUDPLL_STATUS			", 0x019C},
+
+/* id_descrambler Registers */
+	{"HDMI_DESCRAND_EN_CONTROL		", 0x0210},
+	{"HDMI_DESCRAND_STATUS			", 0x0218},
+
+/* id_deframer Registers */
+	{"HDMI_DEFRAMER_CONFIG0			", 0x0270},
+	{"HDMI_DEFRAMER_CONFIG1			", 0x0274},
+	{"HDMI_DEFRAMER_VSYNC_CNT_CLEAR	", 0x0278},
+	{"HDMI_DEFRAMER_STATUS			", 0x027C},
+	/* id_scdc Registers */
+	{"HDMI_SCDC_CONFIG				", 0x0580},
+	{"HDMI_SCDC_CONTROL				", 0x0584},
+	{"HDMI_SCDC_REGBANK_STATUS0		", 0x0588},
+	{"HDMI_SCDC_REGBANK_STATUS1		", 0x058C},
+	{"HDMI_SCDC_REGBANK_STATUS2		", 0x0590},
+	{"HDMI_SCDC_REGBANK_STATUS3		", 0x0594},
+	{"HDMI_SCDC_REGBANK_STATUS4		", 0x0598},
+	{"HDMI_SCDC_REGBANK_STATUS5		", 0x059C},
+	{"HDMI_SCDC_REGBANK_STATUS6		", 0x05A0},
+	{"HDMI_SCDC_REGBANK_STATUS7		", 0x05A4},
+	{"HDMI_SCDC_REGBANK_STATUS8		", 0x05A8},
+	{"HDMI_SCDC_REGBANK_MS_STATUS0	", 0x05AC},
+	{"HDMI_SCDC_REGBANK_MS_STATUS1	", 0x05B0},
+	{"HDMI_SCDC_REGBANK_MS_STATUS2	", 0x05B4},
+	{"HDMI_SCDC_REGBANK_MS_STATUS3	", 0x05B8},
+	{"HDMI_SCDC_REGBANK_MS_STATUS4	", 0x05BC},
+	{"HDMI_SCDC_REGBANK_CONFIG0		", 0x05C0},
+	{"HDMI_SCDC_REGBANK_CONFIG1		", 0x05C4},
+	{"HDMI_SCDC_REGBANK_CONFIG2		", 0x05C8},
+	{"HDMI_SCDC_REGBANK_CONFIG3		", 0x05CC},
+	{"HDMI_SCDC_REGBANK_CONFIG4		", 0x05D0},
+	{"HDMI_SCDC_REGBANK_CONFIG5		", 0x05D4},
+	{"HDMI_SCDC_REGBANK_CONFIG6		", 0x05D8},
+	{"HDMI_SCDC_REGBANK_CONFIG7		", 0x05DC},
+	{"HDMI_SCDC_REGBANK_CONFIG8		", 0x05E0},
+
+	{"HDMI_HDCP22_CONFIG			", 0x02F0},
+	{"HDMI_HDCP14_CONFIG			", 0x0290},
+	{"RA_HDMI_RX_WRAP_AUDIO_PLL_CTRL", 0x0004},
+	{"RA_HDMIRX_PIPE_CTRL			", 0x0000},
+	{"RA_HDMIRX_PIPE_BYPASS_CTRL	", 0x0008},
+	{"RA_HDMIRX_PIPE_INTR_EN		", 0x0048},
+	{"HDMI_PKTDEC_ACR_CONFIG			", 0x1000},
+	{"HDMI_PKTDEC_ACR_CTS_CONFIG		", 0x1004},
+	{"HDMI_PKTDEC_ACR_N_CONFIG			", 0x1008},
+	{"HDMI_PKTDEC_ACR_MAXMIN_CLEAR		", 0x100C},
+	{"HDMI_PKTDEC_ACR_CTS_MAX_STATUS	", 0x1010},
+	{"HDMI_PKTDEC_ACR_CTS_MIN_STATUS	", 0x1014},
+	{"HDMI_PKTDEC_ACR_N_MAX_STATUS		", 0x1018},
+	{"HDMI_PKTDEC_ACR_N_MIN_STATUS		", 0x101C},
+	{"HDMI_PKTDEC_SP_VALID_CONFIG		", 0x1020},
+	{"HDMI_PKTDEC_GCP_AVMUTE_CONFIG		", 0x1024},
+	{"HDMI_PKTDEC_AVMUTE_DIS_CONTROL	", 0x1028},
+	{"HDMI_PKTDEC_GCP_AVMUTE_STATUS		", 0x1030},
+	{"HDMI_PKTDEC_SNAPSHOT_BYP_CONTROL	", 0x1040},
+#endif
+};
+
+char *get_name_reg(u32 reg)
+{
+	int size, idx;
+
+	size = sizeof(aud_hdrx_reg_table)/sizeof(AUD_REG_INFO);
+	for (idx = 0; idx < size; idx++) {
+		if (reg < (AVIO_MEMMAP_AVIO_HDMIRXPIPE_REG_BASE + MEMMAP_AVIO_REG_BASE)) {
+			if (aud_hdrx_reg_table[idx].addr == (reg - (AVIO_MEMMAP_AVIO_HDMIRX_REG_BASE+MEMMAP_AVIO_REG_BASE))) {
+			//pr_info("HDRX%s 0x%08Xn", aud_hdrx_reg_table[idx].addr_name, aud_hdrx_reg_table[idx].addr);
+				return aud_hdrx_reg_table[idx].addr_name;
+			}
+		} else if (reg < (AVIO_MEMMAP_AVIO_HDMIRX_WRAP_REG_BASE + MEMMAP_AVIO_REG_BASE)) {
+			if (aud_hdrx_reg_table[idx].addr == (reg - (AVIO_MEMMAP_AVIO_HDMIRXPIPE_REG_BASE+MEMMAP_AVIO_REG_BASE))) {
+			//pr_info("HDRX%s 0x%08Xn", aud_hdrx_reg_table[idx].addr_name, aud_hdrx_reg_table[idx].addr);
+				return aud_hdrx_reg_table[idx].addr_name;
+			}
+		} else {
+			if (aud_hdrx_reg_table[idx].addr == (reg - (AVIO_MEMMAP_AVIO_HDMIRX_WRAP_REG_BASE+MEMMAP_AVIO_REG_BASE))) {
+			//pr_info("HDRX%s 0x%08Xn", aud_hdrx_reg_table[idx].addr_name, aud_hdrx_reg_table[idx].addr);
+				return aud_hdrx_reg_table[idx].addr_name;
+			}
+		}
+	}
+	return "null";
+}
 
 inline void hrx_reg_write(struct syna_hrx_v4l2_dev *hrx_dev, u32 val, u32 reg)
 {
@@ -363,3 +576,17 @@ void hrx_dump_reg(void)
 		pr_info("HDRX%s 0x%08X 0x%X\n", vpp_hdrx_pipe_reg_table[idx].addr_name, HDMIRX_PIPE_REG_BASE + vpp_hdrx_pipe_reg_table[idx].addr, regVal);
 	}
 }
+
+void hrx_dump_audio_reg(void)
+{
+	int size, idx;
+	u32 regVal;
+
+	pr_info("********************* HRX AUDIO REG DUMP *********************\n");
+	size = sizeof(aud_hdrx_reg_table)/sizeof(AUD_REG_INFO);
+	for (idx = 0; idx < size; idx++) {
+		regVal = glb_reg_read(hrx_base_glbl + aud_hdrx_reg_table[idx].addr);
+		//pr_info("HDRX%s 0x%08llu 0x%X\n", aud_hdrx_reg_table[idx].addr_name, hrx_base_glbl + aud_hdrx_reg_table[idx].addr, regVal);
+	}
+}
+

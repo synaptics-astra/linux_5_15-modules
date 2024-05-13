@@ -15,4 +15,5 @@ bool is_scrambled(struct syna_hrx_v4l2_dev *hrx_dev);
 unsigned int is_frl(struct syna_hrx_v4l2_dev *hrx_dev);
 void hrx_phy_tmds_clock_ratio(struct syna_hrx_v4l2_dev *hrx_dev, bool enable);
 u32 hrx_get_tmds_clk(struct syna_hrx_v4l2_dev *hrx_dev);
+bool has_audio_clock(struct syna_hrx_v4l2_dev *hrx_dev);
 #endif

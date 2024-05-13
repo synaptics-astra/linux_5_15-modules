@@ -60,7 +60,9 @@ int hrx_isr_handler(struct syna_hrx_v4l2_dev *hrx_dev)
 			pkt0_stat & HDMI_IRQ_AUDIO_PKT0_FLAG,
 			pkt0_stat & HDMI_PKT_0_INT_STATUS_AUDIF);
 		hrx_intr = HDMIRX_INTR_CHNL_STS;
-//		hrx_dev->hrx_cmd_id = HRX_CMD_AUDIO_CHANGE;
+
+//		dev_info(hrx_dev->dev, "HRX_CMD_AUDIO_CHANGE\n");
+		hrx_dev->hrx_cmd_id = HRX_CMD_AUDIO_CHANGE;
 	} else if ((hdcp_stat & HDMI_HDCP_INT_STATUS_ENCDIS) ||
 			 (hdcp_stat & HDMI_HDCP_INT_STATUS_ENCEN)) {
 		hrx_intr = HDMIRX_INTR_HDCP;
@@ -98,7 +100,7 @@ static int hrx_isr_task(void *param)
 			return rc;
 		rc = AMPMsgQ_ReadTry(&hrx_dev->hrx_msg_queue, &msg);
 		if (unlikely(rc != S_OK)) {
-			dev_err(hrx_dev->dev, "%s:%d Failed to read from msgQ\n", __func__, __LINE__);
+			dev_dbg(hrx_dev->dev, "%s:%d Failed to read from msgQ\n", __func__, __LINE__);
 			return -EFAULT;
 		}
 		AMPMsgQ_ReadFinish(&hrx_dev->hrx_msg_queue);

@@ -339,6 +339,11 @@
 #define CPU_ID 0
 #define CPU_ID_1 1
 
+#define HDMI_SAMPLE_FREQ_SOURCE_CHSTATUS	0
+#define HDMI_SAMPLE_FREQ_SOURCE_N_AND_CTS	1
+
+#define RA_HDMI_RX_WRAP_AUDIO_PLL_CTRL		0x0004
+
 #define AVPUNIT1_INTR   ( \
 	HDMI_AVPUNIT_1_INT_STATUS_AUD_CHSTATUS_SP3 | \
 	HDMI_AVPUNIT_1_INT_STATUS_AUD_CHSTATUS_SP2 | \
@@ -1461,6 +1466,14 @@ enum {
 	UNSG32 RSVDxC_b15									: 17;\
 }
 
+#define w32HDMI_RX_WRAP_AUDIO_PLL_CTRL				{\
+	u32 uAUDIO_PLL_CTRL_hdmiRxAudPLL_itest_data_i	:  8;\
+	u32 uAUDIO_PLL_CTRL_hdmiRxAudPLL_itest_rd_en		:  1;\
+	u32 uAUDIO_PLL_CTRL_hdmiRxAudPLL_itest_rst_n		:  1;\
+	u32 uAUDIO_PLL_CTRL_hdmiRxAudPLL_itest_sel		:  6;\
+	u32 uAUDIO_PLL_CTRL_hdmiRxAudPLL_itest_wr_en		:  1;\
+	u32 RSVDx4_b17									: 15;\
+}
 typedef union T32HDMI_RX_PHYCREG_CONFIG1 {
 	u32 reg;
 	struct w32HDMI_RX_PHYCREG_CONFIG1;
@@ -1497,6 +1510,11 @@ typedef union  T32HDMI_RX_WRAP_HDMI_CONTROLLER_STATUS {
 	u32 reg;
 	struct w32HDMI_RX_WRAP_HDMI_CONTROLLER_STATUS;
 } T32HDMI_RX_WRAP_HDMI_CONTROLLER_STATUS;
+
+typedef union  T32HDMI_RX_WRAP_AUDIO_PLL_CTRL {
+	u32 reg;
+	struct w32HDMI_RX_WRAP_AUDIO_PLL_CTRL;
+} T32HDMI_RX_WRAP_AUDIO_PLL_CTRL;
 
 struct hrx_infoframe_cfg {
 	const char *desc;
@@ -2478,5 +2496,58 @@ typedef struct tag_VIP_TG_PARAMS {
 #define RA_HDMIRX_PIPE_EDR_HDMIRX				0x03E0
 
 #define RA_CSC_C17O24_CFG0						0x0000
+
+#define HRX_AIP_OK            0
+#define HRX_AIP_ENODEV        -1
+#define HRX_AIP_EBADPARAM     -2
+#define HRX_AIP_EBADCALL      -3
+#define HRX_AIP_EUNSUPPORT    -4
+#define HRX_AIP_EIOFAIL       -5
+#define HRX_AIP_EUNCONFIG     -6
+#define HRX_AIP_ECMDQFULL     -7
+#define HRX_AIP_EFRAMEQFULL   -8
+#define HRX_AIP_EFRAMEQEMPTY  -9
+#define HRX_AIP_ENOMEM        -10
+#define HRX_AIP_EOVERFLOW     -11
+#define HRX_AIP_ENOSPACE      -12
+#define HRX_AIP_EEMPTY        -13
+#define HRX_AIP_ENOTREADY     -14
+#define HRX_AIP_EWRONGSTATE   -15
+#define HRX_AIP_EUNKNOW       -16
+
+typedef enum {
+	AIP_MONO_UNDEF = 0,
+	AIP_MONO_LEFT = 1,
+	AIP_MONO_RGHT = 2,
+	AIP_STEREO    = 3,
+	AIP_MONO_MAX,
+} ENUM_AIP_MONO_MODE;
+
+typedef enum {
+	AIP_STATUS_INACTIVE,
+	AIP_STATUS_ACTIVE,
+	AIP_STATUS_START,
+	AIP_STATUS_STOP,
+	AIP_STATUS_CLOSE,
+} AIP_OBJ_STATUS;
+
+typedef enum {
+	AIP_SIGNAL_STATUS_STABLE,
+	AIP_SIGNAL_STATUS_UNSTABLE,
+} AIP_SIGNAL_STATUS;
+
+struct aip_shm {
+    struct dma_buf *buf;
+    void *p;
+};
+
+#define DEFAULT_BURST_SIZE	(8192 << 3)
+#define PCM_BURST_SIZE		(1024 << 3)
+#define DOLBY_AC3_BURST_SIZE	(1536 << 3)
+#define DOLBY_PLUS_BURST_SIZE	(6144 << 3)
+#define DOLBY_MAT_BURST_SIZE	(7680 << 3)
+#define DTS_TYPE1_BURST_SIZE	(512  << 3)
+#define DTS_TYPE2_BURST_SIZE	(1024 << 3)
+#define DTS_TYPE3_BURST_SIZE	(2048 << 3)
 
 #endif
