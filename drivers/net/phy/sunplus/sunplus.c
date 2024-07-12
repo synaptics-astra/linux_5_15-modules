@@ -397,5 +397,6 @@ static void __exit sunplus_ephy_driver_exit(void)
 }
 module_exit(sunplus_ephy_driver_exit);
 
+MODULE_SOFTDEP("post: dwmac-generic");
 MODULE_DESCRIPTION("Sunplus PHY driver");
 MODULE_LICENSE("GPL v2");
