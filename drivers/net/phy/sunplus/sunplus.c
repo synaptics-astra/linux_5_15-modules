@@ -373,6 +373,7 @@ static struct platform_driver sunplus_ephy_driver = {
 	.driver	= {
 		.name	= "sunplus-ephy",
 		.of_match_table = sunplus_ephy_dt_ids,
+		.probe_type = PROBE_FORCE_SYNCHRONOUS,
 	},
 	.probe	= sunplus_ephy_probe,
 };
