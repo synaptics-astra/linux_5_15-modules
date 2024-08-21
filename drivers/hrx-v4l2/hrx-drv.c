@@ -3816,7 +3816,6 @@ static const struct of_device_id hrx_match[] = {
 	},
 	{},
 };
-MODULE_DEVICE_TABLE(of, hrx_match);
 
 struct platform_driver syna_hrx_v4l2_drv = {
 	.probe = &syna_hrx_v4l2_probe,
