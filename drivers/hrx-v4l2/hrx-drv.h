@@ -45,6 +45,8 @@
 #include "hrx-aip-buffer.h"
 #include "hrx-aip-fifo-cmd.h"
 
+#include "hrx-debug.h"
+
 #define STEPWISE_SUPPORT
 
 /* HRX queue commands */

@@ -3767,6 +3767,10 @@ static int syna_hrx_v4l2_probe(struct platform_device *pdev)
 
 	aip_set_audio_mono_mode(hrx_dev, AIP_STEREO);
 
+	ret = hrx_debug_create();
+	if (ret != 0)
+		goto EXIT3;
+
 	return 0;
 EXIT3:
 	hrx_deinit(hrx_dev);
@@ -3798,6 +3802,8 @@ static int syna_hrx_v4l2_remove(struct platform_device *pdev)
 	if (hrx_dev->aip_mem_list) {
 		VPP_MEM_DeInitMemory(hrx_dev->aip_mem_list);
 	}
+
+	hrx_debug_remove();
 
 	mutex_destroy(&hrx_dev->vip_mutex);
 	return 0;
