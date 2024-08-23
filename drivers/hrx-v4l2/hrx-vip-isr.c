@@ -178,6 +178,7 @@ u32 vip_dhub_cfg_2nd_dma(struct syna_hrx_v4l2_dev *hrx_dev, VIP_DHUB_CFG_2NDDMA_
 
 int vip_isr_service(struct syna_hrx_v4l2_dev *hrx_dev)
 {
+	int ret = 0;
 	void *pframe_buf = NULL;
 	int *cfgQ = NULL;
 	int width, height, width_byte;
@@ -192,10 +193,13 @@ int vip_isr_service(struct syna_hrx_v4l2_dev *hrx_dev)
 	VIP_DHUB_CFG_2NDDMA_PARAM stCfg2NDDMAParam;
 	T32HDMI_RX_WRAP_HDMI_CONTROLLER_STATUS status;
 
+	mutex_lock(&hrx_dev->vip_mutex);
+
 	if (hrx_dev->vip_status != VIP_STATUS_START) {
 		mdelay(2);
 		dev_err(hrx_dev->dev, "VIP is not running\n");
-		return -1;
+		ret = -EBUSY;
+		goto EXIT;
 	}
 
 	ginputmode = hrx_dev->vip_imode;
@@ -339,7 +343,7 @@ int vip_isr_service(struct syna_hrx_v4l2_dev *hrx_dev)
 				} else {
 					dev_err(hrx_dev->dev, "Failed to get buffer from v4l2\n");
 					hrx_dev->vip_dma_cmd_issued = 0;
-					return 0;
+					goto EXIT;
 				}
 			}
 			/* setup DHUB DMA */
@@ -516,7 +520,9 @@ int vip_isr_service(struct syna_hrx_v4l2_dev *hrx_dev)
 	else
 		hrx_dev->pcurr_dhub_bcm_cfgQ = &hrx_dev->dhub_bcm_cfgQ[0];
 
-	return 0;
+EXIT:
+	mutex_unlock(&hrx_dev->vip_mutex);
+	return ret;
 }
 
 static int vip_isr_task(void *param)
@@ -538,8 +544,10 @@ static int vip_isr_task(void *param)
 		if (unlikely(rc < 0))
 			return rc;
 
-		if (hrx_dev->vip_status == VIP_STATUS_STOP)
+		if (hrx_dev->vip_status == VIP_STATUS_EXIT) {
+			dev_dbg(hrx_dev->dev, "%s:%d Stopped\n", __func__, __LINE__);
 			return 0;
+		}
 
 		memset(&msg, 0, sizeof(MV_CC_MSG_t));
 		rc = AMPMsgQ_ReadTry(&hrx_dev->vip_msg_queue, &msg);

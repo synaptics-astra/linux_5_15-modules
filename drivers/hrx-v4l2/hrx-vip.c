@@ -629,12 +629,13 @@ bool is_valid_input_output_mode(ENUM_VIP_IMODE imode, ENUM_VIP_OMODE omode)
 
 void vip_start(struct syna_hrx_v4l2_dev *hrx_dev)
 {
+	mutex_lock(&hrx_dev->vip_mutex);
 	hrx_dev->vip_intr_num = 0;
 
 	syna_hrx_get_inputMode(hrx_dev, &hrx_dev->vip_imode);
 	if (!is_valid_input_output_mode(hrx_dev->vip_imode, hrx_dev->vip_omode)) {
 		dev_err(hrx_dev->dev, "imode : %d and omode :%d are not compatible\n", hrx_dev->vip_imode, hrx_dev->vip_omode);
-		return;
+		goto EXIT;
 	}
 	vip_config(hrx_dev);
 
@@ -654,6 +655,9 @@ void vip_start(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	vip_enable_int(hrx_dev);
 	dev_dbg(hrx_dev->dev, "imode : %d and omode :%d are set\n", hrx_dev->vip_imode, hrx_dev->vip_omode);
+
+EXIT:
+	mutex_unlock(&hrx_dev->vip_mutex);
 }
 
 void vip_stop(struct syna_hrx_v4l2_dev *hrx_dev)
@@ -661,6 +665,7 @@ void vip_stop(struct syna_hrx_v4l2_dev *hrx_dev)
 	HDL_semaphore *pSemHandle;
 	HDL_semaphore *pSemHandle_AG;
 
+	mutex_lock(&hrx_dev->vip_mutex);
 	hrx_dev->vip_status = VIP_STATUS_STOP;
 	//vip_stop_isr_task(hrx_dev);
 	hrx_dev->vip_intr_num = 0;
@@ -721,6 +726,7 @@ void vip_stop(struct syna_hrx_v4l2_dev *hrx_dev)
 		vip_frmq_pop(&hrx_dev->frmq, &frame_descr);
 		syna_hrx_buf_unused(hrx_dev, (struct vb2_buffer *)frame_descr);
 	}
+	mutex_unlock(&hrx_dev->vip_mutex);
 }
 
 void vip_reset(struct syna_hrx_v4l2_dev *hrx_dev)
@@ -1760,4 +1766,10 @@ void vip_config(struct syna_hrx_v4l2_dev *hrx_dev)
 	/* set VIP module to be configured */
 	hrx_dev->vip_status = VIP_STATUS_ACTIVE;
 	//hrx_dump_reg();
+}
+
+void vip_close(struct syna_hrx_v4l2_dev *hrx_dev)
+{
+	/* set VIP module to be EXIT */
+	hrx_dev->vip_status = VIP_STATUS_EXIT;
 }

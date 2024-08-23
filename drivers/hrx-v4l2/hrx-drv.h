@@ -559,7 +559,9 @@ struct syna_hrx_v4l2_dev {
 	struct v4l2_device		v4l2_dev;
 	struct video_device		*vdev;
 	struct v4l2_m2m_dev		*m2m_dev;
+	struct vb2_buffer		*reserved_buf;
 	struct mutex			mutex;
+	struct mutex			vip_mutex;
 	struct list_head		queued_bufs;
 	spinlock_t				queued_lock;
 	spinlock_t				aip_spinlock;

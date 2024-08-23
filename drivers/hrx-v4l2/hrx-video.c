@@ -195,14 +195,19 @@ struct vb2_buffer *syna_hrx_get_free_buf(struct syna_hrx_v4l2_dev *hrx_dev)
 	if (pbuf != NULL) {
 		count++;
 		return &(pbuf->vb2_buf);
-	} else
-		return NULL;
+	} else {
+		/* Use reserved buffer for hrx, in case sink element is holding rest of the buffers */
+		return hrx_dev->reserved_buf;
+        }
 }
 
 void syna_hrx_buf_processed(struct syna_hrx_v4l2_dev *hrx_dev, struct vb2_buffer *buf)
 {
-	count--;
-	vb2_buffer_done(buf,  VB2_BUF_STATE_DONE);
+	/* Don't submit the reserved buffer */
+	if(hrx_dev->reserved_buf != buf) {
+		count--;
+		vb2_buffer_done(buf,  VB2_BUF_STATE_DONE);
+	}
 }
 
 static int vb2ops_syna_hrx_queue_setup(struct vb2_queue *vq,
@@ -242,6 +247,9 @@ static int vb2ops_hrx_start_streaming(struct vb2_queue *q, unsigned int count)
 {
 	struct syna_hrx_v4l2_dev *hrx_dev = vb2_get_drv_priv(q);
 
+	/* block reserve buffer */
+	hrx_dev->reserved_buf = syna_hrx_get_free_buf(hrx_dev);
+
 	switch (hrx_dev->pix_fmt.pixelformat) {
 	case V4L2_PIX_FMT_UYVY:
 		hrx_dev->vip_omode = VIP_OMODE0_8BIT_YC;
@@ -254,10 +262,9 @@ static int vb2ops_hrx_start_streaming(struct vb2_queue *q, unsigned int count)
 	wake_up_interruptible(&hrx_dev->vblank_wq);
 	hrx_dev->hrx_v4l2_state = HRX_V4L2_STREAMING_ON;
 
-	if (hrx_dev->hdmi_state == HDMI_STATE_POWER_ON) {
+	if (hrx_dev->hdmi_state == HDMI_STATE_POWER_ON)
 		vip_start(hrx_dev);
-		vip_create_watcher_task(hrx_dev);
-	}
+	vip_create_watcher_task(hrx_dev);
 
 	return 0;
 }
@@ -273,7 +280,11 @@ static void vb2ops_hrx_stop_streaming(struct vb2_queue *q)
 	vip_stop(hrx_dev);
 
 	while ((buf = syna_hrx_dma_buffer_remove(hrx_dev)))
-		vb2_buffer_done(&buf->vb2_buf,  VB2_BUF_STATE_DONE);
+		vb2_buffer_done(&buf->vb2_buf,  VB2_BUF_STATE_ERROR);
+
+	if (hrx_dev->reserved_buf)
+		vb2_buffer_done(hrx_dev->reserved_buf, VB2_BUF_STATE_ERROR);
+	hrx_dev->reserved_buf = NULL;
 
 	if (hrx_dev->dum_thread)
 		kthread_stop(hrx_dev->dum_thread);
@@ -293,8 +304,11 @@ static void vb2ops_hrx_buf_queue(struct vb2_buffer *vb)
 
 void syna_hrx_buf_unused(struct syna_hrx_v4l2_dev *hrx_dev, struct vb2_buffer *buf)
 {
-	count--;
-	vb2ops_hrx_buf_queue(buf);
+	/* Don't queue reserved buffer */
+	if(hrx_dev->reserved_buf != buf) {
+		count--;
+		vb2ops_hrx_buf_queue(buf);
+	}
 }
 
 static const struct vb2_ops syna_hrx_vb2_ops = {
@@ -336,7 +350,7 @@ static int hrx_driver_open(struct file *filp)
 	int ret = 0;
 	struct syna_hrx_v4l2_dev *hrx_dev = video_drvdata(filp);
 
-	dev_info(hrx_dev->dev, "Open\n");
+	dev_dbg(hrx_dev->dev, "Open\n");
 	init_waitqueue_head(&hrx_dev->vblank_wq);
 	ret = v4l2_fh_open(filp);
 
@@ -345,7 +359,8 @@ static int hrx_driver_open(struct file *filp)
 				atomic_read(&hrx_dev_refcnt));
 		return 0;
 	}
-
+	mutex_init(&hrx_dev->mutex);
+	count = 0;
 	return ret;
 }
 
@@ -354,7 +369,7 @@ static int hrx_driver_release(struct file *filp)
 	int ret;
 	struct syna_hrx_v4l2_dev *hrx_dev = video_drvdata(filp);
 
-	dev_info(hrx_dev->dev, "Release\n");
+	dev_dbg(hrx_dev->dev, "Release\n");
 
 	if (atomic_read(&hrx_dev_refcnt) == 0) {
 		dev_info(hrx_dev->dev, "hrx driver is already released!\n");
@@ -368,7 +383,7 @@ static int hrx_driver_release(struct file *filp)
 	}
 
 	ret = vb2_fop_release(filp);
-
+	mutex_destroy(&hrx_dev->mutex);
 	return ret;
 }
 
@@ -565,7 +580,7 @@ int syna_hrx_video_init(struct syna_hrx_v4l2_dev *hrx_dev)
 	vdev->fops = &syna_hrx_fops;
 	vdev->queue = &hrx_dev->dst_vq;
 	vdev->release = video_device_release;
-	vdev->lock = &hrx_dev->mutex;
+	vdev->lock = NULL;
 	vdev->v4l2_dev = &hrx_dev->v4l2_dev;
 	vdev->vfl_dir = VFL_DIR_RX;
 	vdev->device_caps = V4L2_CAP_STREAMING | V4L2_CAP_VIDEO_CAPTURE_MPLANE | V4L2_CAP_VIDEO_CAPTURE;

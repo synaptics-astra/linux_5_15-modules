@@ -3696,6 +3696,9 @@ static int syna_hrx_v4l2_probe(struct platform_device *pdev)
 
 	hrx_dev->regbank_ready = false;
 	hrx_dev->apb_if_ready = false;
+	hrx_dev->reserved_buf = NULL;
+
+	mutex_init(&hrx_dev->vip_mutex);
 
 	ret = syna_hrx_parse_dt(pdev);
 	if (ret < 0)
@@ -3772,6 +3775,7 @@ EXIT2:
 EXIT1:
 	syna_hrx_video_finalize(hrx_dev);
 EXIT:
+	mutex_destroy(&hrx_dev->vip_mutex);
 	return ret;
 }
 
@@ -3782,6 +3786,7 @@ static int syna_hrx_v4l2_remove(struct platform_device *pdev)
 	hrx_dev = (struct syna_hrx_v4l2_dev *)dev_get_drvdata(&pdev->dev);
 
 	aip_close(hrx_dev);
+	vip_close(hrx_dev);
 	hrx_deinit(hrx_dev);
 	syna_hrx_audio_exit(hrx_dev);
 	syna_hrx_video_finalize(hrx_dev);
@@ -3793,6 +3798,8 @@ static int syna_hrx_v4l2_remove(struct platform_device *pdev)
 	if (hrx_dev->aip_mem_list) {
 		VPP_MEM_DeInitMemory(hrx_dev->aip_mem_list);
 	}
+
+	mutex_destroy(&hrx_dev->vip_mutex);
 	return 0;
 }
 
