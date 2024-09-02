@@ -68,6 +68,7 @@ typedef struct aip_buffer_t {
 	int nRdOffset;
 	int nPreWrOffset[AIP_MAX_IN_PAIR_NR];
 	int nWrOffset[AIP_MAX_IN_PAIR_NR];
+	int nDirtyBytes[AIP_MAX_IN_PAIR_NR];
 	int nWrDataCnt;
 	unsigned int nRdDataCnt;
 	AIP_CTRL_TAG_BUF sCtrlTagBuf;

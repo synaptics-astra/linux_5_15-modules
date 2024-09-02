@@ -94,6 +94,7 @@ int aip_bufer_split_to_fourpairs(AIP_BUFFER *pBuffer, unsigned int nChanNr)
 		nBufferBase += nSizePerPair;
 		pBuffer->nPreWrOffset[i] = 0;
 		pBuffer->nWrOffset[i] = 0;
+		pBuffer->nDirtyBytes[i] = 0;
 		pBuffer->nStartOffset[i] = i*nSizePerPair;
 	}
 	pBuffer->nPadSize >>= 2;
@@ -167,6 +168,7 @@ int aip_buffer_reset(AIP_BUFFER *pBuffer)
 	for (i = 0; i < AIP_MAX_IN_PAIR_NR; i++) {
 		pBuffer->nPreWrOffset[i] = 0;
 		pBuffer->nWrOffset[i] = 0;
+		pBuffer->nDirtyBytes[i] = 0;
 	}
 	pBuffer->nWrDataCnt = 0;
 	pBuffer->nRdDataCnt = 0;
@@ -490,7 +492,7 @@ EXIT:
 int aip_buffer_wr_update(AIP_BUFFER *pBuffer, unsigned int nPair, int nAdv)
 {
 	int rc;
-	int nWrOff, nBufSize;
+	int nWrOff, nBufSize, cAdv;
 
 	rc = HRX_AIP_OK;
 
@@ -498,6 +500,11 @@ int aip_buffer_wr_update(AIP_BUFFER *pBuffer, unsigned int nPair, int nAdv)
 		rc = HRX_AIP_EBADPARAM;
 		goto EXIT;
 	}
+	//Delaying update by one interrupt
+	cAdv = nAdv;
+	nAdv = pBuffer->nDirtyBytes[nPair];
+	pBuffer->nDirtyBytes[nPair] = cAdv;
+
 	nWrOff = pBuffer->nWrOffset[nPair];
 	nBufSize = pBuffer->nBufSize;
 	nWrOff = (nWrOff + nAdv >= nBufSize) ?
