@@ -233,7 +233,7 @@ static int vb2ops_hrx_buf_prepare(struct vb2_buffer *vb)
 	unsigned long size = hrx_dev->format.plane_fmt[0].sizeimage;
 
 	if (vb2_plane_size(vb, 0) < size) {
-		dev_err(hrx_dev->dev, "%s: buffer too small (%lu < %lu)\n", __func__, vb2_plane_size(vb, 0), size);
+		HRX_LOG(HRX_DRV_ERROR, "%s: buffer too small (%lu < %lu)\n", __func__, vb2_plane_size(vb, 0), size);
 		return -EINVAL;
 	}
 
@@ -350,12 +350,12 @@ static int hrx_driver_open(struct file *filp)
 	int ret = 0;
 	struct syna_hrx_v4l2_dev *hrx_dev = video_drvdata(filp);
 
-	dev_dbg(hrx_dev->dev, "Open\n");
+	HRX_LOG(HRX_DRV_DEBUG, "Open\n");
 	init_waitqueue_head(&hrx_dev->vblank_wq);
 	ret = v4l2_fh_open(filp);
 
 	if (atomic_inc_return(&hrx_dev_refcnt) > 1) {
-		dev_err(hrx_dev->dev, "Allowed single instance, hrx reference count %d!\n",
+		HRX_LOG(HRX_DRV_ERROR, "Allowed single instance, hrx reference count %d!\n",
 				atomic_read(&hrx_dev_refcnt));
 		return 0;
 	}
@@ -369,15 +369,15 @@ static int hrx_driver_release(struct file *filp)
 	int ret;
 	struct syna_hrx_v4l2_dev *hrx_dev = video_drvdata(filp);
 
-	dev_dbg(hrx_dev->dev, "Release\n");
+	HRX_LOG(HRX_DRV_DEBUG, "Release\n");
 
 	if (atomic_read(&hrx_dev_refcnt) == 0) {
-		dev_info(hrx_dev->dev, "hrx driver is already released!\n");
+		HRX_LOG(HRX_DRV_INFO, "hrx driver is already released!\n");
 		return 0;
 	}
 
 	if (atomic_dec_return(&hrx_dev_refcnt)) {
-		dev_info(hrx_dev->dev, "hrx dev ref cnt after this release: %d!\n",
+		HRX_LOG(HRX_DRV_INFO, "hrx dev ref cnt after this release: %d!\n",
 				atomic_read(&hrx_dev_refcnt));
 		return 0;
 	}
@@ -463,7 +463,7 @@ static int vidioc_hrx_s_fmt_cap_mplane(struct file *file, void *priv, struct v4l
 	vq =  &hrx_dev->dst_vq;
 
 	if (vb2_is_busy(vq)) {
-		dev_err(hrx_dev->dev, "queue busy");
+		HRX_LOG(HRX_DRV_ERROR, "queue busy");
 		return -EBUSY;
 	}
 
@@ -564,7 +564,7 @@ int syna_hrx_video_init(struct syna_hrx_v4l2_dev *hrx_dev)
 	snprintf(hrx_dev->v4l2_dev.name, sizeof(hrx_dev->v4l2_dev.name), "syna-hrx");
 	ret = v4l2_device_register(hrx_dev->dev, &hrx_dev->v4l2_dev);
 	if (ret < 0) {
-		dev_err(hrx_dev->dev, "[%s] Register v4l2 device fail", __func__);
+		HRX_LOG(HRX_DRV_ERROR, "[%s] Register v4l2 device fail", __func__);
 		goto err;
 	}
 	if (ret)
@@ -572,7 +572,7 @@ int syna_hrx_video_init(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	vdev = video_device_alloc();
 	if (!vdev) {
-		dev_err(hrx_dev->dev, "Failed to allocate video device\n");
+		HRX_LOG(HRX_DRV_ERROR, "Failed to allocate video device\n");
 		goto err;
 	}
 
@@ -588,7 +588,7 @@ int syna_hrx_video_init(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	ret = syna_hrx_dh_memdev_alloc(&hrx_dev->alloc_dev);
 	if (ret)
-		dev_err(hrx_dev->dev, "%s(): failed to create allocate evice\n", __func__);
+		HRX_LOG(HRX_DRV_ERROR, "%s(): failed to create allocate evice\n", __func__);
 
 	queue_init(hrx_dev);
 

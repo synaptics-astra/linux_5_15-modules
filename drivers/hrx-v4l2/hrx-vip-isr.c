@@ -105,7 +105,7 @@ static int vip_set_dhub_ch_config(struct syna_hrx_v4l2_dev *hrx_dev, int dmaId, 
 		cfg.uCFG_hScan = 1; cfg.uCFG_vScan = 1;
 		break;
 	default:
-		dev_err(hrx_dev->dev, "%s: Invalid scanmode\n", __func__);
+		HRX_LOG(VIP_ERROR, "%s: Invalid scanmode\n", __func__);
 		return -1;
 	}
 
@@ -197,7 +197,7 @@ int vip_isr_service(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	if (hrx_dev->vip_status != VIP_STATUS_START) {
 		mdelay(2);
-		dev_err(hrx_dev->dev, "VIP is not running\n");
+		HRX_LOG(VIP_ERROR, "VIP is not running\n");
 		ret = -EBUSY;
 		goto EXIT;
 	}
@@ -228,7 +228,7 @@ int vip_isr_service(struct syna_hrx_v4l2_dev *hrx_dev)
 
 #ifdef VIP_DEBUG
 	if (hrx_dev->vip_intr_num == 1)
-		dev_info(hrx_dev->dev, "VIP_EVENT_STABLE_SYNC\n");
+		HRX_LOG(VIP_INFO, "VIP_EVENT_STABLE_SYNC\n");
 #endif
 
 	if (hrx_dev->vip_signal_status == VIP_SIGNAL_STABLE) {
@@ -341,7 +341,7 @@ int vip_isr_service(struct syna_hrx_v4l2_dev *hrx_dev)
 					phys_addr = (u64)syna_hrx_get_frame_phyaddr(handle);
 					hrx_dev->vip_curr_frame_descr = buf;
 				} else {
-					dev_err(hrx_dev->dev, "Failed to get buffer from v4l2\n");
+					HRX_LOG(VIP_ERROR, "Failed to get buffer from v4l2\n");
 					hrx_dev->vip_dma_cmd_issued = 0;
 					goto EXIT;
 				}
@@ -468,14 +468,14 @@ int vip_isr_service(struct syna_hrx_v4l2_dev *hrx_dev)
 			hrx_dev->vip_dma_cmd_issued = 1;
 		}
 	} else if (hrx_dev->vip_signal_status == VIP_SIGNAL_UNSTABLE) {
-		dev_info(hrx_dev->dev, "Entered unstable state of VIP ISR\n");
+		HRX_LOG(VIP_INFO, "Entered unstable state of VIP ISR\n");
 		hrx_dev->vip_signal_status = VIP_SIGNAL_INTERMEDIATE;
 		/* read SSMON status/feedback at the same time
 		 * we need to read 3 times to get correct status
 		 */
 
 	} else if (hrx_dev->vip_signal_status == VIP_SIGNAL_INTERMEDIATE) {
-		dev_info(hrx_dev->dev, "Entered intermediate state of VIP ISR\n");
+		HRX_LOG(VIP_INFO, "Entered intermediate state of VIP ISR\n");
 		hrx_dev->vip_signal_status = VIP_SIGNAL_STABLE;
 	}
 
@@ -545,14 +545,14 @@ static int vip_isr_task(void *param)
 			return rc;
 
 		if (hrx_dev->vip_status == VIP_STATUS_EXIT) {
-			dev_dbg(hrx_dev->dev, "%s:%d Stopped\n", __func__, __LINE__);
+			HRX_LOG(VIP_DEBUG, "%s:%d Stopped\n", __func__, __LINE__);
 			return 0;
 		}
 
 		memset(&msg, 0, sizeof(MV_CC_MSG_t));
 		rc = AMPMsgQ_ReadTry(&hrx_dev->vip_msg_queue, &msg);
 		if (unlikely(rc != S_OK)) {
-			dev_err(hrx_dev->dev, "%s:%d Failed to read from msgQ\n", __func__, __LINE__);
+			HRX_LOG(VIP_ERROR, "%s:%d Failed to read from msgQ\n", __func__, __LINE__);
 			return -EFAULT;
 		}
 		AMPMsgQ_ReadFinish(&hrx_dev->vip_msg_queue);
@@ -592,7 +592,7 @@ static int vip_isr_task(void *param)
 				int ret = 0;
 
  #ifdef VIP_DEBUG
-				dev_info(hrx_dev->dev, "%d: HDMI VSYNC ISR Arrived\n", __LINE__);
+				HRX_LOG(VIP_INFO, "%d: HDMI VSYNC ISR Arrived\n", __LINE__);
  #endif
 				/* Clear and disable the HDMI Rx VSync interrupt once it has
 				 * come for first time and start the TG to enable the EOF intr
@@ -636,7 +636,7 @@ static int vip_isr_task(void *param)
 			}
 		} else if (msg.m_MsgID == (1 << avioDhubSemMap_aio64b_aio_intr9)) {
 		} else
-				dev_err(hrx_dev->dev, "Invalid ISR MSgType: %d\n", msg.m_MsgID);
+			HRX_LOG(VIP_ERROR, "Invalid ISR MSgType: %d\n", msg.m_MsgID);
 	}
 	return 0;
 }
@@ -649,7 +649,7 @@ int vip_create_isr_task(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	ret = AMPMsgQ_Init(&hrx_dev->vip_msg_queue, HRX_ISR_MSGQ_SIZE);
 	if (unlikely(ret != S_OK)) {
-		dev_err(hrx_dev->dev, "vip_msg_queue init: failed, err:%8x\n", ret);
+		HRX_LOG(VIP_ERROR, "vip_msg_queue init: failed, err:%8x\n", ret);
 		return -1;
 	}
 
@@ -675,7 +675,7 @@ void vip_stop_isr_task(struct syna_hrx_v4l2_dev *hrx_dev)
 	sema_init(&hrx_dev->vip_sem, 0);
 	ret = AMPMsgQ_Destroy(&hrx_dev->vip_msg_queue);
 	if (unlikely(ret != S_OK))
-		dev_err(hrx_dev->dev, "%s:%d: VIP MsgQ Destroy FAILED, err:%8x\n", __func__, __LINE__, ret);
+		HRX_LOG(VIP_ERROR, "%s:%d: VIP MsgQ Destroy FAILED, err:%8x\n", __func__, __LINE__, ret);
 }
 
 static int vip_watcher_task(void *param)
@@ -717,7 +717,7 @@ static int vip_watcher_task(void *param)
 			prev_vcount_vip_tg = vcount_vip_tg;
 		else {
 			if ((hrx_dev->hdmi_state == HDMI_STATE_POWER_ON) && (hrx_dev->hrx_v4l2_state == HRX_V4L2_STREAMING_ON)) {
-				dev_dbg(hrx_dev->dev, "Restarting vip\n");
+				HRX_LOG(VIP_DEBUG, "Restarting vip\n");
 				vip_stop(hrx_dev);
 				vip_start(hrx_dev);
 			}

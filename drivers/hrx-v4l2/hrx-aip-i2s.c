@@ -205,7 +205,7 @@ void i2s_rx_mic3_start(unsigned long regBase, int dbg_mode, I2SConfigType *pI2sC
 			SET_AND_ENABLE_RSD(I2S_MIC3_RSD3_CTRL(regBase), dbg_mode, pI2sConfig->Mic3LRSw);
 			break;
 		default:
-			pr_err("Invalid NumofChannel\n");
+			HRX_LOG(AIP_ERROR, "Invalid NumofChannel\n");
 			break;
 		}
 		BFM_HOST_Bus_Write32(I2S_MIC3_INTLMODE(regBase), (reg_int.u32));

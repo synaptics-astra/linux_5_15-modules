@@ -144,7 +144,7 @@ void aip_data_isr(struct syna_hrx_v4l2_dev *hrx_dev, int nChanId)
 
 			nShmOffset = pDataBuffer->nStartOffset[nPair] + (u8 *)pDataAddr[nPair] - (u8 *)pStartAddr[nPair];
 			nPhyAddr0 = (uintptr_t)pDataBuffer->vpp_aip_buf_mem_handle.p_addr + nShmOffset;
-			dev_dbg(hrx_dev->dev, "AIP isr: write dma cmd, addr0[%x] size0[%x] nShmOffset %u\n", nPhyAddr0, nSize0, nShmOffset);
+			HRX_LOG(AIP_DEBUG, "AIP isr: write dma cmd, addr0[%x] size0[%x] nShmOffset %u\n", nPhyAddr0, nSize0, nShmOffset);
 
 			if (nBufferSpace >= nTakeInSize) {
 				nSize0 = nTakeInSize;
@@ -155,7 +155,7 @@ void aip_data_isr(struct syna_hrx_v4l2_dev *hrx_dev, int nChanId)
 				nShmOffset = pDataBuffer->nStartOffset[nPair];
 				nPhyAddr1 = (uintptr_t)pDataBuffer->vpp_aip_buf_mem_handle.p_addr + nShmOffset;
 				nSize1 = nTakeInSize - nBufferSpace;
-				dev_dbg(hrx_dev->dev, "AIP isr: write dma cmd, addr1[%x] size1[%x] nShmOffset %u\n", nPhyAddr1, nSize1, nShmOffset);
+				HRX_LOG(AIP_DEBUG, "AIP isr: write dma cmd, addr1[%x] size1[%x] nShmOffset %u\n", nPhyAddr1, nSize1, nShmOffset);
 			}
 			rc = aip_dma_cmd_set(pDmaCmd, nPhyAddr0, nSize0, nPhyAddr1, nSize1);
 			AIP_CHKRC(rc);
@@ -182,7 +182,7 @@ int aip_create_isr_task(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	ret = AMPMsgQ_Init(&hrx_dev->aip_msg_queue, HRX_ISR_MSGQ_SIZE);
 	if (unlikely(ret != S_OK)) {
-		dev_err(hrx_dev->dev, "hrx_msg_queue init: failed, err:%8x\n", ret);
+		HRX_LOG(AIP_ERROR, "hrx_msg_queue init: failed, err:%8x\n", ret);
 		return -1;
 	}
 
@@ -206,7 +206,7 @@ void aip_stop_isr_task(struct syna_hrx_v4l2_dev *hrx_dev)
 	sema_init(&hrx_dev->aip_sem, 0);
 	ret = AMPMsgQ_Destroy(&hrx_dev->aip_msg_queue);
 	if (unlikely(ret != S_OK))
-		dev_err(hrx_dev->dev, "%s:%d: HRX MsgQ Destroy FAILED, err:%8x\n", __func__, __LINE__, ret);
+		HRX_LOG(AIP_ERROR, "%s:%d: HRX MsgQ Destroy FAILED, err:%8x\n", __func__, __LINE__, ret);
 }
 
 int aip_isr_enable(struct syna_hrx_v4l2_dev *hrx_dev)
@@ -228,7 +228,7 @@ int aip_isr_enable(struct syna_hrx_v4l2_dev *hrx_dev)
 	pDataBuffer = &hrx_dev->aip_buf;
 	if (pDataBuffer == NULL) {
 		rc = HRX_AIP_EBADCALL;
-		dev_err(hrx_dev->dev, "pDataBuffer is NULL RC=0x%x", rc);
+		HRX_LOG(AIP_ERROR, "pDataBuffer is NULL RC=0x%x", rc);
 		goto EXIT;
 	}
 
@@ -244,7 +244,7 @@ int aip_isr_enable(struct syna_hrx_v4l2_dev *hrx_dev)
 		pCmdFifo = pFifo->pDmaCmdFifo;
 		rc = aip_dma_cmd_fifo_reset(pCmdFifo);
 		if (rc != HRX_AIP_OK) {
-			dev_err(hrx_dev->dev, "%s : RC=0x%x :%d", __func__, rc, __LINE__);
+			HRX_LOG(AIP_ERROR, "%s : RC=0x%x :%d", __func__, rc, __LINE__);
 			goto EXIT;
 		}
 	}
@@ -252,7 +252,7 @@ int aip_isr_enable(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	rc = aip_buffer_get_pairs_nr(pDataBuffer, (unsigned int *)&nPairNum);
 	if (rc != HRX_AIP_OK) {
-		dev_err(hrx_dev->dev, "%s : RC=0x%x :%d", __func__, rc, __LINE__);
+		HRX_LOG(AIP_ERROR, "%s : RC=0x%x :%d", __func__, rc, __LINE__);
 
 		goto EXIT;
 	}
@@ -303,7 +303,7 @@ int aip_isr_enable(struct syna_hrx_v4l2_dev *hrx_dev)
 		nPhyAddr0 = (uintptr_t) pDataBuffer->vpp_aip_buf_mem_handle.p_addr;
 
 		rc = aip_dma_cmd_set(pDmaCmd, nPhyAddr0, nSize, 0, 0);
-		dev_dbg(hrx_dev->dev, "%s %d nPhyAddr0= 0x%x nSize =0x%x nShmOffset = %d\n",
+		HRX_LOG(AIP_DEBUG, "%s %d nPhyAddr0= 0x%x nSize =0x%x nShmOffset = %d\n",
 			__func__, __LINE__, nPhyAddr0, nSize, nShmOffset);
 		AIP_CHKRC(rc);
 
@@ -369,7 +369,7 @@ int aip_isr_task(void *pParam)
 		memset(&msg, 0, sizeof(MV_CC_MSG_t));
 		rc = AMPMsgQ_ReadTry(&hrx_dev->aip_msg_queue, &msg);
 		if (unlikely(rc != S_OK)) {
-			dev_dbg(hrx_dev->dev, "%s:%d Failed to read from aip msgQ\n", __func__, __LINE__);
+			HRX_LOG(AIP_DEBUG, "%s:%d Failed to read from aip msgQ\n", __func__, __LINE__);
 			return -EFAULT;
 		}
 		AMPMsgQ_ReadFinish(&hrx_dev->aip_msg_queue);
@@ -380,7 +380,7 @@ int aip_isr_task(void *pParam)
 			chanId = avioDhubChMap_aio64b_MIC3_CH_W;
 			if (bTST(intsts, chanId)) {
 				intrNum++;
-				dev_dbg(hrx_dev->dev, "%s Received intr :%u intrNum = %d\n", __func__, intsts, intrNum);
+				HRX_LOG(AIP_DEBUG, "%s Received intr :%u intrNum = %d\n", __func__, intsts, intrNum);
 				aip_data_isr(hrx_dev, chanId);
 			}
 			up(&hrx_dev->aip_main_sem);
@@ -474,7 +474,7 @@ int aip_main_task_process(struct syna_hrx_v4l2_dev *hrx_dev)
 		AIP_CHKRC(rc);
 		rc = aip_buffer_get_fullness_nowrap(pDataBuffer, &nFullnessNoWrap);
 		AIP_CHKRC(rc);
-		dev_dbg(hrx_dev->dev, " %s nFullness = %d nFullnessNoWrap =%d nInputThres = %d nPairNum = %d\n",
+		HRX_LOG(AIP_DEBUG, " %s nFullness = %d nFullnessNoWrap =%d nInputThres = %d nPairNum = %d\n",
 				__func__, nFullness, nFullnessNoWrap, hrx_dev->nInputThres, nPairNum);
 
 		for (nPair = 0; nPair < nPairNum; nPair++) {
@@ -482,7 +482,7 @@ int aip_main_task_process(struct syna_hrx_v4l2_dev *hrx_dev)
 			AIP_CHKRC(rc);
 			nShmOffset = pDataBuffer->nStartOffset[nPair]
 				+ (u8 *)pSrc - (u8 *)pDataBuffer->pStart[nPair];
-			dev_dbg(hrx_dev->dev, " %s nShmOffset = 0x%x nStartOffset = 0x%x pSrc = 0x%p pStart = 0x%p\n",
+			HRX_LOG(AIP_DEBUG, " %s nShmOffset = 0x%x nStartOffset = 0x%x pSrc = 0x%p pStart = 0x%p\n",
 					__func__, nShmOffset, pDataBuffer->nStartOffset[nPair],
 					pSrc, pDataBuffer->pStart[nPair]);
 			VPP_MEM_FlushCache(hrx_dev->aip_mem_list, &pDataBuffer->vpp_aip_buf_mem_handle, nFullnessNoWrap);
@@ -522,7 +522,7 @@ int aip_main_task_process(struct syna_hrx_v4l2_dev *hrx_dev)
 					hrx_dev->nInputThres   = PCM_BURST_SIZE;
 					pAudioType->eDataFmt   = AIP_FORMAT_PCM;
 					rc = aip_buffer_rd_update(pDataBuffer, nBurstSize);
-					dev_dbg(hrx_dev->dev, "[AIP]:%s(%d), detect as PCM format\n",
+					HRX_LOG(AIP_DEBUG, "[AIP]:%s(%d), detect as PCM format\n",
 							__func__, __LINE__);
 				}
 			} else if (hrx_dev->eSignalStatus == AIP_SIGNAL_STATUS_STABLE && pAudioType->eDataFmt == AIP_FORMAT_PCM) {
@@ -556,7 +556,7 @@ int aip_main_task_process(struct syna_hrx_v4l2_dev *hrx_dev)
 							pCallbackCtx = hrx_dev->pEventCtx;
 							rc = hrx_dev->pEventCB(AIP_EVENT_FORMAT_CHANGE, (void *)&sEventInfo, pCallbackCtx);
 							AIP_CHKRC(rc);
-							dev_dbg(hrx_dev->dev, "[AIP]:%s(%d), input audio format changed to PCM\n", __func__, __LINE__);
+							HRX_LOG(AIP_DEBUG, "[AIP]:%s(%d), input audio format changed to PCM\n", __func__, __LINE__);
 						}
 						hrx_dev->ePreSignalStatus = AIP_SIGNAL_STATUS_STABLE;
 
@@ -672,13 +672,13 @@ int aip_main_task_process(struct syna_hrx_v4l2_dev *hrx_dev)
 						pCallbackCtx = hrx_dev->pEventCtx;
 						rc = hrx_dev->pEventCB(AIP_EVENT_FRAME_READY, NULL, pCallbackCtx);
 						AIP_CHKRC(rc);
-						dev_dbg(hrx_dev->dev, "[AIP]:%s(%d), produce a frame, size %d, pts [0x%x][0x%x]\n", __func__, __LINE__, nFrameSize, nPtsHi, nPtsLo);
+						HRX_LOG(AIP_DEBUG, "[AIP]:%s(%d), produce a frame, size %d, pts [0x%x][0x%x]\n", __func__, __LINE__, nFrameSize, nPtsHi, nPtsLo);
 					} else {
 						sEventInfo.sFormatInfo.eDataFmt = AIP_FORMAT_PCM;
 						pCallbackCtx = hrx_dev->pEventCtx;
 						rc = hrx_dev->pEventCB(AIP_EVENT_FORMAT_CHANGE, (void *)&sEventInfo, pCallbackCtx);
 						AIP_CHKRC(rc);
-						dev_dbg(hrx_dev->dev, "[AIP]:%s(%d), input audio format changed to PCM\n",
+						HRX_LOG(AIP_DEBUG, "[AIP]:%s(%d), input audio format changed to PCM\n",
 								__func__, __LINE__);
 
 						hrx_dev->ePreSignalStatus = AIP_SIGNAL_STATUS_STABLE;
@@ -713,7 +713,7 @@ int aip_main_task_process(struct syna_hrx_v4l2_dev *hrx_dev)
 						nDataType = ((AIP_BURST_INFO *)&nData)->nDataType;
 						pData = pC + 1;
 						nData = *pData & 0xFFFF;
-						dev_err(hrx_dev->dev, "[AIP]:%s(%d), no format matched...END Type:%d, SyncWord: %x\n",
+						HRX_LOG(AIP_ERROR, "[AIP]:%s(%d), no format matched...END Type:%d, SyncWord: %x\n",
 							__func__, __LINE__, nDataType, nData);
 						bSync = 1;
 						break;
@@ -728,7 +728,7 @@ int aip_main_task_process(struct syna_hrx_v4l2_dev *hrx_dev)
 					//pAudioType->eDataFmt   = AIP_FORMAT_PCM;
 					//pAudioType->eDecFmt = AIP_FORMAT_PCM;
 					rc = aip_buffer_rd_update(pDataBuffer, nBurstSize);
-					dev_dbg(hrx_dev->dev, "[AIP]:%s(%d), detect as PCM format : %d\n",
+					HRX_LOG(AIP_DEBUG, "[AIP]:%s(%d), detect as PCM format : %d\n",
 						__func__, __LINE__, nBurstSize);
 				}
 			} else if (hrx_dev->eSignalStatus == AIP_SIGNAL_STATUS_STABLE) {
@@ -776,7 +776,7 @@ int aip_main_task_process(struct syna_hrx_v4l2_dev *hrx_dev)
 					hrx_dev->nInputThres   = PCM_BURST_SIZE;
 					pAudioType->eDataFmt   = AIP_FORMAT_PCM;
 					rc = aip_buffer_rd_update(pDataBuffer, nBurstSize);
-					dev_dbg(hrx_dev->dev, "[AIP]:%s(%d), detect as PCM format\n", __func__, __LINE__);
+					HRX_LOG(AIP_DEBUG, "[AIP]:%s(%d), detect as PCM format\n", __func__, __LINE__);
 				}
 			} else if (hrx_dev->eSignalStatus == AIP_SIGNAL_STATUS_STABLE && pAudioType->eDataFmt == AIP_FORMAT_PCM) {
 				for (i = 0; i < (nBurstSize>>2)-1; i++) {
@@ -786,7 +786,7 @@ int aip_main_task_process(struct syna_hrx_v4l2_dev *hrx_dev)
 						pC = pB + 1;
 						pD = pC + 1;
 						if ((*pC>>16) == 0xE000 && (*pD>>16) == 0x0) {// NULL PACKET
-							dev_dbg(hrx_dev->dev, "[AIP]:%s(%d), NULL packet detected\n",
+							HRX_LOG(AIP_DEBUG, "[AIP]:%s(%d), NULL packet detected\n",
 									__func__, __LINE__);
 							continue;
 						} else {
@@ -796,7 +796,7 @@ int aip_main_task_process(struct syna_hrx_v4l2_dev *hrx_dev)
 							pAudioType->eDataFmt   = AIP_FORMAT_UNDEF;
 							rc = aip_buffer_rd_update(pDataBuffer, nBurstSize);
 							bSync = 1;
-							dev_dbg(hrx_dev->dev, "[AIP]:%s(%d), signal unstable, drop %d bytes data\n",
+							HRX_LOG(AIP_DEBUG, "[AIP]:%s(%d), signal unstable, drop %d bytes data\n",
 									__func__, __LINE__, nBurstSize);
 							break;
 						}
@@ -811,7 +811,7 @@ int aip_main_task_process(struct syna_hrx_v4l2_dev *hrx_dev)
 							pCallbackCtx = hrx_dev->pEventCtx;
 							rc = hrx_dev->pEventCB(AIP_EVENT_FORMAT_CHANGE, (void *)&sEventInfo, pCallbackCtx);
 							AIP_CHKRC(rc);
-							dev_dbg(hrx_dev->dev, "[AIP]:%s(%d), input audio format changed to PCM\n", __func__, __LINE__);
+							HRX_LOG(AIP_DEBUG, "[AIP]:%s(%d), input audio format changed to PCM\n", __func__, __LINE__);
 						}
 						hrx_dev->ePreSignalStatus = AIP_SIGNAL_STATUS_STABLE;
 
@@ -819,11 +819,11 @@ int aip_main_task_process(struct syna_hrx_v4l2_dev *hrx_dev)
 							nFrameSize = nBurstSize;
 						} else if (pAudioType->nBitDepth == 16) {
 							nFrameSize = nBurstSize >> 1;
-							dev_dbg(hrx_dev->dev, "16bit set for AIP data process : %d\n", nFrameSize);
+							HRX_LOG(AIP_DEBUG, "16bit set for AIP data process : %d\n", nFrameSize);
 
 						} else if (pAudioType->nBitDepth == 24) {
 							nFrameSize = (nBurstSize * 3) >> 2;
-							dev_dbg(hrx_dev->dev, "24bit set for AIP data process  : %d\n", nFrameSize);
+							HRX_LOG(AIP_DEBUG, "24bit set for AIP data process  : %d\n", nFrameSize);
 						}
 						//request frame buffer
 						pCallbackCtx = hrx_dev->pFrameAllocCtx;
@@ -927,14 +927,14 @@ int aip_main_task_process(struct syna_hrx_v4l2_dev *hrx_dev)
 								(int *)&nDmasize,
 								pCallbackCtx);
 							if (pFrameDes == NULL) {
-								dev_err(hrx_dev->dev, "[AIP]:%s(%d), allocate frame desc failed\n", __func__, __LINE__);
+								HRX_LOG(AIP_ERROR, "[AIP]:%s(%d), allocate frame desc failed\n", __func__, __LINE__);
 								return rc;
 							}
 
 							pDst = pFrameDes->pBuffer;
 
 							if (pDst == NULL) {
-								dev_err(hrx_dev->dev, "[AIP]:%s(%d), allocate frame failed size %d\n", __func__, __LINE__, nDmasize);
+								HRX_LOG(AIP_ERROR, "[AIP]:%s(%d), allocate frame failed size %d\n", __func__, __LINE__, nDmasize);
 								return rc;
 							}
 							//TBC::Workaround. Refine the code
@@ -966,13 +966,13 @@ int aip_main_task_process(struct syna_hrx_v4l2_dev *hrx_dev)
 					//update input buffer read pointer
 					rc = aip_buffer_rd_update(pDataBuffer, nBurstSize);
 					AIP_CHKRC(rc);
-					dev_dbg(hrx_dev->dev, "[AIP]:%s(%d), produce a frame, size %d, pts [0x%x][0x%x] Buffer = %p\n", __func__, __LINE__, nFrameSize, nPtsHi, nPtsLo, pFrameDes->pBuffer);
+					HRX_LOG(AIP_DEBUG, "[AIP]:%s(%d), produce a frame, size %d, pts [0x%x][0x%x] Buffer = %p\n", __func__, __LINE__, nFrameSize, nPtsHi, nPtsLo, pFrameDes->pBuffer);
 					} else {
 						sEventInfo.sFormatInfo.eDataFmt = AIP_FORMAT_PCM;
 						pCallbackCtx = hrx_dev->pEventCtx;
 						rc = hrx_dev->pEventCB(AIP_EVENT_FORMAT_CHANGE, (void *)&sEventInfo, pCallbackCtx);
 						AIP_CHKRC(rc);
-						dev_dbg(hrx_dev->dev, "[AIP]:%s(%d), input audio format changed to PCM\n",
+						HRX_LOG(AIP_DEBUG, "[AIP]:%s(%d), input audio format changed to PCM\n",
 								__func__, __LINE__);
 						hrx_dev->ePreSignalStatus = AIP_SIGNAL_STATUS_STABLE;
 						//update input buffer read pointer
@@ -1026,7 +1026,7 @@ int aip_create_main_task(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	ret = AMPMsgQ_Init(&hrx_dev->aip_main_msg_queue, HRX_ISR_MSGQ_SIZE);
 	if (unlikely(ret != S_OK)) {
-		dev_err(hrx_dev->dev, "hrx_msg_queue init: failed, err:%8x\n", ret);
+		HRX_LOG(AIP_ERROR, "hrx_msg_queue init: failed, err:%8x\n", ret);
 		return -1;
 	}
 
@@ -1051,5 +1051,5 @@ void aip_stop_main_task(struct syna_hrx_v4l2_dev *hrx_dev)
 	sema_init(&hrx_dev->aip_main_sem, 0);
 	ret = AMPMsgQ_Destroy(&hrx_dev->aip_main_msg_queue);
 	if (unlikely(ret != S_OK))
-		dev_err(hrx_dev->dev, "%s:%d: HRX MsgQ Destroy FAILED, err:%8x\n", __func__, __LINE__, ret);
+		HRX_LOG(AIP_ERROR, "%s:%d: HRX MsgQ Destroy FAILED, err:%8x\n", __func__, __LINE__, ret);
 }

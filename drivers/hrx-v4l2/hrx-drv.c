@@ -381,7 +381,7 @@ void hrx_reset_audio(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	hrx_reg_write(hrx_dev, HDMI_GLOBAL_SWRESET_REQUEST_AUDIO,
 			HDMI_GLOBAL_SWRESET_REQUEST);
-	dev_dbg(hrx_dev->dev, "In this fn %s\n", __func__);
+	HRX_LOG(HRX_DRV_DEBUG, "In this fn %s\n", __func__);
 }
 
 
@@ -407,7 +407,6 @@ bool hrx_is_5v_connected(struct syna_hrx_v4l2_dev *hrx_dev)
 		mdelay(5);
 		value = syna_hrx_get_hrx5v(hrx_dev);
 	}
-	dev_dbg(hrx_dev->dev, "PWR5V_STATUS = %x\n", value);
 	if ((value & 0x01) == 0x00)
 		return false;
 	else
@@ -416,7 +415,7 @@ bool hrx_is_5v_connected(struct syna_hrx_v4l2_dev *hrx_dev)
 
 int hrx_toggle_hpd(struct syna_hrx_v4l2_dev *hrx_dev, bool hpd)
 {
-	//dev_dbg(hrx_dev->dev,"Toggle HPD %x -> %d\n", hrx_dev->gpio_hpd, hpd);
+	//HRX_LOG(HRX_DRV_DEBUG,"Toggle HPD %x -> %d\n", hrx_dev->gpio_hpd, hpd);
 	syna_hrx_set_hpd(hrx_dev, hpd);
 
 	/* Potential fix for scdc tmds clk ratio not changing*/
@@ -528,7 +527,7 @@ static int hrx_set_timer_base(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	if (!hrx_dev->timer_base_locked)
 		return -ETIMEDOUT;
-	dev_dbg(hrx_dev->dev, "timer_base_locked\n");
+	HRX_LOG(HRX_DRV_DEBUG, "timer_base_locked\n");
 	return 0;
 }
 
@@ -551,20 +550,20 @@ static void hrx_set_hdcp_version(struct syna_hrx_v4l2_dev *hrx_dev,
 {
 	switch (version) {
 	case HRX_HDCP_VERSION_AUTO:
-		dev_dbg(hrx_dev->dev, "setting hdcp version to auto\n");
+		HRX_LOG(HRX_DRV_DEBUG, "setting hdcp version to auto\n");
 		/* disable override of version */
 		hrx_reg_mask_write(hrx_dev, 0x0, HDMI_HDCP22_CONFIG, 1, BIT(1));
 		break;
 
 	case HRX_HDCP_VERSION_14:
-		dev_dbg(hrx_dev->dev, "restrict hdcp version to hdcp 1.4\n");
+		HRX_LOG(HRX_DRV_DEBUG, "restrict hdcp version to hdcp 1.4\n");
 		/* override the version */
 		hrx_reg_mask_write(hrx_dev, 0x0, HDMI_HDCP22_CONFIG, 2, BIT(2));
 		hrx_reg_mask_write(hrx_dev, 0x1, HDMI_HDCP22_CONFIG, 1, BIT(1));
 		break;
 
 	default:
-		dev_err(hrx_dev->dev, "invalid version selection : %d\n", version);
+		HRX_LOG(HRX_DRV_ERROR, "invalid version selection : %d\n", version);
 	}
 }
 
@@ -584,7 +583,7 @@ int hrx_query_dv_timings(struct syna_hrx_v4l2_dev *hrx_dev,
 	memset(timings, 0, sizeof(*timings));
 	tmds_valid = hrx_tmds_valid(hrx_dev);
 
-	dev_dbg(hrx_dev->dev, "is_tmds_valid = %d\n", tmds_valid);
+	HRX_LOG(HRX_DRV_DEBUG, "is_tmds_valid = %d\n", tmds_valid);
 	mdelay(40);
 
 	/* workaround added for random BSTATUS HDMI_MODE=0 error on
@@ -595,17 +594,17 @@ int hrx_query_dv_timings(struct syna_hrx_v4l2_dev *hrx_dev,
 		HDMI_VMON_STATUS6_VACTIVE_OFFSET,
 		HDMI_VMON_STATUS6_VACTIVE_MASK);
 	dframe_stat = hrx_reg_read(hrx_dev, HDMI_DEFRAMER_STATUS);
-	dev_dbg(hrx_dev->dev, "dframe_stat = 0x%x, height = %d\n",
+	HRX_LOG(HRX_DRV_DEBUG, "dframe_stat = 0x%x, height = %d\n",
 					dframe_stat, bt->height);
 
 	if (bt->height < TIMING_SANITY_CHECK_HEIGHT) {
-		dev_info(hrx_dev->dev, "re-init phy as unexpected timings detected.\n");
+		HRX_LOG(HRX_DRV_INFO, "re-init phy as unexpected timings detected.\n");
 		hrx_phy_re_init(hrx_dev);
 		return -1;
 	}
 
 	if (!tmds_valid && !hrx_tmds_valid(hrx_dev)) {
-		dev_err(hrx_dev->dev, "Failed to get tmds_valid stable\n");
+		HRX_LOG(HRX_DRV_ERROR, "Failed to get tmds_valid stable\n");
 		return -1;
 	}
 
@@ -646,11 +645,11 @@ int hrx_query_dv_timings(struct syna_hrx_v4l2_dev *hrx_dev,
 		HDMI_VMON_STATUS7_ILACE_DETECT) ?
 		V4L2_DV_INTERLACED : V4L2_DV_PROGRESSIVE;
 
-	dev_info(hrx_dev->dev, "width = %d, hfrontporch = %d, hsync = %d, hbackporch = %d\n",
+	HRX_LOG(HRX_DRV_INFO, "width = %d, hfrontporch = %d, hsync = %d, hbackporch = %d\n",
 		bt->width, bt->hfrontporch, bt->hsync, bt->hbackporch);
-	dev_info(hrx_dev->dev, "height = %d, vfrontporch = %d, vsync = %d, vbackporch = %d\n",
+	HRX_LOG(HRX_DRV_INFO, "height = %d, vfrontporch = %d, vsync = %d, vbackporch = %d\n",
 		bt->height, bt->vfrontporch, bt->vsync, bt->vbackporch);
-	dev_info(hrx_dev->dev, "interlaced =%d\n", bt->interlaced);
+	HRX_LOG(HRX_DRV_INFO, "interlaced =%d\n", bt->interlaced);
 
 	return 0;
 }
@@ -661,7 +660,7 @@ int hrx_get_tg_params(struct syna_hrx_v4l2_dev *hrx_dev, VIP_TG_PARAMS *pParams)
 	hrx_display_resolution res = hrx_dev->video_params.HrxIpTimingParam.DispResId;
 	hrx_sig_video_format resMode = hrx_dev->video_params.VideoFrmt;
 
-	dev_dbg(hrx_dev->dev, "enter, res = %d, resMode = %d\n", res, resMode);
+	HRX_LOG(HRX_DRV_DEBUG, "enter, res = %d, resMode = %d\n", res, resMode);
 
 	pParams->field_flag = 0;
 	pParams->mode_3d = 0;
@@ -815,7 +814,7 @@ int hrx_get_tg_params(struct syna_hrx_v4l2_dev *hrx_dev, VIP_TG_PARAMS *pParams)
 		pParams->vtotal = 2250;
 		break;
 	default:
-		dev_info(hrx_dev->dev, "doesn't support input resolution, resID:%d\n", res);
+		HRX_LOG(HRX_DRV_INFO, "doesn't support input resolution, resID:%d\n", res);
 			r = -1;
 		break;
 	}
@@ -930,7 +929,7 @@ void hrx_audio_pll_init(struct syna_hrx_v4l2_dev *hrx_dev)
 	hrx_reg_mask_write(hrx_dev, 0x1, SNPS_AUDPLL_CONFIG3,
 		SNPS_AUDPLL_CONFIG3_GEAR_SHIFT_OFFSET,
 		SNPS_AUDPLL_CONFIG3_GEAR_SHIFT_MASK);
-	dev_dbg(hrx_dev->dev, "tmds_valid = %d\n", hrx_tmds_valid(hrx_dev));
+	HRX_LOG(HRX_DRV_DEBUG, "tmds_valid = %d\n", hrx_tmds_valid(hrx_dev));
 
 	AudPllCtrl.reg = glb_reg_read(HDMIRX_WRAP_REG_BASE+RA_HDMI_RX_WRAP_AUDIO_PLL_CTRL);
 	AudPllCtrl.uAUDIO_PLL_CTRL_hdmiRxAudPLL_itest_rst_n = 0;
@@ -956,7 +955,7 @@ void hrx_audio_pll_init(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	hrx_reg_write(hrx_dev, 0x1030, SNPS_AUDPLL_CONFIG3);
 
-	dev_dbg(hrx_dev->dev, " ******  Waiting for SNPS AUDPLL DigInterface to get stable.... ******");
+	HRX_LOG(HRX_DRV_DEBUG, " ******  Waiting for SNPS AUDPLL DigInterface to get stable.... ******");
 	pll_ready = (hrx_reg_read(hrx_dev, SNPS_AUDPLL_STATUS) & 0x02);
 	while ((pll_ready != 2) && timeout--) {
 		udelay(2);
@@ -972,7 +971,7 @@ void hrx_audio_pll_init(struct syna_hrx_v4l2_dev *hrx_dev)
 		pll_ready = (hrx_reg_read(hrx_dev, SNPS_AUDPLL_STATUS) & 0x02);
 	}
 
-	dev_dbg(hrx_dev->dev, " pll_ready = %d\n", pll_ready);
+	HRX_LOG(HRX_DRV_DEBUG, " pll_ready = %d\n", pll_ready);
 	hrx_reg_mask_write(hrx_dev, 0x1, SNPS_AUDPLL_CONFIG3,
 		SNPS_AUDPLL_CONFIG3_GEAR_SHIFT_OFFSET,
 		SNPS_AUDPLL_CONFIG3_GEAR_SHIFT_MASK);
@@ -992,7 +991,7 @@ void hrx_audio_pll_init(struct syna_hrx_v4l2_dev *hrx_dev)
 		SNPS_AUDPLL_CONFIG3_ENP_OFFSET,
 		SNPS_AUDPLL_CONFIG3_ENP_MASK);
 	udelay(2);
-	dev_dbg(hrx_dev->dev, " ****** Waiting for SNPS AUDPLL lock...  ******");
+	HRX_LOG(HRX_DRV_DEBUG, " ****** Waiting for SNPS AUDPLL lock...  ******");
 	pll_lock = (hrx_reg_read(hrx_dev, SNPS_AUDPLL_STATUS) & 0x01);
 	timeout = 500;
 	while ((pll_lock != 1) && timeout--) {
@@ -1001,7 +1000,7 @@ void hrx_audio_pll_init(struct syna_hrx_v4l2_dev *hrx_dev)
 		pll_lock = (hrx_reg_read(hrx_dev, SNPS_AUDPLL_STATUS) & 0x01);
 	}
 
-	dev_dbg(hrx_dev->dev, " pll_lock = %d\n", pll_lock);
+	HRX_LOG(HRX_DRV_DEBUG, " pll_lock = %d\n", pll_lock);
 	hrx_reg_mask_write(hrx_dev, 0x0, HDMI_PKT_0_INT_MASK_N,
 		HDMI_PKT_0_INT_MASK_N_ACR_OFFSET,
 		HDMI_PKT_0_INT_MASK_N_ACR_MASK);
@@ -1025,7 +1024,7 @@ static void hrx_load_default_settings(struct syna_hrx_v4l2_dev *hrx_dev)
 	syna_hrx_write_default_edid(hrx_dev);
 	syna_hrx_read_edid(hrx_dev, edid);
 	if (!syna_hrx_validate_edid(edid)) {
-		dev_err(hrx_dev->dev, "EDID validation failed\n");
+		HRX_LOG(HRX_DRV_ERROR, "EDID validation failed\n");
 		return;
 	};
 	mdelay(200);
@@ -1035,13 +1034,13 @@ static void hrx_load_default_settings(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	ret = hrx_wait_ready(hrx_dev);
 	if (ret)
-		dev_err(hrx_dev->dev, "Failed to wait for controller ready ret =%d\n", ret);
+		HRX_LOG(HRX_DRV_ERROR, "Failed to wait for controller ready ret =%d\n", ret);
 
 	mdelay(50);
 	/* Basic integrity check */
 	val = hrx_reg_read(hrx_dev, HDMI_CORE_ID);
 	if (val != HDMI_CORE_ID_VALUE)
-		dev_err(hrx_dev->dev, "!!!!!!!!!!! invalid CORE_ID=0x%x (expected 0x%x)\n",
+		HRX_LOG(HRX_DRV_ERROR, "!!!!!!!!!!! invalid CORE_ID=0x%x (expected 0x%x)\n",
 				val, HDMI_CORE_ID_VALUE);
 
 	/* Controller found and ready: disable interrupts and HPD */
@@ -1053,7 +1052,7 @@ static void hrx_load_default_settings(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	ret = hrx_set_timer_base(hrx_dev);
 	if (ret)
-		dev_err(hrx_dev->dev, "Failed to set reference timer base ret =%d\n", ret);
+		HRX_LOG(HRX_DRV_ERROR, "Failed to set reference timer base ret =%d\n", ret);
 
 	mdelay(50);
 
@@ -1142,7 +1141,7 @@ void hrx_isr_enable(struct syna_hrx_v4l2_dev *hrx_dev)
 
 static void hrx_reset(struct syna_hrx_v4l2_dev *hrx_dev)
 {
-	dev_dbg(hrx_dev->dev, "In this fn [%s]\n", __func__);
+	HRX_LOG(HRX_DRV_DEBUG, "In this fn [%s]\n", __func__);
 	hrx_disable_all_ints(hrx_dev);
 	hrx_enable_vital_ints(hrx_dev);
 	hrx_load_default_settings(hrx_dev);
@@ -1155,7 +1154,7 @@ static void hrx_reset(struct syna_hrx_v4l2_dev *hrx_dev)
 
 void hrx_intr_reset(struct syna_hrx_v4l2_dev *hrx_dev)
 {
-	dev_dbg(hrx_dev->dev, "In this fn [%s]\n", __func__);
+	HRX_LOG(HRX_DRV_DEBUG, "In this fn [%s]\n", __func__);
 	hrx_disable_all_ints(hrx_dev);
 	hrx_enable_vital_ints(hrx_dev);
 }
@@ -1165,12 +1164,12 @@ static int hrx_init(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	hrx_dev->HrxState = HRX_STATE_DISCONNECTED;
 	if (hrx_create_isr_task(hrx_dev) < 0) {
-		dev_err(hrx_dev->dev, "hrx_create_isr_task failed\n");
+		HRX_LOG(HRX_DRV_ERROR, "hrx_create_isr_task failed\n");
 		return -1;
 	};
 
 	if (vip_create_isr_task(hrx_dev) < 0) {
-		dev_err(hrx_dev->dev, "vip_create_isr_task failed\n");
+		HRX_LOG(HRX_DRV_ERROR, "vip_create_isr_task failed\n");
 		return -1;
 	};
 
@@ -1191,14 +1190,14 @@ static int syna_hrx_init_dhub(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	hrx_dev->dhub_vpp = Dhub_GetDhubHandle_ByDhubId(DHUB_ID_VPP_DHUB);
 	if (unlikely(hrx_dev->dhub_vpp == NULL)) {
-		dev_err(hrx_dev->dev, "hrx_dev->dhub_vpp: get failed\n");
+		HRX_LOG(HRX_DRV_ERROR, "hrx_dev->dhub_vpp: get failed\n");
 		return -1;
 	}
-	dev_dbg(hrx_dev->dev, "hrx_dev->dhub_vpp: succcessfully\n");
+	HRX_LOG(HRX_DRV_DEBUG, "hrx_dev->dhub_vpp: succcessfully\n");
 
 	hrx_dev->dhub = Dhub_GetDhubHandle_ByDhubId(DHUB_ID_AG_DHUB);
 	if (unlikely(hrx_dev->dhub == NULL)) {
-		dev_err(hrx_dev->dev, "hrx_dev->dhub: get failed\n");
+		HRX_LOG(HRX_DRV_ERROR, "hrx_dev->dhub: get failed\n");
 		return -1;
 	}
 
@@ -1221,7 +1220,7 @@ static irqreturn_t syna_hrx_isr(int irq, void *arg)
 	if (uiInstate) {
 		semaphore_pop(pSemHandle, intr_id, 1);
 		semaphore_clr_full(pSemHandle, intr_id);
-		dev_dbg(hrx_dev->dev, "semaphore_pop and clr_full for intr_id = %d\n", intr_id);
+		HRX_LOG(HRX_DRV_DEBUG, "semaphore_pop and clr_full for intr_id = %d\n", intr_id);
 	}
 
 	switch (intr_id) {
@@ -1256,7 +1255,7 @@ static irqreturn_t syna_hrx_isr(int irq, void *arg)
 	}
 	default:
 	{
-		dev_info(hrx_dev->dev, "Default: %u\n", intr_id);
+		HRX_LOG(HRX_DRV_INFO, "Default: %u\n", intr_id);
 		ret = IRQ_NONE;
 		break;
 	}
@@ -1279,11 +1278,11 @@ bool hrx_is_hdmi_mode(struct syna_hrx_v4l2_dev *hrx_dev)
 				break;
 
 			IsHDMIMode = (((val & HDMI_DEFRAMER_STATUS_OPMODE_MASK) >> HDMI_DEFRAMER_STATUS_OPMODE_OFFSET) != 0);
-			dev_dbg(hrx_dev->dev, "HDMI_DEFRAMER_STATUS = 0x%x IsHDMIMode = %d", val, IsHDMIMode);
+			HRX_LOG(HRX_DRV_DEBUG, "HDMI_DEFRAMER_STATUS = 0x%x IsHDMIMode = %d", val, IsHDMIMode);
 		}
 	}
 	IsHDMIMode = (((val & HDMI_DEFRAMER_STATUS_OPMODE_MASK) >> HDMI_DEFRAMER_STATUS_OPMODE_OFFSET) != 0);
-	dev_dbg(hrx_dev->dev, "HDMI_DEFRAMER_STATUS = 0x%x IsHDMIMode = %d", val, IsHDMIMode);
+	HRX_LOG(HRX_DRV_DEBUG, "HDMI_DEFRAMER_STATUS = 0x%x IsHDMIMode = %d", val, IsHDMIMode);
 	return IsHDMIMode;
 }
 
@@ -1299,10 +1298,10 @@ int hrx_try_read_vendor_pkt(struct syna_hrx_v4l2_dev *hrx_dev, u32 *VideoFrmt)
 	}
 	if (vendor->hdmi.s3d_struct != HDMI_3D_STRUCTURE_INVALID) {
 		*VideoFrmt = vendor->hdmi.s3d_struct;
-		dev_dbg(hrx_dev->dev, "HRX_DRV_INFO: Read Vendor Info Frame s3d_struct =%d\n", vendor->hdmi.s3d_struct);
+		HRX_LOG(HRX_DRV_DEBUG, "HRX_DRV_INFO: Read Vendor Info Frame s3d_struct =%d\n", vendor->hdmi.s3d_struct);
 	}
 	if (vendor->hdmi.vic) {
-		dev_dbg(hrx_dev->dev, "HRX_DRV_INFO: Read Vendor Info Frame VIC =%d\n", vendor->hdmi.vic);
+		HRX_LOG(HRX_DRV_DEBUG, "HRX_DRV_INFO: Read Vendor Info Frame VIC =%d\n", vendor->hdmi.vic);
 		*VideoFrmt = vendor->hdmi.vic;
 	}
 	return 0;
@@ -1550,7 +1549,7 @@ int get_input_res_pr(struct syna_hrx_v4l2_dev *hrx_dev, hrx_display_resolution *
 		u32 videofmt;
 
 		hrx_try_read_vendor_pkt(hrx_dev, &videofmt);
-		dev_dbg(hrx_dev->dev, "VSIF videofmt = %d\n", videofmt);
+		HRX_LOG(HRX_DRV_DEBUG, "VSIF videofmt = %d\n", videofmt);
 		switch (videofmt) {
 		case 3:
 			mode = HRX_HD_3840X2160P_24HZ;
@@ -1570,7 +1569,7 @@ int get_input_res_pr(struct syna_hrx_v4l2_dev *hrx_dev, hrx_display_resolution *
 		}
 	}
 	*pRes = mode;
-	dev_info(hrx_dev->dev, "HRX_DRV_INFO: VIC=%d, pixel repetition = %d mode =%d\n", vic, *pPr, mode);
+	HRX_LOG(HRX_DRV_INFO, "HRX_DRV_INFO: VIC=%d, pixel repetition = %d mode =%d\n", vic, *pPr, mode);
 	return 0;
 
 }
@@ -1633,7 +1632,7 @@ u32 hrx_get_n(struct syna_hrx_v4l2_dev *hrx_dev)
 	/* pktdec_acr_pb7_4[3:0],[15:8],[23:16] */
 	n = (pb & GENMASK(3, 0)) << 16 | (pb & GENMASK(15, 8)) |
 		(pb & GENMASK(23, 16)) >> 16;
-	dev_dbg(hrx_dev->dev, "N=%d\n", n);
+	HRX_LOG(HRX_DRV_DEBUG, "N=%d\n", n);
 
 	return n;
 }
@@ -1693,7 +1692,7 @@ void hrx_audio_pll_config_static_in(struct syna_hrx_v4l2_dev *hrx_dev)
 		}
 	}
 
-	dev_err(hrx_dev->dev, "REFCLK_CNT set to 0x%X\n", ref_count);
+	HRX_LOG(HRX_DRV_ERROR, "REFCLK_CNT set to 0x%X\n", ref_count);
 	hrx_reg_mask_write(hrx_dev, ref_count, SNPS_AUDPLL_CONFIG2,
 		SNPS_AUDPLL_CONFIG2_REFCLK_CNT_OFFSET,
 		SNPS_AUDPLL_CONFIG2_REFCLK_CNT_MASK);
@@ -1737,7 +1736,7 @@ void hrx_audio_pll_config_dynamic_in(struct syna_hrx_v4l2_dev *hrx_dev)
 		SNPS_AUDPLL_CONFIG3_GEAR_SHIFT_MASK);
 
 	if (!has_audio_clock(hrx_dev)) {
-		dev_err(hrx_dev->dev, "Audio clock off\n");
+		HRX_LOG(HRX_DRV_ERROR, "Audio clock off\n");
 		hrx_reg_mask_write(hrx_dev, 0x0, SNPS_AUDPLL_CONFIG3,
 			SNPS_AUDPLL_CONFIG3_REFPLLRST_N_OFFSET,
 			SNPS_AUDPLL_CONFIG3_REFPLLRST_N_MASK);
@@ -1753,7 +1752,7 @@ void hrx_audio_pll_config_dynamic_in(struct syna_hrx_v4l2_dev *hrx_dev)
 		pll_lock = (hrx_reg_read(hrx_dev, SNPS_AUDPLL_STATUS) & 0x01);
 	}
 	if (!timeout) {
-		dev_err(hrx_dev->dev, "Audio pll lock error. pll lock : 0x%X, audio clock : %d\n",
+		HRX_LOG(HRX_DRV_ERROR, "Audio pll lock error. pll lock : 0x%X, audio clock : %d\n",
 			hrx_reg_read(hrx_dev, SNPS_AUDPLL_STATUS), has_audio_clock(hrx_dev));
 	}
 }
@@ -1876,7 +1875,7 @@ int hdmi_rx_look_up_table(struct syna_hrx_v4l2_dev *hrx_dev, hrx_application_tim
 
 	ret = hrx_query_dv_timings(hrx_dev, &timings);
 	if (ret == -1) {
-		dev_err(hrx_dev->dev, "Failed to query_dv_timings\n");
+		HRX_LOG(HRX_DRV_ERROR, "Failed to query_dv_timings\n");
 		return ret;
 	}
 	if (hrx_is_hdmi_mode(hrx_dev)) {
@@ -1889,7 +1888,7 @@ int hdmi_rx_look_up_table(struct syna_hrx_v4l2_dev *hrx_dev, hrx_application_tim
 		if (!hrx_dev->vsif.valid)
 			vendor->hdmi.s3d_struct = HDMI_3D_STRUCTURE_INVALID;
 		pVideoParams->VideoFrmt = vendor->hdmi.s3d_struct;
-		dev_dbg(hrx_dev->dev, "HRX_DRV_INFO: ResID=%d\n", DispId);
+		HRX_LOG(HRX_DRV_DEBUG, "HRX_DRV_INFO: ResID=%d\n", DispId);
 	}
 
 	Htotal = hrx_reg_mask_read(hrx_dev, HDMI_VMON_STATUS3,
@@ -1943,7 +1942,7 @@ int hdmi_rx_look_up_table(struct syna_hrx_v4l2_dev *hrx_dev, hrx_application_tim
 	//TODO:: correct 3d frmat
 	if (pVideoParams->VideoFrmt == HRX_SIG_VID_FMT_3D_FRAME_PACKING)
 		Vtotal = Vtotal>>1;
-	dev_dbg(hrx_dev->dev, "HRX_DRV_INFO: Htotal=%d, Vtotal=%d, RefRate=%u,\n PixRepValue=%d, RxColDepth=%d VideoFrmt = %d\n",
+	HRX_LOG(HRX_DRV_DEBUG, "HRX_DRV_INFO: Htotal=%d, Vtotal=%d, RefRate=%u,\n PixRepValue=%d, RxColDepth=%d VideoFrmt = %d\n",
 		Htotal, Vtotal, RefRate, PixRepValue, RxColDepth, pVideoParams->VideoFrmt);
 
 	//Lookup table
@@ -1952,7 +1951,7 @@ int hdmi_rx_look_up_table(struct syna_hrx_v4l2_dev *hrx_dev, hrx_application_tim
 	rawData.RefRate = RefRate;
 
 	hrx_hdmi_detect_mode(&rawData, &RefRateIndex, &TimingDispId);
-	dev_dbg(hrx_dev->dev, "HRX_DRV_INFO:  VIC DispId = %d, TimingDispId = %d",
+	HRX_LOG(HRX_DRV_DEBUG, "HRX_DRV_INFO:  VIC DispId = %d, TimingDispId = %d",
 		DispId, TimingDispId);
 
 	if (TimingDispId < HRX_CUSTOM_RESOLUTIONS)
@@ -1986,7 +1985,7 @@ static int hrx_correct_syncPolarity(struct syna_hrx_v4l2_dev *hrx_dev, hrx_appli
 	HSyncPol_timing = pTimingParams->HSyncPol;
 	VSyncPol_timing = pTimingParams->VSyncPol;
 
-	dev_dbg(hrx_dev->dev, "HRX_Correct_SyncPolarity\n");
+	HRX_LOG(HRX_DRV_DEBUG, "HRX_Correct_SyncPolarity\n");
 
 	val = (hrx_reg_read(hrx_dev, HDMI_VMON_STATUS1) & HDMI_VMON_STATUS1_HSYNCWIDTH_MASK);
 	hsync_width = (val >> HDMI_VMON_STATUS1_HSYNCWIDTH_OFFSET);
@@ -2006,13 +2005,13 @@ static int hrx_correct_syncPolarity(struct syna_hrx_v4l2_dev *hrx_dev, hrx_appli
 		VSyncPol_detect = HRX_MW_NEGATIVE_POLARITY;
 
 	if (HSyncPol_detect != HSyncPol_timing) {
-		dev_dbg(hrx_dev->dev, "Inverted HSync polarity had been detected, correct to %s\n",
+		HRX_LOG(HRX_DRV_DEBUG, "Inverted HSync polarity had been detected, correct to %s\n",
 			HSyncPol_detect == HRX_MW_POSITIVE_POLARITY ? "POS":"NEG");
 		pTimingParams->HSyncPol = HSyncPol_detect;
 	}
 
 	if (VSyncPol_detect != VSyncPol_timing) {
-		dev_dbg(hrx_dev->dev, "Inverted VSync polarity had been detected, correct to %s\n",
+		HRX_LOG(HRX_DRV_DEBUG, "Inverted VSync polarity had been detected, correct to %s\n",
 			VSyncPol_detect == HRX_MW_POSITIVE_POLARITY ? "POS":"NEG");
 		pTimingParams->VSyncPol = VSyncPol_detect;
 	}
@@ -2126,7 +2125,7 @@ int hrx_configure_timing_params(struct syna_hrx_v4l2_dev *hrx_dev)
 		rc = hdmi_rx_look_up_table(hrx_dev, &hrx_dev->video_params.HrxIpTimingParam, &hrx_dev->video_params);
 		if (rc != 0) {
 			//Trying once again
-			dev_dbg(hrx_dev->dev, "HRX_DRV_INFO: HDMIRX_LookUpTable failed first time - Retry\n");
+			HRX_LOG(HRX_DRV_DEBUG, "HRX_DRV_INFO: HDMIRX_LookUpTable failed first time - Retry\n");
 			rc = hdmi_rx_look_up_table(hrx_dev, &hrx_dev->video_params.HrxIpTimingParam, &hrx_dev->video_params);
 			if (rc != 0)
 				return -1;
@@ -2140,7 +2139,7 @@ int hrx_configure_timing_params(struct syna_hrx_v4l2_dev *hrx_dev)
 				 * players
 				 */
 
-				dev_info(hrx_dev->dev, "IsHdmiMode = %d load EDID without HF-VSDB not support\n",
+				HRX_LOG(HRX_DRV_INFO, "IsHdmiMode = %d load EDID without HF-VSDB not support\n",
 					hrx_dev->video_params.IsHdmiMode);
 			}
 		}
@@ -2176,7 +2175,7 @@ static int syna_hrx_interrupt_config(struct platform_device *pdev)
 	hrx_dev = (struct syna_hrx_v4l2_dev *)dev_get_drvdata(&pdev->dev);
 	irq = platform_get_irq_byname(pdev, "otg");
 	if (irq < 0) {
-		dev_err(hrx_dev->dev, "fail to get irq for otg\n");
+		HRX_LOG(HRX_DRV_ERROR, "fail to get irq for otg\n");
 		ret = irq;
 		goto err;
 	} else {
@@ -2185,7 +2184,7 @@ static int syna_hrx_interrupt_config(struct platform_device *pdev)
 
 	irq = platform_get_irq_byname(pdev, "hdmirx");
 	if (irq < 0) {
-		dev_err(hrx_dev->dev, "fail to get irq for hdmirx\n");
+		HRX_LOG(HRX_DRV_ERROR, "fail to get irq for hdmirx\n");
 		ret = irq;
 		goto err;
 	} else {
@@ -2194,7 +2193,7 @@ static int syna_hrx_interrupt_config(struct platform_device *pdev)
 
 	irq = platform_get_irq_byname(pdev, "ytg");
 	if (irq < 0) {
-		dev_err(hrx_dev->dev, "fail to get irq for ytg\n");
+		HRX_LOG(HRX_DRV_ERROR, "fail to get irq for ytg\n");
 		ret = irq;
 		goto err;
 	} else {
@@ -2203,7 +2202,7 @@ static int syna_hrx_interrupt_config(struct platform_device *pdev)
 
 	irq = platform_get_irq_byname(pdev, "uvtg");
 	if (irq < 0) {
-		dev_err(hrx_dev->dev, "fail to get irq for uvtg\n");
+		HRX_LOG(HRX_DRV_ERROR, "fail to get irq for uvtg\n");
 		ret = irq;
 		goto err;
 	} else {
@@ -2212,7 +2211,7 @@ static int syna_hrx_interrupt_config(struct platform_device *pdev)
 
 	irq = platform_get_irq_byname(pdev, "itg");
 	if (irq < 0) {
-		dev_err(hrx_dev->dev, "fail to get irq for itg\n");
+		HRX_LOG(HRX_DRV_ERROR, "fail to get irq for itg\n");
 		ret = irq;
 		goto err;
 	} else {
@@ -2221,24 +2220,24 @@ static int syna_hrx_interrupt_config(struct platform_device *pdev)
 
 	irq = platform_get_irq_byname(pdev, "mic3");
 	if (irq < 0) {
-		dev_err(hrx_dev->dev, "fail to get irq for mic3\n");
+		HRX_LOG(HRX_DRV_ERROR, "fail to get irq for mic3\n");
 		ret = irq;
 		goto err;
 	} else {
 		hrx_dev->mic3_intr = irq;
 	}
 
-	dev_info(hrx_dev->dev, "otg_intr = %d [%d]\n", hrx_dev->otg_intr,
+	HRX_LOG(HRX_DRV_INFO, "otg_intr = %d [%d]\n", hrx_dev->otg_intr,
 		(u32)irqd_to_hwirq(irq_get_irq_data(hrx_dev->otg_intr)));
-	dev_info(hrx_dev->dev, "hdmirx_intr = %d [%d]\n", hrx_dev->hdmirx_intr,
+	HRX_LOG(HRX_DRV_INFO, "hdmirx_intr = %d [%d]\n", hrx_dev->hdmirx_intr,
 		(u32)irqd_to_hwirq(irq_get_irq_data(hrx_dev->hdmirx_intr)));
-	dev_info(hrx_dev->dev, "ytg_intr = %d [%d]\n", hrx_dev->ytg_intr,
+	HRX_LOG(HRX_DRV_INFO, "ytg_intr = %d [%d]\n", hrx_dev->ytg_intr,
 		(u32)irqd_to_hwirq(irq_get_irq_data(hrx_dev->ytg_intr)));
-	dev_info(hrx_dev->dev, "uvtg_intr = %d [%d]\n", hrx_dev->uvtg_intr,
+	HRX_LOG(HRX_DRV_INFO, "uvtg_intr = %d [%d]\n", hrx_dev->uvtg_intr,
 		(u32)irqd_to_hwirq(irq_get_irq_data(hrx_dev->uvtg_intr)));
-	dev_info(hrx_dev->dev, "itg_intr = %d [%d]\n", hrx_dev->itg_intr,
+	HRX_LOG(HRX_DRV_INFO, "itg_intr = %d [%d]\n", hrx_dev->itg_intr,
 		(u32)irqd_to_hwirq(irq_get_irq_data(hrx_dev->ytg_intr)));
-	dev_info(hrx_dev->dev, "mic3_intr = %d [%d]\n", hrx_dev->mic3_intr,
+	HRX_LOG(HRX_DRV_INFO, "mic3_intr = %d [%d]\n", hrx_dev->mic3_intr,
 		(u32)irqd_to_hwirq(irq_get_irq_data(hrx_dev->mic3_intr)));
 
 	/* register and enable VIP ISR */
@@ -2278,7 +2277,7 @@ static int syna_hrx_interrupt_config(struct platform_device *pdev)
 	if (ret)
 		goto err;
 
-	dev_info(hrx_dev->dev, "irqs registered succcessfully\n");
+	HRX_LOG(HRX_DRV_INFO, "irqs registered succcessfully\n");
 	return 0;
 err:
 	return ret;
@@ -2301,7 +2300,7 @@ static int syna_hrx_parse_dt(struct platform_device *pdev)
 
 	edid_regs = devm_ioremap_resource(&pdev->dev, hrx_dev->edid_resource);
 	if (IS_ERR(edid_regs)) {
-		dev_err(hrx_dev->dev, "could not remap edid address space: %ld\n", PTR_ERR(edid_regs));
+		HRX_LOG(HRX_DRV_ERROR, "could not remap edid address space: %ld\n", PTR_ERR(edid_regs));
 		return PTR_ERR(edid_regs);
 	} else {
 		hrx_dev->edid_regs = edid_regs;
@@ -2321,7 +2320,7 @@ static int syna_hrx_parse_dt(struct platform_device *pdev)
 	hrx_dev->gpiod_hrxhpd = devm_gpiod_get_optional(&pdev->dev,
 				"hrxhpd", GPIOD_OUT_LOW);
 	if (IS_ERR(hrx_dev->gpiod_hrxhpd)) {
-		dev_err(hrx_dev->dev, "could not get hdmirx hpd gpio, err : %ld\n",
+		HRX_LOG(HRX_DRV_ERROR, "could not get hdmirx hpd gpio, err : %ld\n",
 				PTR_ERR(hrx_dev->gpiod_hrxhpd));
 		return PTR_ERR(hrx_dev->gpiod_hrxhpd);
 	}
@@ -2329,7 +2328,7 @@ static int syna_hrx_parse_dt(struct platform_device *pdev)
 	hrx_dev->gpiod_hrx5v = devm_gpiod_get_optional(&pdev->dev,
 				"hrx5v", GPIOD_IN);
 	if (IS_ERR(hrx_dev->gpiod_hrx5v)) {
-		dev_err(hrx_dev->dev, "could not get hdmirx 5v gpio, err : %ld\n", PTR_ERR(hrx_dev->gpiod_hrx5v));
+		HRX_LOG(HRX_DRV_ERROR, "could not get hdmirx 5v gpio, err : %ld\n", PTR_ERR(hrx_dev->gpiod_hrx5v));
 		ret = PTR_ERR(hrx_dev->gpiod_hrx5v);
 		hrx_dev->gpiod_hrx5v = NULL;
 		return ret;
@@ -2385,11 +2384,11 @@ int hrx_config_audio(struct syna_hrx_v4l2_dev *hrx_dev, bool just_reconfig)
 		hrx_audio_pll_config_dynamic_in(hrx_dev);
 		ret = hrx_wait_audio_lock_poll(hrx_dev);
 		if (ret) {
-			dev_err(hrx_dev->dev, "failed to wait for audio pll lock\n");
+			HRX_LOG(HRX_DRV_ERROR, "failed to wait for audio pll lock\n");
 			return ret;
 		}
 	} else {
-		dev_err(hrx_dev->dev, "no audio detected N=0\n");
+		HRX_LOG(HRX_DRV_ERROR, "no audio detected N=0\n");
 	}
 
 	/* Config */
@@ -2411,7 +2410,7 @@ int hrx_config_audio(struct syna_hrx_v4l2_dev *hrx_dev, bool just_reconfig)
 
 	/* Start */
 	hrx_restart_audio_fifo(hrx_dev);
-	dev_dbg(hrx_dev->dev, "audio fifo enable :%d\n", __LINE__);
+	HRX_LOG(HRX_DRV_DEBUG, "audio fifo enable :%d\n", __LINE__);
 	hrx_get_infoframes(hrx_dev);
 
 	return 0;
@@ -2588,7 +2587,7 @@ bool hrx_check_sample_flat_enabled(struct syna_hrx_v4l2_dev *hrx_dev)
 				HDMI_AUDIO_FIFO_CONFIG_FILL_STOP_OFFSET,
 				HDMI_AUDIO_FIFO_CONFIG_FILL_STOP_MASK);
 			hrx_dev->audFifoDis = 1;
-			dev_dbg(hrx_dev->dev, "audio fifo disable\n");
+			HRX_LOG(HRX_DRV_DEBUG, "audio fifo disable\n");
 			return 0;
 		}
 	} else if (hrx_dev->audFifoDis == 1) {
@@ -2597,7 +2596,7 @@ bool hrx_check_sample_flat_enabled(struct syna_hrx_v4l2_dev *hrx_dev)
 			HDMI_AUDIO_FIFO_CONFIG_FILL_STOP_MASK);
 		hrx_restart_audio_fifo(hrx_dev);
 		hrx_dev->audFifoDis = 0;
-		dev_dbg(hrx_dev->dev, "audio fifo enable\n");
+		HRX_LOG(HRX_DRV_DEBUG, "audio fifo enable\n");
 		return 1;
 	}
 	return 1;
@@ -2633,7 +2632,7 @@ u32 hrx_get_cts(struct syna_hrx_v4l2_dev *hrx_dev)
 	if (cts)
 		hrx_dev->cts = cts;
 
-	dev_dbg(hrx_dev->dev, "CTS=%u\n", cts);
+	HRX_LOG(HRX_DRV_DEBUG, "CTS=%u\n", cts);
 
 	return hrx_dev->cts;
 }
@@ -2648,12 +2647,12 @@ static unsigned int hrx_get_sample_freq_n_cts(struct syna_hrx_v4l2_dev *hrx_dev)
 	n = hrx_get_n(hrx_dev);
 	cts = hrx_get_cts(hrx_dev);
 
-	dev_dbg(hrx_dev->dev, "cts: %u, n: %u\n", cts, n);
+	HRX_LOG(HRX_DRV_DEBUG, "cts: %u, n: %u\n", cts, n);
 
 	if (!n || !cts)
 		return 0;
 
-	dev_dbg(hrx_dev->dev, "tmds_clk: %d\n", hrx_get_tmds_clk(hrx_dev));
+	HRX_LOG(HRX_DRV_DEBUG, "tmds_clk: %d\n", hrx_get_tmds_clk(hrx_dev));
 
 	/* regenerate the audio clock from tmds clock */
 	tmp = (unsigned long)hrx_get_tmds_clk(hrx_dev);
@@ -2662,9 +2661,9 @@ static unsigned int hrx_get_sample_freq_n_cts(struct syna_hrx_v4l2_dev *hrx_dev)
 	do_div(tmp, 128);
 	sf = tmp;
 
-	dev_dbg(hrx_dev->dev, "sf: %d\n", sf);
+	HRX_LOG(HRX_DRV_DEBUG, "sf: %d\n", sf);
 	sf = round_freq(sf);
-	dev_dbg(hrx_dev->dev, "sf(round): %d\n", sf);
+	HRX_LOG(HRX_DRV_DEBUG, "sf(round): %d\n", sf);
 
 	return sf;
 }
@@ -2683,10 +2682,10 @@ unsigned int hrx_get_sample_freq(struct syna_hrx_v4l2_dev *hrx_dev, bool check_a
 	audio_proc_status = hrx_reg_read(hrx_dev, HDMI_AUDIO_PROC_STATUS1);
 	if (check_aud_mute && (audio_proc_status &
 				HDMI_AUDIO_PROC_STATUS1_MUTE)) {
-		dev_dbg(hrx_dev->dev,"audio mute...\n");
+		HRX_LOG(HRX_DRV_DEBUG, "audio mute...\n");
 		if ((n != 0) && (has_clock(hrx_dev)) &&
 				(!has_audio_clock(hrx_dev))) {
-			dev_dbg(hrx_dev->dev, "Recover audio...\n");
+			HRX_LOG(HRX_DRV_DEBUG, "Recover audio...\n");
 			hrx_audio_pll_config_dynamic_in(hrx_dev);
 			hrx_wait_audio_lock_poll(hrx_dev);
 		}
@@ -2699,7 +2698,7 @@ unsigned int hrx_get_sample_freq(struct syna_hrx_v4l2_dev *hrx_dev, bool check_a
 		return sf_n_cts;
 
 	if (!hrx_get_n(hrx_dev))
-		dev_dbg(hrx_dev->dev, "audio N=0 ignored...\n");
+		HRX_LOG(HRX_DRV_DEBUG, "audio N=0 ignored...\n");
 
 	for (i = 0; i < HDMI_AUDIO_PROC_CHSTAT_SIZE; i++) {
 		lstat[i] = hrx_reg_read(hrx_dev, HDMI_AUDIO_PROC_CHSTAT_SP0_L(i));
@@ -2710,7 +2709,7 @@ unsigned int hrx_get_sample_freq(struct syna_hrx_v4l2_dev *hrx_dev, bool check_a
 	}
 
 	if (!ch_status_ready) {
-		dev_dbg(hrx_dev->dev, "audio ch status not ready...\n");
+		HRX_LOG(HRX_DRV_DEBUG, "audio ch status not ready...\n");
 		return 0;
 	}
 
@@ -2748,7 +2747,7 @@ unsigned int hrx_get_sample_freq(struct syna_hrx_v4l2_dev *hrx_dev, bool check_a
 	}
 
 	if (!hrx_dev->audioif.valid) {
-		dev_dbg(hrx_dev->dev, "audio infoframe invalid...\n");
+		HRX_LOG(HRX_DRV_DEBUG, "audio infoframe invalid...\n");
 		return 0;
 	}
 
@@ -2761,7 +2760,7 @@ unsigned int hrx_get_sample_freq(struct syna_hrx_v4l2_dev *hrx_dev, bool check_a
 	case HDMI_AUDIO_SAMPLE_FREQUENCY_176400: return 176400;
 	case HDMI_AUDIO_SAMPLE_FREQUENCY_192000: return 192000;
 	default:
-		dev_dbg(hrx_dev->dev, "audio freq unknown (= 0)...\n");
+		HRX_LOG(HRX_DRV_DEBUG, "audio freq unknown (= 0)...\n");
 		return 0;
 	}
 }
@@ -2829,7 +2828,7 @@ static int hrx_config_controller(struct syna_hrx_v4l2_dev *hrx_dev)
 		case HDMI_CSTATE_PHY_RECONFIG:
 			ret = hrx_wait_phy_unlock_poll(hrx_dev);
 			if (ret)
-				dev_err(hrx_dev->dev, "Failed to wait for PHY Unlock\n");
+				HRX_LOG(HRX_DRV_ERROR, "Failed to wait for PHY Unlock\n");
 
 			hrx_phy_tmds_clock_ratio(hrx_dev, hrx_is_hdmi2(hrx_dev));
 			hrx_dev->hdmi_cstate = HDMI_CSTATE_EQUALIZER;
@@ -2863,7 +2862,7 @@ static int hrx_config_controller(struct syna_hrx_v4l2_dev *hrx_dev)
 					 */
 					hrx_dev->phy_eq_force = true;
 				}
-				dev_dbg(hrx_dev->dev, "[TMDS] is NOT valid! tmds_lost_count = %d\n",
+				HRX_LOG(HRX_DRV_DEBUG, "[TMDS] is NOT valid! tmds_lost_count = %d\n",
 						tmds_lost_count);
 				/* 1.4 repeater CTS, phy re-init early to get TMDS valid high */
 				if (tmds_lost_count == 3)
@@ -2874,7 +2873,7 @@ static int hrx_config_controller(struct syna_hrx_v4l2_dev *hrx_dev)
 				} else if (tmds_lost_count < HRX_6G_TMDS_DETECT_THRESHOLD) {
 					ret = hrx_phy_init(hrx_dev, true,
 						false);
-					dev_dbg(hrx_dev->dev, "Force 6G mode\n");
+					HRX_LOG(HRX_DRV_DEBUG, "Force 6G mode\n");
 				}
 
 				if (tmds_lost_count++ > HRX_6G_TMDS_DETECT_THRESHOLD) {
@@ -2887,7 +2886,7 @@ static int hrx_config_controller(struct syna_hrx_v4l2_dev *hrx_dev)
 			}
 
 			/* If we reached this point then TMDS is valid */
-			dev_dbg(hrx_dev->dev, "[TMDS] is valid!\n");
+			HRX_LOG(HRX_DRV_DEBUG, "[TMDS] is valid!\n");
 			tmds_lost_count = 0;
 			hrx_dev->hdmi_cstate = HDMI_CSTATE_DATAPATH;
 			break;
@@ -2930,7 +2929,7 @@ static int hrx_config_controller(struct syna_hrx_v4l2_dev *hrx_dev)
 		}
 
 		if (hrx_dev->hdmi_cstate == HDMI_CSTATE_CONFIGURED) {
-			dev_info(hrx_dev->dev, "[INFO] controller configured\n");
+			HRX_LOG(HRX_DRV_INFO, "[INFO] controller configured\n");
 			return 0;
 		}
 	}
@@ -2966,7 +2965,7 @@ static int hrx_config(struct syna_hrx_v4l2_dev *hrx_dev)
 			hrx_dev->hdmi_state = HDMI_STATE_PHY_CONFIG;
 			break;
 		case HDMI_STATE_PHY_CONFIG:
-			dev_dbg(hrx_dev->dev, "[SCDC] frl_rate=0x%x\n",
+			HRX_LOG(HRX_DRV_DEBUG, "[SCDC] frl_rate=0x%x\n",
 					(hrx_reg_read(hrx_dev, 0x58c) >> 8) & 0xf);
 			/* Configure Phy */
 			hrx_dev->is_hdmi2 = hrx_is_hdmi2(hrx_dev);
@@ -2982,7 +2981,7 @@ static int hrx_config(struct syna_hrx_v4l2_dev *hrx_dev)
 			/* Configure Controller */
 			ret = hrx_config_controller(hrx_dev);
 			if (ret == -ETIMEDOUT) {
-				dev_err(hrx_dev->dev, "controller config TIMEDOUT\n");
+				HRX_LOG(HRX_DRV_ERROR, "controller config TIMEDOUT\n");
 				ret = -EINVAL;
 				goto out;
 			}
@@ -2993,13 +2992,13 @@ static int hrx_config(struct syna_hrx_v4l2_dev *hrx_dev)
 		case HDMI_STATE_POWER_ON:
 			break;
 		default:
-			dev_err(hrx_dev->dev, "driver is in an invalid state\n");
+			HRX_LOG(HRX_DRV_ERROR, "driver is in an invalid state\n");
 			ret = -EINVAL;
 			goto out;
 		}
 
 		if (hrx_dev->hdmi_state == HDMI_STATE_POWER_ON) {
-			dev_info(hrx_dev->dev, "[INFO] HDMI-RX QP configured :%d\n", just_reconfig_audio);
+			HRX_LOG(HRX_DRV_INFO, "[INFO] HDMI-RX QP configured :%d\n", just_reconfig_audio);
 			if (!just_reconfig_audio)
 				hrx_handle_audio_mute_change(hrx_dev);
 			hrx_enable_vital_ints(hrx_dev);
@@ -3026,7 +3025,7 @@ static void hrx_force_off(struct syna_hrx_v4l2_dev *hrx_dev)
 
 static void hrx_datapath_power_off(struct syna_hrx_v4l2_dev *hrx_dev)
 {
-	dev_dbg(hrx_dev->dev, "In this fn %s\n", __func__);
+	HRX_LOG(HRX_DRV_DEBUG, "In this fn %s\n", __func__);
 	hrx_force_off(hrx_dev);
 
 	hrx_dev->hdmi_state = HDMI_STATE_CONTROLLER_CONFIG;
@@ -3037,18 +3036,18 @@ static void hrx_datapath_power_off(struct syna_hrx_v4l2_dev *hrx_dev)
 
 static void hrx_power_off(struct syna_hrx_v4l2_dev *hrx_dev)
 {
-	dev_dbg(hrx_dev->dev, "In this fn %s\n", __func__);
+	HRX_LOG(HRX_DRV_DEBUG, "In this fn %s\n", __func__);
 //	hrx_force_off(hrx_dev);
 	hrx_dev->hdmi_state = HDMI_STATE_POWER_OFF;
 	hrx_dev->hdmi_cstate = HDMI_CSTATE_NOT_CONFIGURED;
 
 	if (hrx_dev->vip_status == VIP_STATUS_START) {
-		dev_dbg(hrx_dev->dev, "Stopping VIP\n");
+		HRX_LOG(HRX_DRV_DEBUG, "Stopping VIP\n");
 		vip_stop(hrx_dev);
 	}
 
 	if (hrx_dev->aip_status == AIP_STATUS_START) {
-		dev_dbg(hrx_dev->dev, "Stopping AIP\n");
+		HRX_LOG(HRX_DRV_DEBUG, "Stopping AIP\n");
 		aip_stop(hrx_dev);
 	}
 
@@ -3066,10 +3065,10 @@ static int hrx_power_on(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	int ret;
 
-	dev_dbg(hrx_dev->dev, "In this fn %s\n", __func__);
+	HRX_LOG(HRX_DRV_DEBUG, "In this fn %s\n", __func__);
 	ret = hrx_config(hrx_dev);
 	if (ret)
-		dev_err(hrx_dev->dev, "failed to configure HDMI\n");
+		HRX_LOG(HRX_DRV_ERROR, "failed to configure HDMI\n");
 
 	hrx_dev->pending_config = false;
 
@@ -3082,7 +3081,7 @@ static void hrx_handle_tmds_change(struct syna_hrx_v4l2_dev *hrx_dev)
 	bool prev_phy_locked = hrx_dev->phy_locked;
 
 	hrx_dev->phy_locked = hrx_tmds_valid(hrx_dev);
-	dev_dbg(hrx_dev->dev, "[TMDSVALID] %d -> %d\n",
+	HRX_LOG(HRX_DRV_DEBUG, "[TMDSVALID] %d -> %d\n",
 			prev_phy_locked, hrx_dev->phy_locked);
 
 	if (hrx_dev->phy_locked) {
@@ -3091,7 +3090,7 @@ static void hrx_handle_tmds_change(struct syna_hrx_v4l2_dev *hrx_dev)
 		 */
 		msleep_interruptible(20);
 		hrx_dev->phy_locked = hrx_tmds_valid(hrx_dev);
-		dev_dbg(hrx_dev->dev, "[TMDSVALID] %d -> %d\n",
+		HRX_LOG(HRX_DRV_DEBUG, "[TMDSVALID] %d -> %d\n",
 				prev_phy_locked, hrx_dev->phy_locked);
 	}
 
@@ -3114,12 +3113,12 @@ void hrx_handle_clock_change(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	if (!has_clock(hrx_dev)) {
 		hrx_power_off(hrx_dev);
-		dev_dbg(hrx_dev->dev, "[TMDS] clock is off\n");
+		HRX_LOG(HRX_DRV_DEBUG, "[TMDS] clock is off\n");
 		hrx_toggle_scdc_hpd(hrx_dev);
 		hrx_phy_tmds_clock_ratio(hrx_dev, hrx_is_hdmi2(hrx_dev));
 		hrx_enable_vital_ints(hrx_dev);
 	} else {
-		dev_dbg(hrx_dev->dev, "[TMDS] clock is on\n");
+		HRX_LOG(HRX_DRV_DEBUG, "[TMDS] clock is on\n");
 		if (!hrx_tmds_valid(hrx_dev))
 			hrx_phy_re_init(hrx_dev);
 		hrx_power_on(hrx_dev);
@@ -3163,17 +3162,17 @@ int hrx_auto_detect_audio(struct syna_hrx_v4l2_dev *hrx_dev, phrx_auto_detect_au
 		pAudioParam->NumOfChannels = 2;
 
 	if (2 > pAudioParam->NumOfChannels || 8 < pAudioParam->NumOfChannels) {
-		dev_dbg(hrx_dev->dev, "HRX_DRV_INFO: invalid audio channel num (%d), set it to 2 channels\n", pAudioParam->NumOfChannels);
+		HRX_LOG(HRX_DRV_DEBUG, "HRX_DRV_INFO: invalid audio channel num (%d), set it to 2 channels\n", pAudioParam->NumOfChannels);
 		pAudioParam->NumOfChannels = 2;
 	} else if (2 < pAudioParam->NumOfChannels && 6 > pAudioParam->NumOfChannels) {
-		dev_dbg(hrx_dev->dev, "HRX_DRV_INFO: invalid input channel num (%d), set it to 6 channels\n", pAudioParam->NumOfChannels);
+		HRX_LOG(HRX_DRV_DEBUG, "HRX_DRV_INFO: invalid input channel num (%d), set it to 6 channels\n", pAudioParam->NumOfChannels);
 		pAudioParam->NumOfChannels = 6;
 	} else if (6 < pAudioParam->NumOfChannels && 8 > pAudioParam->NumOfChannels) {
-		dev_dbg(hrx_dev->dev, "HRX_DRV_INFO: invalid input channel num (%d), set it to 8 channels\n", pAudioParam->NumOfChannels);
+		HRX_LOG(HRX_DRV_DEBUG, "HRX_DRV_INFO: invalid input channel num (%d), set it to 8 channels\n", pAudioParam->NumOfChannels);
 		pAudioParam->NumOfChannels = 8;
 	}
 
-	dev_dbg(hrx_dev->dev, "HRX_DRV_INFO: Audio param samFre=%d Channel No = %d IsLinearPCM = %d N = %d CTS :%d\n", pAudioParam->SampFreq, pAudioParam->NumOfChannels,
+	HRX_LOG(HRX_DRV_DEBUG, "HRX_DRV_INFO: Audio param samFre=%d Channel No = %d IsLinearPCM = %d N = %d CTS :%d\n", pAudioParam->SampFreq, pAudioParam->NumOfChannels,
 		pAudioParam->IsLinearPCM, pAudioParam->N, pAudioParam->CTS);
 	return RetStatus;
 
@@ -3187,7 +3186,7 @@ static void hrx_print_channel_status(struct syna_hrx_v4l2_dev *hrx_dev)
 	for (i = 0; i < HDMI_AUDIO_PROC_CHSTAT_SIZE; i++) {
 		chstatus = hrx_reg_read(hrx_dev, HDMI_AUDIO_PROC_CHSTAT_SP0_L(i));
 		for (j = 0; j < 4; j++) {
-			dev_dbg(hrx_dev->dev, "0x%02x ",
+			HRX_LOG(HRX_DRV_DEBUG, "0x%02x ",
 				(chstatus >> (j * 8)) & 0xff);
 		}
 	}
@@ -3195,7 +3194,7 @@ static void hrx_print_channel_status(struct syna_hrx_v4l2_dev *hrx_dev)
 	for (i = 0; i < HDMI_AUDIO_PROC_CHSTAT_SIZE; i++) {
 		chstatus = hrx_reg_read(hrx_dev, HDMI_AUDIO_PROC_CHSTAT_SP0_R(i));
 		for (j = 0; j < 4; j++) {
-			dev_dbg(hrx_dev->dev, "0x%02x ",
+			HRX_LOG(HRX_DRV_DEBUG, "0x%02x ",
 				(chstatus >> (j * 8)) & 0xff);
 		}
 	}
@@ -3232,7 +3231,7 @@ int hrx_hbr_mute_wa(struct syna_hrx_v4l2_dev *hrx_dev, int val)
 				HDMI_AUDIO_PROC_CONFIG2_AUD_FMT_CHG_MUTEMASK_N_MASK);
 	}
 
-	dev_dbg(hrx_dev->dev, "%s: val=%d\n", __func__, val);
+	HRX_LOG(HRX_DRV_DEBUG, "%s: val=%d\n", __func__, val);
 
 	return ret;
 }
@@ -3259,25 +3258,25 @@ int hrx_config_channel_spread_en(struct syna_hrx_v4l2_dev *hrx_dev)
 		ret = 0;
 		break;
 	case EARCTX_AUDIO_FORMAT_OBA:
-		dev_dbg(hrx_dev->dev, "The audio fmt OBA is not supported");
+		HRX_LOG(HRX_DRV_DEBUG, "The audio fmt OBA is not supported");
 		break;
 	case EARCTX_AUDIO_FORMAT_DTS:
-		dev_dbg(hrx_dev->dev, "The audio fmt 3D_OBA is not supported");
+		HRX_LOG(HRX_DRV_DEBUG, "The audio fmt 3D_OBA is not supported");
 		break;
 	case EARCTX_AUDIO_FORMAT_MSA:
-		dev_dbg(hrx_dev->dev, "The audio fmt MSA is not supported");
+		HRX_LOG(HRX_DRV_DEBUG, "The audio fmt MSA is not supported");
 		break;
 	case EARCTX_AUDIO_FORMAT_OBMSA:
-		dev_dbg(hrx_dev->dev, "The audio fmt OBMSA is not supported");
+		HRX_LOG(HRX_DRV_DEBUG, "The audio fmt OBMSA is not supported");
 		break;
 	case EARCTX_AUDIO_FORMAT_3D:
-		dev_dbg(hrx_dev->dev, "The audio fmt 3D is not supported");
+		HRX_LOG(HRX_DRV_DEBUG, "The audio fmt 3D is not supported");
 		break;
 	case EARCTX_AUDIO_FORMAT_3D_OBA:
-		dev_dbg(hrx_dev->dev, "The audio fmt 3D_OBA is not supported");
+		HRX_LOG(HRX_DRV_DEBUG, "The audio fmt 3D_OBA is not supported");
 		break;
 	default:
-		dev_dbg(hrx_dev->dev, "The audio format is not supported");
+		HRX_LOG(HRX_DRV_DEBUG, "The audio format is not supported");
 		break;
 	}
 
@@ -3286,7 +3285,7 @@ int hrx_config_channel_spread_en(struct syna_hrx_v4l2_dev *hrx_dev)
 			   HDMI_AUDIO_PROC_CONFIG0_CHAN_SPREAD_EN_OFFSET,
 			   HDMI_AUDIO_PROC_CONFIG0_CHAN_SPREAD_EN_MASK);
 
-	dev_dbg(hrx_dev->dev, "%s: enable=%d\n", __func__, aud_chan_spread_en);
+	HRX_LOG(HRX_DRV_DEBUG, "%s: enable=%d\n", __func__, aud_chan_spread_en);
 
 	return ret;
 }
@@ -3298,7 +3297,7 @@ int hrx_get_aud_err(struct syna_hrx_v4l2_dev *hrx_dev, u32 *pAudErr)
 		hrx_check_sample_flat_enabled(hrx_dev);
 
 	if (hrx_dev->audErrCnt > 5) {
-		dev_err(hrx_dev->dev, "audio error count : %d\n", hrx_dev->audErrCnt);
+		HRX_LOG(HRX_DRV_ERROR, "audio error count : %d\n", hrx_dev->audErrCnt);
 		*pAudErr = 1;
 		hrx_dev->audErrCnt = 0;
 	} else
@@ -3312,7 +3311,7 @@ static void hrx_handle_video_change(struct syna_hrx_v4l2_dev *hrx_dev)
 	struct v4l2_dv_timings timings;
 
 	if (hrx_tmds_valid(hrx_dev) && hdmi_is_on(hrx_dev)) {
-		dev_dbg(hrx_dev->dev, "[VIDEO] video change interrupt\n");
+		HRX_LOG(HRX_DRV_DEBUG, "[VIDEO] video change interrupt\n");
 		hrx_query_dv_timings(hrx_dev, &timings);
 		hrx_datapath_power_off(hrx_dev);
 		hrx_power_on(hrx_dev);
@@ -3331,7 +3330,7 @@ void hrx_handle_audio_change(struct syna_hrx_v4l2_dev *hrx_dev,
 	    (avp1_stat & HDMI_AVPUNIT_1_INT_STATUS_AUD_CHSTATUS_SP1) ||
 	    (avp1_stat & HDMI_AVPUNIT_1_INT_STATUS_AUD_CHSTATUS_SP2) ||
 	    (avp1_stat & HDMI_AVPUNIT_1_INT_STATUS_AUD_CHSTATUS_SP3)) {
-		dev_dbg(hrx_dev->dev, "[interrupt:audio] audio ch status (0x%x)\n",
+		HRX_LOG(HRX_DRV_DEBUG, "[interrupt:audio] audio ch status (0x%x)\n",
 			avp1_stat);
 		hrx_print_channel_status(hrx_dev);
 		hrx_handle_audio_mute_change(hrx_dev);
@@ -3340,7 +3339,7 @@ void hrx_handle_audio_change(struct syna_hrx_v4l2_dev *hrx_dev,
 	}
 	if (pkt0_stat & HDMI_PKT_0_INT_STATUS_ACR) {
 		hrx_reg_read(hrx_dev, HDMI_PKTDEC_ACR_PH);
-		dev_dbg(hrx_dev->dev, "[interrupt:audio] ACR change (CTS=%d,N=%d)\n",
+		HRX_LOG(HRX_DRV_DEBUG, "[interrupt:audio] ACR change (CTS=%d,N=%d)\n",
 			hrx_reg_read(hrx_dev, HDMI_PKTDEC_ACR_PB(0)),
 			hrx_reg_read(hrx_dev, HDMI_PKTDEC_ACR_PB(1)));
 		restart = false;
@@ -3350,7 +3349,7 @@ void hrx_handle_audio_change(struct syna_hrx_v4l2_dev *hrx_dev,
 		 * overflow due to keep old aufio infoframes values that affect
 		 * audio fifo rate extraction
 		 */
-		dev_dbg(hrx_dev->dev, "[interrupt:audio] fifo underflow\n");
+		HRX_LOG(HRX_DRV_DEBUG, "[interrupt:audio] fifo underflow\n");
 		restart = true;
 	}
 	if (avp1_stat & HDMI_AVPUNIT_1_INT_STATUS_AFIFO_OVERFLOW) {
@@ -3358,17 +3357,17 @@ void hrx_handle_audio_change(struct syna_hrx_v4l2_dev *hrx_dev,
 		 * overflow due to keep old aufio infoframes values that affect
 		 * audio fifo rate extraction
 		 */
-		dev_dbg(hrx_dev->dev, "[interrupt:audio] fifo overflow\n");
+		HRX_LOG(HRX_DRV_DEBUG, "[interrupt:audio] fifo overflow\n");
 		restart = true;
 		hrx_dev->audErrCnt++;
-		dev_dbg(hrx_dev->dev, "Audio err count :%d\n", hrx_dev->audErrCnt);
+		HRX_LOG(HRX_DRV_DEBUG, "Audio err count :%d\n", hrx_dev->audErrCnt);
 	}
 	if (avp1_stat & HDMI_AVPUNIT_1_INT_MASK_N_AUD_FMT_CHG_MASK) {
-		dev_dbg(hrx_dev->dev, "[interrupt:audio] format change\n");
+		HRX_LOG(HRX_DRV_DEBUG, "[interrupt:audio] format change\n");
 		restart = true;
 	}
 	if (pkt0_stat & HDMI_PKT_0_INT_STATUS_ACR_N) {
-		dev_dbg(hrx_dev->dev, "[interrupt:audio] N change (%d)\n",
+		HRX_LOG(HRX_DRV_DEBUG, "[interrupt:audio] N change (%d)\n",
 			hrx_get_n(hrx_dev));
 		restart = true;
 		if (hdmi_is_on(hrx_dev) || hrx_dev->hdmi_cstate == HDMI_CSTATE_AUDIO) {
@@ -3377,13 +3376,13 @@ void hrx_handle_audio_change(struct syna_hrx_v4l2_dev *hrx_dev,
 		}
 	}
 	if (pkt0_stat & HDMI_PKT_0_INT_STATUS_ACR_CTS) {
-		dev_dbg(hrx_dev->dev, "[interrupt:audio] CTS change (%u)\n",
+		HRX_LOG(HRX_DRV_DEBUG, "[interrupt:audio] CTS change (%u)\n",
 			hrx_get_cts(hrx_dev));
 		restart = true;
 	}
 	if (avp1_stat & HDMI_AVPUNIT_1_INT_STATUS_AFIFO_THR_PASS) {
 		hrx_hbr_mute_wa(hrx_dev, 1);
-		dev_dbg(hrx_dev->dev, "[interrupt:audio] TRH Pass\n");
+		HRX_LOG(HRX_DRV_DEBUG, "[interrupt:audio] TRH Pass\n");
 		restart = false;
 	}
 
@@ -3393,7 +3392,7 @@ void hrx_handle_audio_change(struct syna_hrx_v4l2_dev *hrx_dev,
 		 * overflow due to keep old aufio infoframes values that affect
 		 * audio fifo rate extraction
 		 */
-		dev_dbg(hrx_dev->dev, "[interrupt:audio] audio infoframe for new audio type\n");
+		HRX_LOG(HRX_DRV_DEBUG, "[interrupt:audio] audio infoframe for new audio type\n");
 		restart = true;
 	}
 
@@ -3401,7 +3400,7 @@ void hrx_handle_audio_change(struct syna_hrx_v4l2_dev *hrx_dev,
 		hrx_config_channel_spread_en(hrx_dev);
 		hrx_reg_write(hrx_dev, 0x1, HDMI_PKTDEC_ACR_MAXMIN_CLEAR);
 		hrx_restart_audio_fifo(hrx_dev);
-		dev_dbg(hrx_dev->dev, "audio fifo enable :%d\n", __LINE__);
+		HRX_LOG(HRX_DRV_DEBUG, "audio fifo enable :%d\n", __LINE__);
 	}
 }
 
@@ -3413,7 +3412,7 @@ static void hrx_handle_audio_pll_clk_lkd_change(struct syna_hrx_v4l2_dev *hrx_de
 	hrx_dev->audio_locked = hrx_audio_valid(hrx_dev) &&
 				has_audio_clock(hrx_dev) &&
 				has_audio_locked(hrx_dev);
-	dev_dbg(hrx_dev->dev, "[AUDIO] audio_locked=%d->%d (audpll)\n",
+	HRX_LOG(HRX_DRV_DEBUG, "[AUDIO] audio_locked=%d->%d (audpll)\n",
 			prev_audio_locked, hrx_dev->audio_locked);
 }
 
@@ -3428,7 +3427,7 @@ static unsigned int hrx_isr_irq_handler(struct syna_hrx_v4l2_dev *hrx_dev, u32 i
 	bool aip_restart = false;
 
 
-	dev_dbg(hrx_dev->dev, "%s: irq : %x\n", __func__, irq);
+	HRX_LOG(HRX_DRV_DEBUG, "%s: irq : %x\n", __func__, irq);
 
 	mu0_stat = 0x0 | (irq & HDMI_MAINUNIT_0_INT_STATUS_TMDSQP_CK_OFF);
 	mu2_stat = 0x0 | ((irq >> 2) & HDMI_MAINUNIT_2_INT_STATUS_TMDSVALID_STABLE);
@@ -3437,7 +3436,7 @@ static unsigned int hrx_isr_irq_handler(struct syna_hrx_v4l2_dev *hrx_dev, u32 i
 	scdc_stat = 0x0;
 	hdcp_stat = 0x0 | (irq & HDCP_INTR) | ((irq >> 4) & HDMI_HDCP_INT_STATUS_AKSV_RCV);
 	avp1_stat = irq & AVPUNIT1_INTR;
-	dev_dbg(hrx_dev->dev, "%s: m0:%x, m2:%x, pkt0:%x, scdc:%x, avp1:%x, hdcp:%x\n", __func__,
+	HRX_LOG(HRX_DRV_DEBUG, "%s: m0:%x, m2:%x, pkt0:%x, scdc:%x, avp1:%x, hdcp:%x\n", __func__,
 					mu0_stat, mu2_stat, pkt0_stat, scdc_stat, avp1_stat, hdcp_stat);
 
 	cmu_stat = hrx_reg_read(hrx_dev, HDMI_CMU_STATUS);
@@ -3457,7 +3456,7 @@ static unsigned int hrx_isr_irq_handler(struct syna_hrx_v4l2_dev *hrx_dev, u32 i
 	if ((avp1_check & (AVPUNIT1_INTR)) | (pkt0_check & (PKT_0_INTR | HDMI_PKT_0_INT_STATUS_AUDIF))) {
 		avp1_mask = hrx_reg_read(hrx_dev, HDMI_AVPUNIT_1_INT_MASK_N);
 		pkt0_mask = hrx_reg_read(hrx_dev, HDMI_PKT_0_INT_MASK_N);
-		dev_err(hrx_dev->dev, "Error : %x(%x):%x(%x)\n", avp1_check, avp1_mask, pkt0_check, pkt0_mask);
+		HRX_LOG(HRX_DRV_ERROR, "Error : %x(%x):%x(%x)\n", avp1_check, avp1_mask, pkt0_check, pkt0_mask);
 		hrx_reg_write(hrx_dev, avp1_mask, HDMI_AVPUNIT_1_INT_MASK_N);
 		hrx_reg_write(hrx_dev, pkt0_mask, HDMI_PKT_0_INT_MASK_N);
 		hrx_clear_ints(hrx_dev);
@@ -3495,7 +3494,7 @@ static unsigned int hrx_isr_irq_handler(struct syna_hrx_v4l2_dev *hrx_dev, u32 i
 
 	if ((avp1_stat & HDMI_IRQ_AUDIO_AVP1_FLAG) ||
 		(pkt0_stat & HDMI_IRQ_AUDIO_PKT0_FLAG)) {
-		dev_dbg(hrx_dev->dev, "[interrupt:audio] audio\n");
+		HRX_LOG(HRX_DRV_DEBUG, "[interrupt:audio] audio\n");
 		hrx_handle_audio_change(hrx_dev, avp1_stat, pkt0_stat);
 		hrx_auto_detect_audio(hrx_dev, &hrx_dev->audio_params);
 		//aip_restart = true;
@@ -3506,7 +3505,7 @@ static unsigned int hrx_isr_irq_handler(struct syna_hrx_v4l2_dev *hrx_dev, u32 i
 	    (pkt0_stat & HDMI_PKT_0_INT_STATUS_GCP)) {
 		hrx_handle_audio_mute_change(hrx_dev);
 		if (avp1_stat & HDMI_AVPUNIT_1_INT_STATUS_AUD_MUTE) {
-			dev_dbg(hrx_dev->dev, "[interrupt:audio] audio mute\n");
+			HRX_LOG(HRX_DRV_DEBUG, "[interrupt:audio] audio mute\n");
 			//dw_hdmi_handle_earctx_audio_change(hrx_dev);
 		}
 	}
@@ -3516,7 +3515,7 @@ static unsigned int hrx_isr_irq_handler(struct syna_hrx_v4l2_dev *hrx_dev, u32 i
 
 	if (scdc_stat) {
 		if (hrx_dev->is_hdmi2 != hrx_is_hdmi2(hrx_dev)) {
-			dev_info(hrx_dev->dev, "[SCDC] hdmi2=%d->%d, scrambling=%d->%d, frl=%d->%d\n",
+			HRX_LOG(HRX_DRV_INFO, "[SCDC] hdmi2=%d->%d, scrambling=%d->%d, frl=%d->%d\n",
 					hrx_dev->is_hdmi2, hrx_is_hdmi2(hrx_dev),
 					hrx_dev->is_scrambled, is_scrambled(hrx_dev),
 					hrx_dev->is_frl, is_frl(hrx_dev));
@@ -3527,31 +3526,31 @@ static unsigned int hrx_isr_irq_handler(struct syna_hrx_v4l2_dev *hrx_dev, u32 i
 			aip_restart = true;
 		}
 
-		dev_info(hrx_dev->dev, "[SCDC] stat = 0x%x, 0x584 = 0x%x, frl=0x%x\n",
+		HRX_LOG(HRX_DRV_INFO, "[SCDC] stat = 0x%x, 0x584 = 0x%x, frl=0x%x\n",
 			 scdc_stat, hrx_reg_read(hrx_dev, 0x584), is_frl(hrx_dev));
 	}
 
 	if (avp1_stat & HDMI_AVPUNIT_1_INT_STATUS_DEFRAMER_GBDET_ERR)
-		dev_err(hrx_dev->dev, "[ERROR] Guard Band Error\n");
+		HRX_LOG(HRX_DRV_ERROR, "[ERROR] Guard Band Error\n");
 
 	if ((hrx_dev->vip_status != VIP_STATUS_STOP) && (vip_restart == true)) {
-		dev_dbg(hrx_dev->dev, "[Stopping vip]\n");
+		HRX_LOG(HRX_DRV_DEBUG, "[Stopping vip]\n");
 		vip_stop(hrx_dev);
 	}
 
 	if ((hrx_dev->aip_status != AIP_STATUS_STOP) && (aip_restart == true)) {
-		dev_dbg(hrx_dev->dev, "[Stopping Aip]\n");
+		HRX_LOG(HRX_DRV_DEBUG, "[Stopping Aip]\n");
 		aip_stop(hrx_dev);
 	}
 
 	if ((hrx_dev->hrx_v4l2_state == HRX_V4L2_STREAMING_ON) && (hrx_dev->hdmi_state == HDMI_STATE_POWER_ON) && (vip_restart == true)) {
-		dev_dbg(hrx_dev->dev, "[Starting vip]\n");
+		HRX_LOG(HRX_DRV_DEBUG, "[Starting vip]\n");
 		vip_start(hrx_dev);
 	}
 
 	if ((hrx_dev->hrx_alsa_state == HRX_ALSA_STREAMING_ON) && (hrx_dev->hdmi_state == HDMI_STATE_POWER_ON) && (aip_restart == true)) {
 		if (hrx_dev->aip_status != AIP_STATUS_START) {
-			dev_dbg(hrx_dev->dev, "[Starting Aip]\n");
+			HRX_LOG(HRX_DRV_DEBUG, "[Starting Aip]\n");
 			aip_start(hrx_dev, hrx_dev->in_data.channels);
 		}
 	}
@@ -3568,7 +3567,7 @@ int hrx_isr_state_update(struct syna_hrx_v4l2_dev *hrx_dev, MV_CC_MSG_t msg)
 
 	hrx_intr = msg.m_Param1;
 	irq = msg.m_Param2;
-	dev_dbg(hrx_dev->dev, "intr = %x irq : %x\n", msg.m_Param1, msg.m_Param2);
+	HRX_LOG(HRX_DRV_DEBUG, "intr = %x irq : %x\n", msg.m_Param1, msg.m_Param2);
 
 	switch (hrx_dev->HrxState) {
 	case HRX_STATE_DISCONNECTED:
@@ -3585,7 +3584,7 @@ int hrx_isr_state_update(struct syna_hrx_v4l2_dev *hrx_dev, MV_CC_MSG_t msg)
 				hrx_dev->video_params.IsValid = true;
 				hrx_dev->video_params.Vic = hrx_dev->video_params.HrxIpTimingParam.DispResId;
 			} else
-				dev_dbg(hrx_dev->dev, " state change disconnect -> unstable");
+				HRX_LOG(HRX_DRV_DEBUG, " state change disconnect -> unstable");
 		}
 	}
 		break;
@@ -3604,7 +3603,7 @@ int hrx_isr_state_update(struct syna_hrx_v4l2_dev *hrx_dev, MV_CC_MSG_t msg)
 				hrx_dev->video_params.Vic = hrx_dev->video_params.HrxIpTimingParam.DispResId;
 			} else {
 				hrx_dev->video_params.IsValid = false;
-				dev_dbg(hrx_dev->dev, "invalid video, unstable -> unstable");
+				HRX_LOG(HRX_DRV_DEBUG, "invalid video, unstable -> unstable");
 
 				for (iter = 0; iter < 40; iter++) {
 					if (has_clock(hrx_dev))
@@ -3612,7 +3611,7 @@ int hrx_isr_state_update(struct syna_hrx_v4l2_dev *hrx_dev, MV_CC_MSG_t msg)
 					if (!hrx_is_5v_connected(hrx_dev)) {
 						hrx_dev->HrxState = HRX_STATE_DISCONNECTED;
 				  // call back disconnected
-						dev_dbg(hrx_dev->dev, "Additional check for 5V triggered at iter = %d", iter);
+						HRX_LOG(HRX_DRV_DEBUG, "Additional check for 5V triggered at iter = %d", iter);
 						break;
 					}
 				}
@@ -3642,29 +3641,29 @@ int hrx_isr_state_update(struct syna_hrx_v4l2_dev *hrx_dev, MV_CC_MSG_t msg)
 			hrx_isr_irq_handler(hrx_dev, irq);
 			hrx_configure_timing_params(hrx_dev);
 			if (irq & 0x2000000) {
-				 dev_info(hrx_dev->dev, "Received Audio infoframe\n");
+				HRX_LOG(HRX_DRV_INFO, "Received Audio infoframe\n");
 				if (hrx_get_sample_freq(hrx_dev, FALSE) == 0)
-					dev_dbg(hrx_dev->dev, "Sample  freq is 0 not notifying\n");
+					HRX_LOG(HRX_DRV_DEBUG, "Sample  freq is 0 not notifying\n");
 				else
-					dev_dbg(hrx_dev->dev, "Sample notifying\n");
+					HRX_LOG(HRX_DRV_DEBUG, "Sample notifying\n");
 			} else {
 				hrx_dev->HrxState = HRX_STATE_UNSTABLE;
-				dev_dbg(hrx_dev->dev, "packet change, all_stable ->unstable");
+				HRX_LOG(HRX_DRV_DEBUG, "packet change, all_stable ->unstable");
 			}
 		}
 	} else if (hrx_dev->hrx_cmd_id == HRX_CMD_AUDIO_CHANGE) {
 		if (hrx_tmds_valid(hrx_dev)) {
 			hrx_isr_irq_handler(hrx_dev, irq);
 			if (hrx_get_sample_freq(hrx_dev, FALSE) == 0)
-				dev_dbg(hrx_dev->dev, "Sample  freq is 0 not notifying\n");
+				HRX_LOG(HRX_DRV_DEBUG, "Sample  freq is 0 not notifying\n");
 		} else {
 			      //HRX_SetState(hrx_dev,HRX_STATE_UNSTABLE);
-			dev_dbg(hrx_dev->dev, "Ignore Audio change as tmds is not valid");
+			HRX_LOG(HRX_DRV_DEBUG, "Ignore Audio change as tmds is not valid");
 		}
 	}
 		break;
 	default:
-	dev_err(hrx_dev->dev, "Invalid state\n");
+	HRX_LOG(HRX_DRV_ERROR, "Invalid state\n");
 		break;
 	}
 	return 0;
@@ -3678,7 +3677,7 @@ static int syna_hrx_v4l2_probe(struct platform_device *pdev)
 
 	/* Defer probe until dependent soc module/s are probed/initialized */
 	if (!is_avio_driver_initialized() || !Dhub_GetDhubHandle_ByDhubId(DHUB_ID_AG_DHUB)) {
-		dev_info(dev, "Defering probe\n");
+		HRX_LOG(HRX_DRV_INFO, "Defering probe\n");
 		return -EPROBE_DEFER;
 	}
 
@@ -3718,10 +3717,10 @@ static int syna_hrx_v4l2_probe(struct platform_device *pdev)
 
 	ret = syna_hrx_audio_init(hrx_dev);
 	if (ret < 0) {
-		dev_err(hrx_dev->dev, "Can't Initialize audio\n");
+		HRX_LOG(HRX_DRV_ERROR, "Can't Initialize audio\n");
 		goto EXIT1;
 	} else
-		dev_info(hrx_dev->dev, "audio init succcessfully\n");
+		HRX_LOG(HRX_DRV_INFO, "audio init succcessfully\n");
 
 	ret = hrx_init(hrx_dev);
 	if (ret < 0)

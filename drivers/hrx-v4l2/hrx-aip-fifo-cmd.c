@@ -19,7 +19,7 @@ int aip_dma_cmd_create_fifo(AIP_FIFO *pAipFIFO, VPP_MEM_LIST *memlist)
 	result = VPP_MEM_AllocateMemory(memlist, VPP_MEM_TYPE_DMA,
 			&pAipFIFO->hNonCacheShm, 0);
 	if (result != VPP_MEM_ERROR_TYPE_OK)
-		pr_err("share memory allocation failed result:%d\n", result);
+		HRX_LOG(AIP_ERROR, "share memory allocation failed result:%d\n", result);
 
 	pAipFIFO->pDmaCmdFifo = pAipFIFO->hNonCacheShm.k_addr;
 
@@ -27,7 +27,7 @@ int aip_dma_cmd_create_fifo(AIP_FIFO *pAipFIFO, VPP_MEM_LIST *memlist)
 	VPP_MEM_AllocateMemory(memlist, VPP_MEM_TYPE_DMA,
 			&pAipFIFO->hOverflowShm, 0);
 	if (result != VPP_MEM_ERROR_TYPE_OK)
-		pr_err("share memory allocation failed result:%d\n", result);
+		HRX_LOG(AIP_ERROR, "share memory allocation failed result:%d\n", result);
 
 	pAipFIFO->pDmaCmdFifo->nCmdSize = AIP_MAX_DMA_CMD_NR;
 	pAipFIFO->pDmaCmdFifo->nOverflowBuffer = (void *)pAipFIFO->hOverflowShm.p_addr;
@@ -68,7 +68,7 @@ int aip_dma_cmd_fifo_reset(AIP_DMA_CMD_FIFO *pCmdFifo)
 	rc = HRX_AIP_OK;
 	if (pCmdFifo == NULL) {
 		rc = HRX_AIP_EBADPARAM;
-		pr_info("pCmdFifo is NULL\n");
+		HRX_LOG(AIP_INFO, "pCmdFifo is NULL\n");
 		goto EXIT;
 	}
 

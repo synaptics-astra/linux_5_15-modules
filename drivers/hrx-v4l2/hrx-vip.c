@@ -282,8 +282,7 @@ void vip_set_tgparams(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	tg_param.pixel_freq = tg_param.htotal * tg_param.vtotal * tg_param.refresh_rate;
 
-#ifdef DEBUG_TG
-	dev_info(hrx_dev->dev, "%s:  %d %d %d %d %d %d %d %d %d %d %f\n", __func__, tg_param.width,
+	HRX_LOG(VIP_DEBUG, "%s:  %d %d %d %d %d %d %d %d %d %d %d\n", __func__, tg_param.width,
 					tg_param.height,
 					tg_param.htotal,
 					tg_param.vtotal,
@@ -294,7 +293,6 @@ void vip_set_tgparams(struct syna_hrx_v4l2_dev *hrx_dev)
 					tg_param.vsamp,
 					tg_param.pixel_freq,
 					tg_param.refresh_rate);
-#endif
 
 	hrx_dev->vip_hwidth = tg_param.width;
 	hrx_dev->vip_vheight = tg_param.height;
@@ -479,11 +477,11 @@ void vip_init(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	/* create VBI BCM buffer (dual-buffer for VIP register programming) */
 	if (bcmbuf_create(&bcm_buf, VIP_BCM_BUFFER_SIZE, hrx_dev->mem_list) != 0)
-		dev_err(hrx_dev->dev, "vbi0 bcmbuf_create failed\n");
+		HRX_LOG(VIP_ERROR, "vbi0 bcmbuf_create failed\n");
 	hrx_dev->vbi_bcm_buf[0] = bcm_buf;
 
 	if (bcmbuf_create(&bcm_buf, VIP_BCM_BUFFER_SIZE, hrx_dev->mem_list) != 0)
-		dev_err(hrx_dev->dev, "vbi1 bcmbuf_create failed\n");
+		HRX_LOG(VIP_ERROR, "vbi1 bcmbuf_create failed\n");
 
 	hrx_dev->vbi_bcm_buf[1] = bcm_buf;
 
@@ -494,14 +492,14 @@ void vip_init(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	/* create a VIP DHUB BCM channel CFGQ */
 	if (create_bcmbuf_cfgq(&hrx_dev->dhub_bcm_cfgQ[0], &hrx_dev->dhub_bcm_mem_handle[0], hrx_dev->mem_list) != 0)
-		dev_err(hrx_dev->dev, "bcmbuf_cfgq_create failed\n");
+		HRX_LOG(VIP_ERROR, "bcmbuf_cfgq_create failed\n");
 	if (create_bcmbuf_cfgq(&hrx_dev->dhub_bcm_cfgQ[1], &hrx_dev->dhub_bcm_mem_handle[1], hrx_dev->mem_list) != 0)
-		dev_err(hrx_dev->dev, "bcmbuf_cfgq_create failed\n");
+		HRX_LOG(VIP_ERROR, "bcmbuf_cfgq_create failed\n");
 	/* create a VIP DHUB DMA channel CFGQ */
 	if (create_bcmbuf_cfgq(&hrx_dev->dhub_dma_cfgQ[0], &hrx_dev->dhub_dma_mem_handle[0], hrx_dev->mem_list) != 0)
-		dev_err(hrx_dev->dev, "bcmbuf_cfgq_create failed\n");
+		HRX_LOG(VIP_ERROR, "bcmbuf_cfgq_create failed\n");
 	if (create_bcmbuf_cfgq(&hrx_dev->dhub_dma_cfgQ[1], &hrx_dev->dhub_dma_mem_handle[1], hrx_dev->mem_list) != 0)
-		dev_err(hrx_dev->dev, "bcmbuf_cfgq_create failed\n");
+		HRX_LOG(VIP_ERROR, "bcmbuf_cfgq_create failed\n");
 
 	/* TODO: Alloc memory for SCL */
 	for (cnt = VIP_FIRST_SCALAR_COEFF; cnt < VIP_MAX_NUM_PREDEFINED_COEFFS; cnt++) {
@@ -552,7 +550,7 @@ static int syna_hrx_get_inputMode(struct syna_hrx_v4l2_dev *hrx_dev, ENUM_VIP_IM
 		else if (hrx_dev->video_params.HrxIpBitDepthType == HRX_HDMI_RX_COL_DEPTH_12BIT)
 			inputMode = VIP_IMODE8_12BIT_RGB;
 		else
-			dev_err(hrx_dev->dev, "unsupported color depth: 0x%x\n", hrx_dev->video_params.HrxIpBitDepthType);
+			HRX_LOG(VIP_ERROR, "unsupported color depth: 0x%x\n", hrx_dev->video_params.HrxIpBitDepthType);
 		break;
 	case HRX_HDMI_RX_COL_FMT_YUV444:
 		if (hrx_dev->video_params.HrxIpBitDepthType == HRX_HDMI_RX_COL_DEPTH_8BIT)
@@ -561,10 +559,11 @@ static int syna_hrx_get_inputMode(struct syna_hrx_v4l2_dev *hrx_dev, ENUM_VIP_IM
 			inputMode = VIP_IMODE1_10BIT_YCBCR;
 		else if (hrx_dev->video_params.HrxIpBitDepthType == HRX_HDMI_RX_COL_DEPTH_12BIT)
 			inputMode = VIP_IMODE2_12BIT_YCBCR;
-		else if (hrx_dev->video_params.HrxIpBitDepthType == HRX_HDMI_RX_COL_DEPTH_16BIT)
-			dev_err(hrx_dev->dev, "not support HRX_HDMI_RX_COL_DEPTH_16BIT\n");
-		else
-			dev_err(hrx_dev->dev, "unsupported color depth: 0x%x\n", hrx_dev->video_params.HrxIpBitDepthType);
+		else if (hrx_dev->video_params.HrxIpBitDepthType == HRX_HDMI_RX_COL_DEPTH_16BIT) {
+			HRX_LOG(VIP_ERROR, "not support HRX_HDMI_RX_COL_DEPTH_16BIT\n");
+		} else {
+			HRX_LOG(VIP_ERROR, "unsupported color depth: 0x%x\n", hrx_dev->video_params.HrxIpBitDepthType);
+		}
 		break;
 	case HRX_HDMI_RX_COL_FMT_YUV422:
 		inputMode = VIP_IMODE3_8BIT_YC;
@@ -577,11 +576,11 @@ static int syna_hrx_get_inputMode(struct syna_hrx_v4l2_dev *hrx_dev, ENUM_VIP_IM
 		else if (hrx_dev->video_params.HrxIpBitDepthType == HRX_HDMI_RX_COL_DEPTH_12BIT)
 			inputMode = VIP_IMODE11_12BIT_YUV420;
 		else
-			dev_err(hrx_dev->dev, "unsupported color depth: 0x%x\n", hrx_dev->video_params.HrxIpBitDepthType);
+			HRX_LOG(VIP_ERROR, "unsupported color depth: 0x%x\n", hrx_dev->video_params.HrxIpBitDepthType);
 		break;
 	default:
 		r = -1;
-		dev_err(hrx_dev->dev, "unsupported color format: 0x%x\n", hrx_dev->video_params.HrxIpColorFormatType);
+		HRX_LOG(VIP_ERROR, "unsupported color format: 0x%x\n", hrx_dev->video_params.HrxIpColorFormatType);
 		break;
 	}
 
@@ -634,7 +633,7 @@ void vip_start(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	syna_hrx_get_inputMode(hrx_dev, &hrx_dev->vip_imode);
 	if (!is_valid_input_output_mode(hrx_dev->vip_imode, hrx_dev->vip_omode)) {
-		dev_err(hrx_dev->dev, "imode : %d and omode :%d are not compatible\n", hrx_dev->vip_imode, hrx_dev->vip_omode);
+		HRX_LOG(VIP_ERROR, "imode : %d and omode :%d are not compatible\n", hrx_dev->vip_imode, hrx_dev->vip_omode);
 		goto EXIT;
 	}
 	vip_config(hrx_dev);
@@ -644,7 +643,7 @@ void vip_start(struct syna_hrx_v4l2_dev *hrx_dev)
 	hrx_dev->vip_curr_free_buf = syna_hrx_get_free_buf(hrx_dev);
 
 	if (!hrx_dev->vip_curr_free_buf) {
-		dev_err(hrx_dev->dev, "Can't get free buffer\n");
+		HRX_LOG(VIP_ERROR, "Can't get free buffer\n");
 	} else {
 		handle = syna_hrx_dh_plane_cookie(hrx_dev->vip_curr_free_buf, 0);
 		hrx_dev->vip_curr_phys_addr = (u64)syna_hrx_get_frame_phyaddr(handle);
@@ -654,7 +653,7 @@ void vip_start(struct syna_hrx_v4l2_dev *hrx_dev)
 	//MV_VIPOBJ_SetOutputWin(thisd->hVip, VIP_FRC_SCL_Y, &vipDispWin);
 
 	vip_enable_int(hrx_dev);
-	dev_dbg(hrx_dev->dev, "imode : %d and omode :%d are set\n", hrx_dev->vip_imode, hrx_dev->vip_omode);
+	HRX_LOG(VIP_DEBUG, "imode : %d and omode :%d are set\n", hrx_dev->vip_imode, hrx_dev->vip_omode);
 
 EXIT:
 	mutex_unlock(&hrx_dev->vip_mutex);

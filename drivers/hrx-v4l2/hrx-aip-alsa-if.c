@@ -12,7 +12,7 @@ static int aip_alsa_config(AIP_ALSA_CMD_DATA *data)
 	hrx_dev = (struct syna_hrx_v4l2_dev *)dev_get_drvdata(&pdev_glbl->dev);
 
 	if (data == NULL) {
-		dev_err(hrx_dev->dev, "Data is NULL :%d\n", __LINE__);
+		HRX_LOG(AIP_ERROR, "Data is NULL :%d\n", __LINE__);
 		return -1;
 	}
 
@@ -91,7 +91,7 @@ int aip_alsa_get_hrx_status(ENUM_HRX_STATUS *hrx_status)
 		case HRX_STATUS_VIP_STABLE:
 			break;
 		default:
-			dev_err(hrx_dev->dev, "Invalid status\n");
+			HRX_LOG(AIP_ERROR, "Invalid status\n");
 			break;
 		}
 	}
@@ -111,7 +111,7 @@ static const struct alsa_aip_ops a2a_ops = {
 
 int syna_hrx_audio_init(struct syna_hrx_v4l2_dev *hrx_dev)
 {
-	dev_info(hrx_dev->dev, "init audio\n");
+	HRX_LOG(AIP_INFO, "init audio\n");
 	aip_alsa_set_ops(&a2a_ops);
 
 	return 0;
@@ -119,6 +119,6 @@ int syna_hrx_audio_init(struct syna_hrx_v4l2_dev *hrx_dev)
 
 void syna_hrx_audio_exit(struct syna_hrx_v4l2_dev *hrx_dev)
 {
-	dev_info(hrx_dev->dev, "exiting audio\n");
+	HRX_LOG(AIP_INFO, "exiting audio\n");
 	aip_alsa_set_ops(NULL);
 }

@@ -29,10 +29,10 @@ void aip_dhub_intr_enable(struct syna_hrx_v4l2_dev *hrx_dev, int enable)
 			if (uiInstate) {
 				semaphore_pop(pSemHandle, chanId, 1);
 				semaphore_clr_full(pSemHandle, chanId);
-				dev_info(hrx_dev->dev, "semaphore_pop and clr_full for intr_id = %d\n", chanId);
+				HRX_LOG(AIP_INFO, "semaphore_pop and clr_full for intr_id = %d\n", chanId);
 			}
 		}
-		dev_info(hrx_dev->dev, "%s %d %s intr chanId =0x%x\n", __func__, __LINE__,
+		HRX_LOG(AIP_INFO, "%s %d %s intr chanId =0x%x\n", __func__, __LINE__,
 				enable ? "enabled":"disabled", chanId);
 		semaphore_intr_enable(
 				pSemHandle,     // semaphore handler

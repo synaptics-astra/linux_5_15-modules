@@ -102,7 +102,7 @@ int bcmbuf_write(BCMBUF *pbcmbuf, unsigned int address, unsigned int value)
 
 	if (pbcmbuf->writer == end) {
 		/* the buffer is full, no space for wrap around */
-		pr_err("LCDC_BCMBUF_Write failed (0x%x 0x%x)\r\n", address, value);
+		HRX_LOG(VIP_ERROR, "LCDC_BCMBUF_Write failed (0x%x 0x%x)\r\n", address, value);
 		return BCMBUF_EBCMBUFFULL;
 	}
 
@@ -116,7 +116,7 @@ int bcmbuf_write(BCMBUF *pbcmbuf, unsigned int address, unsigned int value)
 #endif
 
 #ifdef DEBUG_BCM
-	pr_info("%s: addr[%x] = %x\n", __func__, address, value);
+	HRX_LOG(VIP_INFO, "%s: addr[%x] = %x\n", __func__, address, value);
 #endif
 	return BCMBUF_OK;
 }
@@ -138,7 +138,7 @@ int bcmbuf_write_block(BCMBUF *pbcmbuf, u32 *pdata, u32 length)
 
 	if (pbcmbuf->writer > end-(length >> 3)) {
 		/*the buffer is full*/
-		pr_info("Buffer is full\n");
+		HRX_LOG(VIP_INFO, "Buffer is full\n");
 		return BCMBUF_EBCMBUFFULL;
 	}
 
@@ -163,13 +163,13 @@ int bcmbuf_write_block(BCMBUF *pbcmbuf, u32 *pdata, u32 length)
 #endif
 
 #ifdef DEBUG_BCM
-	pr_info("%s: length: %d\n", __func__, length);
+	HRX_LOG(VIP_INFO, "%s: length: %d\n", __func__, length);
 	{
 		int i = 0;
 		unsigned int *ptr = pdata;
 
 		for (i = 0; i < length; i += 8) {
-			pr_info("%s: addr[%x] = %x\n", __func__, ptr[1], ptr[0]);
+			HRX_LOG(VIP_INFO, "%s: addr[%x] = %x\n", __func__, ptr[1], ptr[0]);
 			ptr++;
 			ptr++;
 		}
@@ -213,9 +213,9 @@ int bcmbuf_to_CFGQ(HDL_dhub2d *pDhubHandle,
 		int i = 0;
 		unsigned int *ptr = start;
 
-		pr_info("%s: addrl[%llx] addrl[%x] size[%d]\n", __func__, (long long)phy_start, (int)(long long)phy_start, (int)size);
+		HRX_LOG(VIP_INFO, "%s: addrl[%llx] addrl[%x] size[%d]\n", __func__, (long long)phy_start, (int)(long long)phy_start, (int)size);
 		for (i = 0; i < size; i += 8) {
-			pr_info("%s: addr[%x] = %x\n", __func__, ptr[1], ptr[0]);
+			HRX_LOG(VIP_INFO, "%s: addr[%x] = %x\n", __func__, ptr[1], ptr[0]);
 			ptr++;
 			ptr++;
 		}
@@ -294,18 +294,18 @@ int bcmbuf_DHUB_CFGQ_Commit(HDL_dhub2d *pDhubHandle,
 
 	BCM_SCHED_GetEmptySts(BCM_SCHED_Q5, &status);
 #ifdef DEBUG_VIP
-	pr_info("BCM_SCHED_Q5 status: %d\n", status);
+	HRX_LOG(VIP_INFO, "BCM_SCHED_Q5 status: %d\n", status);
 #endif
 	if (status == 1) {
 		while (!BCM_SCHED_PushCmd(sched_qid, bcm_sched_cmd, NULL) && (timeout-- > 0))
 			msleep_interruptible(1);
 
 		if (timeout == 0)
-			pr_info("BCM_SCHED_Q5 BCM_SCHED_PushCmd timed out\n");
+			HRX_LOG(VIP_INFO, "BCM_SCHED_Q5 BCM_SCHED_PushCmd timed out\n");
 	} else {
 		u32 bcmFlush;
 
-		pr_debug("hrx: BCM_SCHED_Q5 status: %d, flushing\n", status);
+		HRX_LOG(VIP_DEBUG, "hrx: BCM_SCHED_Q5 status: %d, flushing\n", status);
 		bcmFlush = 1 << 5;
 		glb_reg_write(BCM_REG_BASE + RA_AVIO_BCM_FLUSH, bcmFlush);
 		msleep_interruptible(2);
@@ -314,14 +314,14 @@ int bcmbuf_DHUB_CFGQ_Commit(HDL_dhub2d *pDhubHandle,
 			msleep_interruptible(1);
 
 		if (timeout == 0)
-			pr_info("BCM_SCHED_Q5 BCM_SCHED_PushCmd timed out after flushing\n");
+			HRX_LOG(VIP_INFO, "BCM_SCHED_Q5 BCM_SCHED_PushCmd timed out after flushing\n");
 	}
 
 	if (*first_intr == 1) {
 		msleep_interruptible(10);
 		BCM_SCHED_GetEmptySts(BCM_SCHED_Q12, &status);
 		while (status != 1) {
-			pr_info("BCM_SCHED_Q12 is not empty\n");
+			HRX_LOG(VIP_INFO, "BCM_SCHED_Q12 is not empty\n");
 			msleep_interruptible(20);
 			BCM_SCHED_GetEmptySts(BCM_SCHED_Q12, &status);
 		}

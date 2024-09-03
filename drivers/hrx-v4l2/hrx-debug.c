@@ -38,6 +38,7 @@ static const char* VIP_OMODE_NAME[] =
 extern struct platform_device *pdev_glbl;
 static struct dentry *hrx_v4l2_dir = NULL;
 static struct dentry *hrx_status_fs = NULL;
+int debug;
 
 static int status_show(struct seq_file *s, void *data);
 
@@ -148,3 +149,6 @@ void hrx_debug_remove(void)
 {
 	debugfs_remove_recursive(hrx_v4l2_dir);
 }
+
+module_param(debug, int, 0660);
+MODULE_PARM_DESC(debug, "Enable logs for HRX");

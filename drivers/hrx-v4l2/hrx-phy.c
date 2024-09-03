@@ -228,10 +228,10 @@ int hrx_phy_init(struct syna_hrx_v4l2_dev *hrx_dev, bool data_rate_6g, bool full
 	T32HDMI_RX_WRAP_PHY_SRAM_CTRL_STATUS PhySramCtrlStat;
 	T32HDMI_RX_WRAP_PHY_SRAM_CTRL PhySramCtrl;
 
-	dev_info(hrx_dev->dev, "configuring phy: Is_data_rate_6g=%d\n", data_rate_6g);
+	HRX_LOG(HRX_DRV_INFO, "configuring phy: Is_data_rate_6g=%d\n", data_rate_6g);
 	hrx_phy_tmds_clock_ratio(hrx_dev, data_rate_6g);
 	if (!full_config) {
-		dev_err(hrx_dev->dev, "not programming full PHY\n");
+		HRX_LOG(HRX_DRV_ERROR, "not programming full PHY\n");
 		return 0;
 	}
 	switch (hrx_dev->phy_cfg_clk) {
@@ -257,7 +257,7 @@ int hrx_phy_init(struct syna_hrx_v4l2_dev *hrx_dev, bool data_rate_6g, bool full
 		val = 0x6;
 		break;
 	default:
-		dev_err(hrx_dev->dev, "unsupported cfgclk (%d)\n", hrx_dev->phy_cfg_clk);
+		HRX_LOG(HRX_DRV_ERROR, "unsupported cfgclk (%d)\n", hrx_dev->phy_cfg_clk);
 		return -EINVAL;
 	}
 
@@ -272,9 +272,9 @@ int hrx_phy_init(struct syna_hrx_v4l2_dev *hrx_dev, bool data_rate_6g, bool full
 
 	ret = hrx_phy_configure_cr_select(hrx_dev);
 	if (ret)
-		dev_err(hrx_dev->dev, "Failed to configure cr selection ret =%d\n", ret);
+		HRX_LOG(HRX_DRV_ERROR, "Failed to configure cr selection ret =%d\n", ret);
 
-	dev_dbg(hrx_dev->dev, "PHY fw Check 0x%04X\n", hrx_phy_reg_read(hrx_dev, 0x6001));
+	HRX_LOG(HRX_DRV_DEBUG, "PHY fw Check 0x%04X\n", hrx_phy_reg_read(hrx_dev, 0x6001));
 
 	if (hrx_phy_reg_read(hrx_dev, 0x6001) == HDMIRX_PHY_FW_CONTENT_CHECK) {
 		hrx_phy_hdmi_disable(hrx_dev, 1);
@@ -286,10 +286,10 @@ int hrx_phy_init(struct syna_hrx_v4l2_dev *hrx_dev, bool data_rate_6g, bool full
 		while (timeout-- && hrx_phy_hdmi_disable_ack(hrx_dev))
 			mdelay(20);
 		if (timeout < 0) {
-			dev_err(hrx_dev->dev, "failed to wait for hdmi_disable_ack\n");
+			HRX_LOG(HRX_DRV_ERROR, "failed to wait for hdmi_disable_ack\n");
 			return -ETIMEDOUT;
 		}
-		dev_info(hrx_dev->dev, "PHY fw already loaded - don't load again\n");
+		HRX_LOG(HRX_DRV_INFO, "PHY fw already loaded - don't load again\n");
 		goto phy_exit;
 	}
 
@@ -309,11 +309,11 @@ int hrx_phy_init(struct syna_hrx_v4l2_dev *hrx_dev, bool data_rate_6g, bool full
 	/* Sanity Check */
 	tmp = hrx_phy_reg_read(hrx_dev, 0x0) | (hrx_phy_reg_read(hrx_dev, 0x1) << 16);
 	if (tmp != PHY_MAGIC_IDCODE) {
-		dev_info(hrx_dev->dev, "Invalid ID code 0x%x (expected 0x%x)\n",
+		HRX_LOG(HRX_DRV_INFO, "Invalid ID code 0x%x (expected 0x%x)\n",
 			tmp, PHY_MAGIC_IDCODE);
 		//return -EINVAL;
 	}
-	dev_info(hrx_dev->dev, "PHY ID code 0x%x (expected 0x%x)\n",
+	HRX_LOG(HRX_DRV_INFO, "PHY ID code 0x%x (expected 0x%x)\n",
 		tmp, PHY_MAGIC_IDCODE);
 
 	timeout = 100;
@@ -323,16 +323,16 @@ int hrx_phy_init(struct syna_hrx_v4l2_dev *hrx_dev, bool data_rate_6g, bool full
 		HRX_REG_WORD32_READ(HDMIRX_WRAP_REG_BASE + RA_HDMI_RX_WRAP_PHY_SRAM_CTRL_STATUS, &PhySramCtrlStat.reg);
 	}
 
-	dev_info(hrx_dev->dev, "sram_init_done = %d\n", PhySramCtrlStat.uPHY_SRAM_CTRL_STATUS_sram_init_done);
-	dev_info(hrx_dev->dev, "PHY fw Check 0x%04X\n", hrx_phy_reg_read(hrx_dev, 0x6001));
+	HRX_LOG(HRX_DRV_INFO, "sram_init_done = %d\n", PhySramCtrlStat.uPHY_SRAM_CTRL_STATUS_sram_init_done);
+	HRX_LOG(HRX_DRV_INFO, "PHY fw Check 0x%04X\n", hrx_phy_reg_read(hrx_dev, 0x6001));
 
 	if (hrx_phy_reg_read(hrx_dev, 0x6001) != HDMIRX_PHY_FW_CONTENT_CHECK) {
 		for (extPhyAdd = 0x6000, index = 0; extPhyAdd <= 0x6FFF ; extPhyAdd++, index++)
 			hrx_phy_reg_write(hrx_dev, extPhyAdd, hrx_phy_fw[index]);
 	}
 
-	dev_info(hrx_dev->dev, "Loaded new PHY FW\n");
-	dev_info(hrx_dev->dev, "PHY fw Check 0x%04X\n", hrx_phy_reg_read(hrx_dev, 0x6001));
+	HRX_LOG(HRX_DRV_INFO, "Loaded new PHY FW\n");
+	HRX_LOG(HRX_DRV_INFO, "PHY fw Check 0x%04X\n", hrx_phy_reg_read(hrx_dev, 0x6001));
 	HRX_REG_WORD32_READ(HDMIRX_WRAP_REG_BASE + RA_HDMI_RX_WRAP_PHY_SRAM_CTRL, &PhySramCtrl.reg);
 	PhySramCtrl.uPHY_SRAM_CTRL_sram_ext_ld_done = 1;
 	HRX_REG_WORD32_WRITE(HDMIRX_WRAP_REG_BASE + RA_HDMI_RX_WRAP_PHY_SRAM_CTRL, PhySramCtrl.reg);
@@ -344,7 +344,7 @@ int hrx_phy_init(struct syna_hrx_v4l2_dev *hrx_dev, bool data_rate_6g, bool full
 	while (timeout-- && hrx_phy_pddq_ack(hrx_dev))
 		mdelay(10);
 	if (timeout < 0) {
-		dev_err(hrx_dev->dev, "failed to wait for pddq_ack\n");
+		HRX_LOG(HRX_DRV_ERROR, "failed to wait for pddq_ack\n");
 		return -ETIMEDOUT;
 	}
 
@@ -356,7 +356,7 @@ int hrx_phy_init(struct syna_hrx_v4l2_dev *hrx_dev, bool data_rate_6g, bool full
 	while (timeout-- && hrx_phy_hdmi_disable_ack(hrx_dev))
 		mdelay(20);
 	if (timeout < 0) {
-		dev_err(hrx_dev->dev, "failed to wait for hdmi_disable_ack\n");
+		HRX_LOG(HRX_DRV_ERROR, "failed to wait for hdmi_disable_ack\n");
 		return -ETIMEDOUT;
 	}
 
@@ -368,7 +368,7 @@ phy_exit:
 
 void hrx_phy_re_init(struct syna_hrx_v4l2_dev *hrx_dev)
 {
-	dev_info(hrx_dev->dev, "Re-initialize phy\n");
+	HRX_LOG(HRX_DRV_INFO, "Re-initialize phy\n");
 
 	hrx_phy_pddq(hrx_dev, 1);
 	mdelay(2);
@@ -387,7 +387,7 @@ bool has_clock(struct syna_hrx_v4l2_dev *hrx_dev)
 			mdelay(5);
 			clock_status = !(hrx_reg_read(hrx_dev, HDMI_CMU_STATUS) &
 					HDMI_CMU_STATUS_TMDSQP_CK_OFF);
-			dev_dbg(hrx_dev->dev, "iter = %d clock_status = %d", i, clock_status);
+			HRX_LOG(HRX_DRV_DEBUG, "iter = %d clock_status = %d", i, clock_status);
 			if (clock_status)
 				break;
 		}
@@ -421,6 +421,6 @@ u32 hrx_get_tmds_clk(struct syna_hrx_v4l2_dev *hrx_dev)
 	if (!is_frl(hrx_dev))
 		tmds_clk *= 4;
 
-	dev_dbg(hrx_dev->dev, "tmds_clk = %d\n", tmds_clk);
+	HRX_LOG(HRX_DRV_DEBUG, "tmds_clk = %d\n", tmds_clk);
 	return tmds_clk;
 }

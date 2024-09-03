@@ -52,7 +52,7 @@ int hrx_isr_handler(struct syna_hrx_v4l2_dev *hrx_dev)
 		(avp1_stat & HDMI_IRQ_AUDIO_AVP1_FLAG) ||
 		(pkt0_stat & HDMI_IRQ_AUDIO_PKT0_FLAG) ||
 		(pkt0_stat & HDMI_PKT_0_INT_STATUS_AUDIF)) {
-		dev_dbg(hrx_dev->dev, "HDMIRX_INTR_CHNL_STS %d: %d : %d : %d : %d : %d\n",
+		HRX_LOG(HRX_DRV_DEBUG, "HDMIRX_INTR_CHNL_STS %d: %d : %d : %d : %d : %d\n",
 			mu2_stat & HDMI_MAINUNIT_2_INT_STATUS_AUDPLL_LOCK_STABLE,
 			mu0_stat & HDMI_MAINUNIT_0_INT_STATUS_AUDIO_CK_OFF,
 			mu0_stat & HDMI_MAINUNIT_0_INT_STATUS_AUDIO_CK_LOCKED,
@@ -100,7 +100,7 @@ static int hrx_isr_task(void *param)
 			return rc;
 		rc = AMPMsgQ_ReadTry(&hrx_dev->hrx_msg_queue, &msg);
 		if (unlikely(rc != S_OK)) {
-			dev_dbg(hrx_dev->dev, "%s:%d Failed to read from msgQ\n", __func__, __LINE__);
+			HRX_LOG(HRX_DRV_DEBUG, "%s:%d Failed to read from msgQ\n", __func__, __LINE__);
 			return -EFAULT;
 		}
 		AMPMsgQ_ReadFinish(&hrx_dev->hrx_msg_queue);
@@ -118,7 +118,7 @@ int hrx_create_isr_task(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	ret = AMPMsgQ_Init(&hrx_dev->hrx_msg_queue, HRX_ISR_MSGQ_SIZE);
 	if (unlikely(ret != S_OK)) {
-		dev_err(hrx_dev->dev, "hrx_msg_queue init: failed, err:%8x\n", ret);
+		HRX_LOG(HRX_DRV_ERROR, "hrx_msg_queue init: failed, err:%8x\n", ret);
 		return -1;
 	}
 
@@ -142,5 +142,5 @@ void hrx_stop_isr_task(struct syna_hrx_v4l2_dev *hrx_dev)
 	sema_init(&hrx_dev->hrx_sem, 0);
 	ret = AMPMsgQ_Destroy(&hrx_dev->hrx_msg_queue);
 	if (unlikely(ret != S_OK))
-		dev_err(hrx_dev->dev, "%s:%d: HRX MsgQ Destroy FAILED, err:%8x\n", __func__, __LINE__, ret);
+		HRX_LOG(HRX_DRV_ERROR, "%s:%d: HRX MsgQ Destroy FAILED, err:%8x\n", __func__, __LINE__, ret);
 }

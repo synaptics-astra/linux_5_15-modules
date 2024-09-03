@@ -52,7 +52,7 @@ static int syna_hrx_read_edid_from_dt(struct syna_hrx_v4l2_dev *hrx_dev, u8 *edi
 	edid_addr = of_get_property(dev_of_node(hrx_dev->dev),
 		"edid", &size);
 	if ((edid_addr == NULL) || (EDID_SIZE != size)) {
-		dev_err(hrx_dev->dev, "Failed to get edid property from devicetree\n");
+		HRX_LOG(HRX_DRV_ERROR, "Failed to get edid property from devicetree\n");
 		return -1;
 	}
 	else {
@@ -92,7 +92,7 @@ void syna_hrx_write_default_edid(struct syna_hrx_v4l2_dev *hrx_dev)
 	u8 edid[EDID_SIZE];
 
 	if (syna_hrx_read_edid_from_dt(hrx_dev, edid)!= 0) {
-		dev_err(hrx_dev->dev, "could not write default edid\n");
+		HRX_LOG(HRX_DRV_ERROR, "could not write default edid\n");
 		return;
 	}
 	syna_hrx_write_edid(hrx_dev, edid);
@@ -103,8 +103,8 @@ void syna_hrx_print_edid(u8 *edid)
 	int i = 0;
 
 	for (i = 0; i < EDID_SIZE; i += 16) {
-		pr_info("EDID\n");
-		pr_info("[%2d]: %2x %2x %2x %2x %2x %2x %2x %2x %2x %2x %2x %2x %2x %2x %2x %2x\n", i,
+		HRX_LOG(HRX_DRV_INFO, "EDID\n");
+		HRX_LOG(HRX_DRV_INFO, "[%2d]: %2x %2x %2x %2x %2x %2x %2x %2x %2x %2x %2x %2x %2x %2x %2x %2x\n", i,
 			edid[i], edid[i+1], edid[i+2], edid[i+3], edid[i+4], edid[i+5], edid[i+6], edid[i+7],
 			edid[i+8], edid[i+9], edid[i+10], edid[i+11], edid[i+12], edid[i+13], edid[i+14], edid[i+15]);
 	}

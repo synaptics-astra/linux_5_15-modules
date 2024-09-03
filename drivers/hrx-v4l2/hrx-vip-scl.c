@@ -791,7 +791,7 @@ int vip_frc_scl_read_scl_coeff(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, 
 
 	CHECK_FRC_SCL_NUM(unit_num);
 
-	dev_info(hrx_dev->dev, " %d %s >>>> unit_num = %d\n", __LINE__, __func__, unit_num);
+	HRX_LOG(VIP_INFO, " %d %s >>>> unit_num = %d\n", __LINE__, __func__, unit_num);
 	switch (unit_num) {
 	case VIP_FRC_SCL_Y:
 	case VIP_FRC_SCL_UV:
@@ -842,8 +842,8 @@ int vip_frc_scl_print_scl_coeff_shadow(struct syna_hrx_v4l2_dev *hrx_dev, int un
 	ptr = hrx_dev->scl_coeffs[hrx_dev->hscl_coeff[unit_num]];
 	ptr += VPP_FRC_COEFFTAB_BCMBUF_NUM_OF_PAIRS * sclLayer;
 
-	dev_info(hrx_dev->dev, "Shadow BCM:Default:Read HLUT\n");
-	dev_info(hrx_dev->dev, "VIP_FRC_SCL_NUM_OF_PHASES = %d VIP_FRC_SCL_NUM_OF_COEFF =  %d\n", VIP_FRC_SCL_NUM_OF_PHASES, VIP_FRC_SCL_NUM_OF_COEFF);
+	HRX_LOG(VIP_INFO, "Shadow BCM:Default:Read HLUT\n");
+	HRX_LOG(VIP_INFO, "VIP_FRC_SCL_NUM_OF_PHASES = %d VIP_FRC_SCL_NUM_OF_COEFF =  %d\n", VIP_FRC_SCL_NUM_OF_PHASES, VIP_FRC_SCL_NUM_OF_COEFF);
 	for (i = 0; i < VIP_FRC_SCL_NUM_OF_PHASES; i++) {
 		for (j = 0; j < VIP_FRC_SCL_NUM_OF_COEFF; j += 2) {
 			if ((hlut[i][j] != (*ptr & coeffMsk)) ||
@@ -858,20 +858,20 @@ int vip_frc_scl_print_scl_coeff_shadow(struct syna_hrx_v4l2_dev *hrx_dev, int un
 				hLutFailIndex[hLutFailCount][1] = j+1;
 				hLutFailCount++;
 			}
-			pr_info("%4x:%4x:%4x %4x:%4x:%4x ",
+			HRX_LOG(VIP_INFO, "%4x:%4x:%4x %4x:%4x:%4x ",
 					*ptr & coeffMsk, default_index_coeff_table[hrx_dev->hscl_coeff[unit_num]][i][j], hlut[i][j],
 					(*ptr >> coeffBitWidth) & coeffMsk, default_index_coeff_table[hrx_dev->hscl_coeff[unit_num]][i][j+1], hlut[i][j+1]);
 			ptr = ptr + 2;
 		}
 		ptr = ptr + 6;
-		pr_info("\n");
+		HRX_LOG(VIP_INFO, "\n");
 	}
 
 	ptr = hrx_dev->scl_coeffs[hrx_dev->vscl_coeff[unit_num]];
 	ptr += VPP_FRC_COEFFTAB_BCMBUF_NUM_OF_PAIRS * sclLayer;
 
-	dev_info(hrx_dev->dev, "Shadow BCM:Default:Read VLUT\n");
-	dev_info(hrx_dev->dev, "VIP_FRC_SCL_NUM_OF_PHASES = %d VIP_FRC_SCL_NUM_OF_COEFF =  %d\n", VIP_FRC_SCL_NUM_OF_PHASES, VIP_FRC_SCL_NUM_OF_COEFF);
+	HRX_LOG(VIP_INFO, "Shadow BCM:Default:Read VLUT\n");
+	HRX_LOG(VIP_INFO, "VIP_FRC_SCL_NUM_OF_PHASES = %d VIP_FRC_SCL_NUM_OF_COEFF =  %d\n", VIP_FRC_SCL_NUM_OF_PHASES, VIP_FRC_SCL_NUM_OF_COEFF);
 	for (i = 0; i < VIP_FRC_SCL_NUM_OF_PHASES; i++) {
 		for (j = 0; j < VIP_FRC_SCL_NUM_OF_COEFF; j += 2) {
 			if ((vlut[i][j] != (*ptr & coeffMsk)) || (vlut[i][j] != default_index_coeff_table[hrx_dev->vscl_coeff[unit_num]][i][j])) {
@@ -885,34 +885,34 @@ int vip_frc_scl_print_scl_coeff_shadow(struct syna_hrx_v4l2_dev *hrx_dev, int un
 				vLutFailIndex[vLutFailCount][1] = j+1;
 				vLutFailCount++;
 			}
-			pr_info("%4x:%4x:%4x %4x:%4x:%4x ",
+			HRX_LOG(VIP_INFO, "%4x:%4x:%4x %4x:%4x:%4x ",
 					*ptr & coeffMsk, default_index_coeff_table[hrx_dev->vscl_coeff[unit_num]][i][j], vlut[i][j],
 					(*ptr >> coeffBitWidth) & coeffMsk, default_index_coeff_table[hrx_dev->vscl_coeff[unit_num]][i][j+1], vlut[i][j+1]);
 			ptr = ptr + 2;
 		}
 		ptr = ptr + 6;
-		pr_info("\n");
+		HRX_LOG(VIP_INFO, "\n");
 	}
 
-	pr_info("\n");
+	HRX_LOG(VIP_INFO, "\n");
 	if ((hLutFailCount != 0) || (vLutFailCount != 0)) {
-		dev_info(hrx_dev->dev, " hLutFailCount = %d\n", hLutFailCount);
+		HRX_LOG(VIP_INFO, " hLutFailCount = %d\n", hLutFailCount);
 		for (j = 0; j < hLutFailCount; j++) {
-			pr_info("(%d, %d) ", hLutFailIndex[j][0], hLutFailIndex[j][1]);
+			HRX_LOG(VIP_INFO, "(%d, %d) ", hLutFailIndex[j][0], hLutFailIndex[j][1]);
 			if (j%20 == 0)
-				pr_info("\n");
+				HRX_LOG(VIP_INFO, "\n");
 		}
-		pr_info("\n");
-		dev_info(hrx_dev->dev, " vLutFailCount = %d\n", vLutFailCount);
+		HRX_LOG(VIP_INFO, "\n");
+		HRX_LOG(VIP_INFO, " vLutFailCount = %d\n", vLutFailCount);
 		for (j = 0; j < vLutFailCount; j++) {
-			pr_info("(%d, %d) ", vLutFailIndex[j][0], vLutFailIndex[j][1]);
+			HRX_LOG(VIP_INFO, "(%d, %d) ", vLutFailIndex[j][0], vLutFailIndex[j][1]);
 			if (j%20 == 0)
-				pr_info("\n");
+				HRX_LOG(VIP_INFO, "\n");
 		}
-		pr_info("\n");
-		dev_err(hrx_dev->dev, "LUT programming FAILED\n");
+		HRX_LOG(VIP_INFO, "\n");
+		HRX_LOG(VIP_ERROR, "LUT programming FAILED\n");
 	} else
-		dev_info(hrx_dev->dev, "LUT programming PASS\n");
+		HRX_LOG(VIP_INFO, "LUT programming PASS\n");
 
 	return ret;
 }
@@ -981,7 +981,7 @@ int vip_frc_scl_set_scl_coeff(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, P
 					break;
 				default:
 					tempHorSclCoeffMode = -1;
-					dev_err(hrx_dev->dev, "%d %s Unsupported HLut table\n", __LINE__, __func__);
+					HRX_LOG(VIP_ERROR, "%d %s Unsupported HLut table\n", __LINE__, __func__);
 					return -1;
 				}
 			} else {
@@ -994,7 +994,7 @@ int vip_frc_scl_set_scl_coeff(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, P
 					break;
 				default:
 					tempHorSclCoeffMode = -1;
-					dev_err(hrx_dev->dev, "%d %s Unsupported HLut table\n", __LINE__, __func__);
+					HRX_LOG(VIP_ERROR, "%d %s Unsupported HLut table\n", __LINE__, __func__);
 					return -1;
 				}
 			}
@@ -1004,7 +1004,7 @@ int vip_frc_scl_set_scl_coeff(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, P
 		/* force the user selection. */
 		tempHorSclCoeffMode = pSclCtrl->HSclMode;
 		hTaps = 0;
-		dev_err(hrx_dev->dev, "%d %s Unsupported now. Needs prg updates\n", __LINE__, __func__);
+		HRX_LOG(VIP_ERROR, "%d %s Unsupported now. Needs prg updates\n", __LINE__, __func__);
 		return -1;
 	}
 
@@ -1036,7 +1036,7 @@ int vip_frc_scl_set_scl_coeff(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, P
 					break;
 				default:
 					tempVerSclCoeffMode = -1;
-					dev_err(hrx_dev->dev, "%d %s Unsupported VLut table\n", __LINE__, __func__);
+					HRX_LOG(VIP_ERROR, "%d %s Unsupported VLut table\n", __LINE__, __func__);
 					return -1;
 				}
 			} else {
@@ -1052,7 +1052,7 @@ int vip_frc_scl_set_scl_coeff(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, P
 					break;
 				default:
 					tempVerSclCoeffMode = -1;
-					dev_err(hrx_dev->dev, "%d %s Unsupported VLut table\n", __LINE__, __func__);
+					HRX_LOG(VIP_ERROR, "%d %s Unsupported VLut table\n", __LINE__, __func__);
 					return -1;
 				}
 			}
@@ -1062,7 +1062,7 @@ int vip_frc_scl_set_scl_coeff(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, P
 		/* force the user selection. */
 		tempVerSclCoeffMode = pSclCtrl->VSclMode;
 		vTaps = 0;
-		dev_err(hrx_dev->dev, "%d %s Unsupported now. Needs prg updates\n", __LINE__, __func__);
+		HRX_LOG(VIP_ERROR, "%d %s Unsupported now. Needs prg updates\n", __LINE__, __func__);
 		return -1;
 	}
 
@@ -1572,7 +1572,7 @@ int vip_customize_coefficients(struct syna_hrx_v4l2_dev *hrx_dev, int coeffID, i
 	else if (unit_num == VIP_FRC_SCL_UV)
 		sclLayer = 1;
 	else {
-		dev_err(hrx_dev->dev, "%s: Invalid request\n", __func__);
+		HRX_LOG(VIP_ERROR, "%s: Invalid request\n", __func__);
 		return -1;
 	}
 

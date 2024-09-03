@@ -225,27 +225,27 @@ hdmi_content_type_get_name(enum hdmi_content_type content_type)
 
 static void hdmi_infoframe_log_header(struct hdmi_any_infoframe *frame)
 {
-	pr_info("HDMI infoframe: %s, version %u, length %u\n\n",
+	HRX_LOG(HRX_DRV_DEBUG, "HDMI infoframe: %s, version %u, length %u\n\n",
 		hdmi_infoframe_type_get_name(frame->type),
 		frame->version, frame->length);
 }
 
 static void hdmi_avi_infoframe_log(struct hdmi_avi_infoframe *frame)
 {
-	pr_info("Colorspace: %s\n", hdmi_colorspace_get_name(frame->colorspace));
-	pr_info("Scan Mode: %s\n", hdmi_scan_mode_get_name(frame->scan_mode));
-	pr_info("Colorimetry: %s\n", hdmi_colorimetry_get_name(frame->colorimetry));
-	pr_info("Picture Aspect: %s\n", hdmi_picture_aspect_get_name(frame->picture_aspect));
-	pr_info("Active Aspect: %s\n", hdmi_active_aspect_get_name(frame->active_aspect));
-	pr_info("ITC: %s\n", frame->itc ? "IT Content" : "No Data");
-	pr_info("Extended Colorimetry: %s\n", hdmi_extended_colorimetry_get_name(frame->extended_colorimetry));
-	pr_info("Quantization Range: %s\n", hdmi_quantization_range_get_name(frame->quantization_range));
-	pr_info("NUPS: %s\n", hdmi_nups_get_name(frame->nups));
-	pr_info("Video Code: %u\n", frame->video_code);
-	pr_info("YCC Quantization Range: %s\n", hdmi_ycc_quantization_range_get_name(frame->ycc_quantization_range));
-	pr_info("HDMI Content Type: %s\n", hdmi_content_type_get_name(frame->content_type));
-	pr_info("Pixel Repeat: %u\n", frame->pixel_repeat);
-	pr_info("Bar: Top %u, Bottom %u, Left %u, Right %u\n",
+	HRX_LOG(HRX_DRV_DEBUG, "Colorspace: %s\n", hdmi_colorspace_get_name(frame->colorspace));
+	HRX_LOG(HRX_DRV_DEBUG, "Scan Mode: %s\n", hdmi_scan_mode_get_name(frame->scan_mode));
+	HRX_LOG(HRX_DRV_DEBUG, "Colorimetry: %s\n", hdmi_colorimetry_get_name(frame->colorimetry));
+	HRX_LOG(HRX_DRV_DEBUG, "Picture Aspect: %s\n", hdmi_picture_aspect_get_name(frame->picture_aspect));
+	HRX_LOG(HRX_DRV_DEBUG, "Active Aspect: %s\n", hdmi_active_aspect_get_name(frame->active_aspect));
+	HRX_LOG(HRX_DRV_DEBUG, "ITC: %s\n", frame->itc ? "IT Content" : "No Data");
+	HRX_LOG(HRX_DRV_DEBUG, "Extended Colorimetry: %s\n", hdmi_extended_colorimetry_get_name(frame->extended_colorimetry));
+	HRX_LOG(HRX_DRV_DEBUG, "Quantization Range: %s\n", hdmi_quantization_range_get_name(frame->quantization_range));
+	HRX_LOG(HRX_DRV_DEBUG, "NUPS: %s\n", hdmi_nups_get_name(frame->nups));
+	HRX_LOG(HRX_DRV_DEBUG, "Video Code: %u\n", frame->video_code);
+	HRX_LOG(HRX_DRV_DEBUG, "YCC Quantization Range: %s\n", hdmi_ycc_quantization_range_get_name(frame->ycc_quantization_range));
+	HRX_LOG(HRX_DRV_DEBUG, "HDMI Content Type: %s\n", hdmi_content_type_get_name(frame->content_type));
+	HRX_LOG(HRX_DRV_DEBUG, "Pixel Repeat: %u\n", frame->pixel_repeat);
+	HRX_LOG(HRX_DRV_DEBUG, "Bar: Top %u, Bottom %u, Left %u, Right %u\n",
 			frame->top_bar, frame->bottom_bar,
 			frame->left_bar, frame->right_bar);
 }
@@ -294,10 +294,10 @@ static void hdmi_spd_infoframe_log(struct hdmi_spd_infoframe *frame)
 	memset(buf, 0, sizeof(buf));
 
 	strncpy(buf, frame->vendor, 8);
-	pr_info("Vendor: %s\n", buf);
+	HRX_LOG(HRX_DRV_DEBUG, "Vendor: %s\n", buf);
 	strncpy(buf, frame->product, 16);
-	pr_info("Product: %s\n", buf);
-	pr_info("Source Device Information: %s (0x%x)\n",
+	HRX_LOG(HRX_DRV_DEBUG, "Product: %s\n", buf);
+	HRX_LOG(HRX_DRV_DEBUG, "Source Device Information: %s (0x%x)\n",
 		hdmi_spd_sdi_get_name(frame->sdi), frame->sdi);
 }
 
@@ -415,16 +415,16 @@ hdmi_audio_coding_type_ext_get_name(enum hdmi_audio_coding_type_ext ctx)
 static void hdmi_audio_infoframe_log(struct hdmi_audio_infoframe *frame)
 {
 	if (frame->channels)
-		pr_info("Channels: %u\n", frame->channels - 1);
+		HRX_LOG(HRX_DRV_DEBUG, "Channels: %u\n", frame->channels - 1);
 	else
-		pr_info("Channels: Refer to stream header\n");
-	pr_info("Coding Type: %s\n", hdmi_audio_coding_type_get_name(frame->coding_type));
-	pr_info("Sample Size: %s\n", hdmi_audio_sample_size_get_name(frame->sample_size));
-	pr_info("Sample Frequency: %s\n", hdmi_audio_sample_frequency_get_name(frame->sample_frequency));
-	pr_info("Coding Type Ext: %s\n", hdmi_audio_coding_type_ext_get_name(frame->coding_type_ext));
-	pr_info("Channel Allocation: 0x%x\n", frame->channel_allocation);
-	pr_info("Level Shift Value: %u dB\n", frame->level_shift_value);
-	pr_info("Downmix Inhibit: %s\n", frame->downmix_inhibit ? "Yes" : "No");
+		HRX_LOG(HRX_DRV_DEBUG, "Channels: Refer to stream header\n");
+	HRX_LOG(HRX_DRV_DEBUG, "Coding Type: %s\n", hdmi_audio_coding_type_get_name(frame->coding_type));
+	HRX_LOG(HRX_DRV_DEBUG, "Sample Size: %s\n", hdmi_audio_sample_size_get_name(frame->sample_size));
+	HRX_LOG(HRX_DRV_DEBUG, "Sample Frequency: %s\n", hdmi_audio_sample_frequency_get_name(frame->sample_frequency));
+	HRX_LOG(HRX_DRV_DEBUG, "Coding Type Ext: %s\n", hdmi_audio_coding_type_ext_get_name(frame->coding_type_ext));
+	HRX_LOG(HRX_DRV_DEBUG, "Channel Allocation: 0x%x\n", frame->channel_allocation);
+	HRX_LOG(HRX_DRV_DEBUG, "Level Shift Value: %u dB\n", frame->level_shift_value);
+	HRX_LOG(HRX_DRV_DEBUG, "Downmix Inhibit: %s\n", frame->downmix_inhibit ? "Yes" : "No");
 }
 
 static const char *
@@ -462,20 +462,20 @@ hdmi_vendor_any_infoframe_log(union hdmi_vendor_any_infoframe *frame)
 	struct hdmi_vendor_infoframe *hvf = &frame->hdmi;
 
 	if (frame->any.oui != HDMI_IEEE_OUI) {
-		pr_info("Not a HDMI vendor infoframe oui= 0x%x\n", frame->any.oui);
+		HRX_LOG(HRX_DRV_DEBUG, "Not a HDMI vendor infoframe oui= 0x%x\n", frame->any.oui);
 		return;
 	}
 	if (hvf->vic == 0 && hvf->s3d_struct == HDMI_3D_STRUCTURE_INVALID) {
-		pr_info("Empty Frame oui= 0x%x\n", frame->any.oui);
+		HRX_LOG(HRX_DRV_DEBUG, "Empty Frame oui= 0x%x\n", frame->any.oui);
 		return;
 	}
 
 	if (hvf->vic)
-		pr_info("HDMI VIC: %u\n", hvf->vic);
+		HRX_LOG(HRX_DRV_DEBUG, "HDMI VIC: %u\n", hvf->vic);
 	if (hvf->s3d_struct != HDMI_3D_STRUCTURE_INVALID) {
-		pr_info("3D Structure: %s\n", hdmi_3d_structure_get_name(hvf->s3d_struct));
+		HRX_LOG(HRX_DRV_DEBUG, "3D Structure: %s\n", hdmi_3d_structure_get_name(hvf->s3d_struct));
 		if (hvf->s3d_struct >= HDMI_3D_STRUCTURE_SIDE_BY_SIDE_HALF)
-			pr_info("3D Extension Data: %d\n", hvf->s3d_ext_data);
+			HRX_LOG(HRX_DRV_DEBUG, "3D Extension Data: %d\n", hvf->s3d_ext_data);
 	}
 }
 
@@ -512,22 +512,22 @@ static void hdmi_hdr_infoframe_log(struct hdmi_hdr_infoframe *frame)
 {
 	int i;
 
-	pr_info("EOTF: %s\n", hdmi_hdr_eotf_get_name(frame->eotf));
-	pr_info("Static Metadata Descriptor ID: %s\n",
+	HRX_LOG(HRX_DRV_DEBUG, "EOTF: %s\n", hdmi_hdr_eotf_get_name(frame->eotf));
+	HRX_LOG(HRX_DRV_DEBUG, "Static Metadata Descriptor ID: %s\n",
 			hdmi_hdr_metadata_type_get_name(frame->metadata_type));
 
-	pr_info("Display Primaries:\n");
+	HRX_LOG(HRX_DRV_DEBUG, "Display Primaries:\n");
 	for (i = 0; i < 3; i++) {
-		pr_info("\tx[%d]: %u\n", i, frame->display_prim_x[i]);
-		pr_info("\ty[%d]: %u\n", i, frame->display_prim_y[i]);
+		HRX_LOG(HRX_DRV_DEBUG, "\tx[%d]: %u\n", i, frame->display_prim_x[i]);
+		HRX_LOG(HRX_DRV_DEBUG, "\ty[%d]: %u\n", i, frame->display_prim_y[i]);
 	}
 
-	pr_info("White Point: x %u, y %u\n",
+	HRX_LOG(HRX_DRV_DEBUG, "White Point: x %u, y %u\n",
 			frame->white_point_x, frame->white_point_y);
-	pr_info("Max Display Mastering Luminance: %u\n", frame->max_dml);
-	pr_info("Min Display Mastering Luminance: %u\n", frame->min_dml);
-	pr_info("Maximum Content Light Level: %u\n", frame->max_cll);
-	pr_info("Maximum Frame-Average Light Level: %u\n", frame->max_fll);
+	HRX_LOG(HRX_DRV_DEBUG, "Max Display Mastering Luminance: %u\n", frame->max_dml);
+	HRX_LOG(HRX_DRV_DEBUG, "Min Display Mastering Luminance: %u\n", frame->min_dml);
+	HRX_LOG(HRX_DRV_DEBUG, "Maximum Content Light Level: %u\n", frame->max_cll);
+	HRX_LOG(HRX_DRV_DEBUG, "Maximum Frame-Average Light Level: %u\n", frame->max_fll);
 }
 
 void hdmi_infoframe_log(union hdmi_infoframe *frame)
@@ -776,7 +776,7 @@ hdmi_vendor_any_infoframe_unpack(union hdmi_vendor_any_infoframe *frame,
 	} else if (hvf->oui == HDMI_DV_IEEE_OUI) {
 		hvf->DoViSignal = (ptr[3] & 0x02)>>1;
 		hvf->LowLatency = ptr[3] & 0x01;
-		pr_info("DoViSignal = %d LowLatency = %d\n",
+		HRX_LOG(HRX_DRV_DEBUG, "DoViSignal = %d LowLatency = %d\n",
 			hvf->DoViSignal, hvf->LowLatency);
 	}
 
@@ -924,12 +924,12 @@ static void hrx_get_raw_infoframe(struct syna_hrx_v4l2_dev *hrx_dev,
 	u8 packet[35];
 	int i, j, pos = 0;
 
-	/* pr_info("[%s]: packet_header=0x%x\n", fcfg->desc, ph); */
+	/* HRX_LOG(HRX_DRV_DEBUG, "[%s]: packet_header=0x%x\n", fcfg->desc, ph); */
 
 	if (!ph) /* Fail silently if there is no packet */
 		return;
 	if ((packet_len + packet_hlen + 1) > sizeof(packet)) {
-		dev_err(hrx_dev->dev, "%s: invalid length\n", __func__);
+		HRX_LOG(HRX_DRV_ERROR, "%s: invalid length\n", __func__);
 		goto out;
 	}
 
@@ -953,20 +953,20 @@ static void hrx_get_raw_infoframe(struct syna_hrx_v4l2_dev *hrx_dev,
 	switch (fcfg->type) {
 	case HDMI_INFOFRAME_TYPE_GENERAL:
 		if (hdmi_infoframe_unpack(&frame->infoframe.general, packet)) {
-			dev_err(hrx_dev->dev, "[%s]: failed to unpack\n", fcfg->desc);
+			HRX_LOG(HRX_DRV_ERROR, "[%s]: failed to unpack\n", fcfg->desc);
 			goto out;
 		}
 
 		break;
 	case HDMI_INFOFRAME_TYPE_HDRIF:
 		if (hrx_hdr_infoframe_unpack(&frame->infoframe.hdr, packet)) {
-			dev_err(hrx_dev->dev, "[%s]: failed to unpack\n", fcfg->desc);
+			HRX_LOG(HRX_DRV_ERROR, "[%s]: failed to unpack\n", fcfg->desc);
 			goto out;
 		}
 
 		break;
 	default:
-		dev_err(hrx_dev->dev, "[%s]: invalid infoframe type %d\n", fcfg->desc, fcfg->type);
+		HRX_LOG(HRX_DRV_ERROR, "[%s]: invalid infoframe type %d\n", fcfg->desc, fcfg->type);
 		goto out;
 	}
 
@@ -977,7 +977,6 @@ out:
 	return;
 }
 
-#ifdef HDMI_INFO_LOG
 static const char *hrx_hdr_get_eotf(u8 eotf)
 {
 	switch (eotf) {
@@ -1008,30 +1007,30 @@ static void hrx_hdr_infoframe_log(struct hrx_hdr_infoframe *frame)
 {
 	int i;
 
-	pr_info("HDMI infoframe: %s, version %u, length %u\n",
+	HRX_LOG(HRX_DRV_DEBUG, "HDMI infoframe: %s, version %u, length %u\n",
 			"Dynamic Range and Mastering",
 			frame->version, frame->length);
-	pr_info("    eotf: %s\n", hrx_hdr_get_eotf(frame->eotf));
-	pr_info("    static metadata descriptor id: %s\n",
+	HRX_LOG(HRX_DRV_DEBUG, "    eotf: %s\n", hrx_hdr_get_eotf(frame->eotf));
+	HRX_LOG(HRX_DRV_DEBUG, "    static metadata descriptor id: %s\n",
 			hrx_hdr_get_metadata_type(frame->metadata_type));
 
-	pr_info("    display primaries:\n");
+	HRX_LOG(HRX_DRV_DEBUG, "    display primaries:\n");
 	for (i = 0; i < 3; i++) {
-		pr_info("        x[%d]: %u\n", i, frame->display_prim_x[i]);
-		pr_info("        y[%d]: %u\n", i, frame->display_prim_y[i]);
+		HRX_LOG(HRX_DRV_DEBUG, "        x[%d]: %u\n", i, frame->display_prim_x[i]);
+		HRX_LOG(HRX_DRV_DEBUG, "        y[%d]: %u\n", i, frame->display_prim_y[i]);
 	}
 
-	pr_info("    white point: x %u, y %u\n",
+	HRX_LOG(HRX_DRV_DEBUG, "    white point: x %u, y %u\n",
 			frame->white_point_x, frame->white_point_y);
-	pr_info("    max display mastering luminance: %u\n", frame->max_dml);
-	pr_info("    min display mastering luminance: %u\n", frame->min_dml);
-	pr_info("    maximum content light level: %u\n", frame->max_cll);
-	pr_info("    maximum frame-average light level: %u\n", frame->max_fll);
+	HRX_LOG(HRX_DRV_DEBUG, "    max display mastering luminance: %u\n", frame->max_dml);
+	HRX_LOG(HRX_DRV_DEBUG, "    min display mastering luminance: %u\n", frame->min_dml);
+	HRX_LOG(HRX_DRV_DEBUG, "    maximum content light level: %u\n", frame->max_cll);
+	HRX_LOG(HRX_DRV_DEBUG, "    maximum frame-average light level: %u\n", frame->max_fll);
 }
 
 static void hrx_infoframe_log(const char *name, struct hrx_infoframe *frame)
 {
-	pr_info("--- Infoframe: %s%s\n", name,
+	HRX_LOG(HRX_DRV_DEBUG, "--- Infoframe: %s%s\n", name,
 			frame->valid ? " ---" : ": Not available ---");
 	if (!frame->valid)
 		return;
@@ -1047,7 +1046,6 @@ static void hrx_infoframe_log(const char *name, struct hrx_infoframe *frame)
 		return;
 	}
 }
-#endif
 
 void hrx_get_infoframes(struct syna_hrx_v4l2_dev *hrx_dev)
 {
@@ -1111,20 +1109,18 @@ void hrx_get_infoframes(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	vendor = &hrx_dev->vsif.infoframe.general.vendor;
 	avi = &hrx_dev->aviif.infoframe.general.avi;
-#ifdef HDMI_INFO_LOG
 	hrx_infoframe_log("AVI", &hrx_dev->aviif);
 	hrx_infoframe_log("VSIF", &hrx_dev->vsif);
 	hrx_infoframe_log("SPD",  &hrx_dev->spdif);
 	hrx_infoframe_log("AUDIO", &hrx_dev->audioif);
 	hrx_infoframe_log("HDR",  &hrx_dev->hdrif);
-#endif
 	if ((vendor->any.length == 0x18) && (vendor->any.oui == HDMI_IEEE_OUI) &&
 		(avi->colorspace == HDMI_COLORSPACE_RGB) &&
 		(avi->extended_colorimetry == HDMI_EXTENDED_COLORIMETRY_BT2020) &&
 		(avi->quantization_range == HDMI_QUANTIZATION_RANGE_FULL)) {
 		vendor->hdmi.DoViSignal = 1;
 		vendor->hdmi.LowLatency = 0;
-		dev_info(hrx_dev->dev, "Tunnel mode DoViSignal = %d ", vendor->hdmi.DoViSignal);
+		HRX_LOG(HRX_DRV_DEBUG, "Tunnel mode DoViSignal = %d ", vendor->hdmi.DoViSignal);
 	}
 
 	/*
@@ -1141,6 +1137,6 @@ void hrx_get_infoframes(struct syna_hrx_v4l2_dev *hrx_dev)
 		hrx_dev->current_vic = avi->video_code;
 		hrx_dev->current_vic_is_4k = false;
 	}
-	dev_info(hrx_dev->dev, "current_vic = %d, is_current_vic_4k = %d\n",
+	HRX_LOG(HRX_DRV_DEBUG, "current_vic = %d, is_current_vic_4k = %d\n",
 		hrx_dev->current_vic, hrx_dev->current_vic_is_4k);
 }

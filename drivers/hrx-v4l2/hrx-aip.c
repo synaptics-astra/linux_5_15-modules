@@ -19,7 +19,7 @@ void aip_init(struct syna_hrx_v4l2_dev *hrx_dev)
 	sema_init(&hrx_dev->aip_freeze_sem, 0);
 	ret =  aip_buffer_create(&aip_buf, AIP_DEFAULT_BUF_SIZE, AIP_DEFAULT_PAD_SIZE, hrx_dev->aip_mem_list);
 	if (ret != HRX_AIP_OK) {
-		dev_err(hrx_dev->dev, " Buffer is not created");
+		HRX_LOG(AIP_ERROR, " Buffer is not created");
 		ret = HRX_AIP_ENOMEM;
 		goto Err1;
 	}
@@ -28,7 +28,7 @@ void aip_init(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	ret = aip_dma_cmd_create_fifo(&aip_fifo, hrx_dev->aip_mem_list);
 	if (ret != HRX_AIP_OK) {
-		dev_err(hrx_dev->dev, " fifo is not created");
+		HRX_LOG(AIP_ERROR, " fifo is not created");
 		ret = HRX_AIP_ENOMEM;
 		goto Err2;
 	}
@@ -37,21 +37,21 @@ void aip_init(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	ret = aip_create_isr_task(hrx_dev);
 	if (ret < 0) {
-		dev_err(hrx_dev->dev, " isr task is not created");
+		HRX_LOG(AIP_ERROR, " isr task is not created");
 		ret = HRX_AIP_ENOMEM;
 		goto Err3;
 	}
 
 	ret = aip_create_main_task(hrx_dev);
 	if (ret < 0) {
-		dev_err(hrx_dev->dev, " main task is not created");
+		HRX_LOG(AIP_ERROR, " main task is not created");
 		ret = HRX_AIP_ENOMEM;
 		goto Err4;
 	}
 
 	ret = aip_create_watcher_task(hrx_dev);
 	if (ret < 0) {
-		dev_err(hrx_dev->dev, " watcher task is not created");
+		HRX_LOG(AIP_ERROR, " watcher task is not created");
 		ret = HRX_AIP_ENOMEM;
 		goto Err5;
 	}
@@ -133,7 +133,7 @@ void aip_start(struct syna_hrx_v4l2_dev *hrx_dev, int nChanNum)
 	}
 
 	if (hrx_dev->eSourceType == AIP_SOURCE_INVALID) {
-		dev_err(hrx_dev->dev, "invalid input source: %d\n", hrx_dev->eSourceType);
+		HRX_LOG(AIP_ERROR, "invalid input source: %d\n", hrx_dev->eSourceType);
 		rc = HRX_AIP_EUNCONFIG;
 		goto EXIT;
 	}
@@ -165,7 +165,7 @@ void aip_start(struct syna_hrx_v4l2_dev *hrx_dev, int nChanNum)
     /* enable interrupt */
 	rc = aip_isr_enable(hrx_dev);
 	if (rc < 0)
-		dev_err(hrx_dev->dev, "aip_isr_enable failed\n");
+		HRX_LOG(AIP_ERROR, "aip_isr_enable failed\n");
 
 	hrx_dev->aip_status = AIP_STATUS_START;
 
@@ -202,7 +202,7 @@ void aip_stop(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	if (hrx_dev->aip_status == AIP_STATUS_STOP) {
 		rc = HRX_AIP_EWRONGSTATE;
-		dev_err(hrx_dev->dev, "Try to stop aip when it's already stop, status %d\n",
+		HRX_LOG(AIP_ERROR, "Try to stop aip when it's already stop, status %d\n",
 			hrx_dev->aip_status);
 		goto EXIT;
 	}
@@ -496,7 +496,7 @@ static int aip_watcher_task(void *param)
 			continue;
 		} else {
 			if ((hrx_dev->hdmi_state == HDMI_STATE_POWER_ON) && (hrx_dev->hrx_alsa_state == HRX_ALSA_STREAMING_ON)) {
-				dev_dbg(hrx_dev->dev, "Aud Err: Stopping Aip\n");
+				HRX_LOG(AIP_DEBUG, "Aud Err: Stopping Aip\n");
 				aip_stop(hrx_dev);
 			}
 			hrx_toggle_hpd(hrx_dev, 0);
@@ -504,7 +504,7 @@ static int aip_watcher_task(void *param)
 			hrx_toggle_hpd(hrx_dev, 1);
 			msleep(200);
 			if ((hrx_dev->hdmi_state == HDMI_STATE_POWER_ON) && (hrx_dev->hrx_alsa_state == HRX_ALSA_STREAMING_ON)) {
-				dev_dbg(hrx_dev->dev, "Aud Err: Starting Aip\n");
+				HRX_LOG(AIP_DEBUG, "Aud Err: Starting Aip\n");
 				aip_start(hrx_dev, hrx_dev->in_data.channels);
 			}
 		}

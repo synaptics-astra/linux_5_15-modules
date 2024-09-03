@@ -14,13 +14,13 @@ static void *AIPFifoGetKernelPreRdDMAInfo(
 		int i = 0, fifo_cmd_size = sizeof(AIP_DMA_CMD_FIFO) >> 2;
 		int *temp = (int *) p_aip_cmd_fifo;
 		(void)temp;
-		pr_info("rd_offset = %d fifo_cmd_size = %d :\n",
+		HRX_LOG(AIP_INFO, "rd_offset = %d fifo_cmd_size = %d :\n",
 			rd_offset, fifo_cmd_size);
 
-		pr_info("memory %p is corrupted! corrupted data :\n",
+		HRX_LOG(AIP_INFO, "memory %p is corrupted! corrupted data :\n",
 			  p_aip_cmd_fifo);
 		for (i = 0; i < fifo_cmd_size; i++)
-			pr_info("0x%x\n", *temp++);
+			HRX_LOG(AIP_INFO, "0x%x\n", *temp++);
 
 		rd_offset = 0;
 	}
@@ -62,13 +62,13 @@ void aip_start_cmd(struct syna_hrx_v4l2_dev *hrx_dev)
 	u32 rc;
 
 	if (!hrx_dev) {
-		dev_err(hrx_dev->dev, "%s: null handler!\n", __func__);
+		HRX_LOG(AIP_ERROR, "%s: null handler!\n", __func__);
 		return;
 	}
 
 	pCmdFifo = hrx_dev->aip_fifo.pDmaCmdFifo;
 	if (!pCmdFifo) {
-		dev_err(hrx_dev->dev, "%s: p_aip_fifo is NULL\n", __func__);
+		HRX_LOG(AIP_ERROR, "%s: p_aip_fifo is NULL\n", __func__);
 		return;
 	}
 
@@ -126,7 +126,7 @@ void aip_start_cmd(struct syna_hrx_v4l2_dev *hrx_dev)
 void aip_stop_cmd(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	if (!hrx_dev) {
-		dev_err(hrx_dev->dev, "%s: null handler!\n", __func__);
+		HRX_LOG(AIP_ERROR, "%s: null handler!\n", __func__);
 		return;
 	}
 }
@@ -140,7 +140,7 @@ void aip_resume_cmd(struct syna_hrx_v4l2_dev *hrx_dev)
 	AIP_DMA_CMD_FIFO *pCmdFifo;
 
 	if (!hrx_dev) {
-		dev_err(hrx_dev->dev, "%s: null handler!\n", __func__);
+		HRX_LOG(AIP_ERROR, "%s: null handler!\n", __func__);
 		return;
 	}
 
@@ -149,7 +149,7 @@ void aip_resume_cmd(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	pCmdFifo = hrx_dev->aip_fifo.pDmaCmdFifo;
 	if (!pCmdFifo) {
-		dev_err(hrx_dev->dev, "%s::p_aip_fifo is NULL\n", __func__);
+		HRX_LOG(AIP_ERROR, "%s::p_aip_fifo is NULL\n", __func__);
 		return;
 	}
 
@@ -187,7 +187,7 @@ void aip_resume_cmd(struct syna_hrx_v4l2_dev *hrx_dev)
 	} else {
 		pCmdFifo->nFifoOverflow = 1;
 		pCmdFifo->nFifoOverflowCnt++;
-		dev_dbg(hrx_dev->dev, "%s: nFifoOverflow = %d nFifoOverflowCnt = %d\n",
+		HRX_LOG(AIP_DEBUG, "%s: nFifoOverflow = %d nFifoOverflowCnt = %d\n",
 			__func__, pCmdFifo->nFifoOverflow,
 			pCmdFifo->nFifoOverflowCnt);
 		for (pair = 0; pair < hrx_dev->aip_i2s_pair; pair++) {
