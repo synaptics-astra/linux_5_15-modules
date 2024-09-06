@@ -1764,7 +1764,6 @@ void vip_config(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	/* set VIP module to be configured */
 	hrx_dev->vip_status = VIP_STATUS_ACTIVE;
-	//hrx_dump_reg();
 }
 
 void vip_close(struct syna_hrx_v4l2_dev *hrx_dev)

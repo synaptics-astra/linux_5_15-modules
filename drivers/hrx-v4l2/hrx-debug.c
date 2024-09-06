@@ -2,6 +2,7 @@
 // Copyright 2021 Synaptics Incorporated
 
 #include "hrx-drv.h"
+#include "hrx-reg.h"
 
 static const char* VIP_IMODE_NAME[] =
 {
@@ -38,11 +39,14 @@ static const char* VIP_OMODE_NAME[] =
 extern struct platform_device *pdev_glbl;
 static struct dentry *hrx_v4l2_dir = NULL;
 static struct dentry *hrx_status_fs = NULL;
+static struct dentry *hrx_register_dump_fs = NULL;
 int debug;
 
 static int status_show(struct seq_file *s, void *data);
+static int register_dump_show(struct seq_file *s, void *data);
 
 DEFINE_SHOW_ATTRIBUTE(status);
+DEFINE_SHOW_ATTRIBUTE(register_dump);
 
 static int status_show(struct seq_file *s, void *data)
 {
@@ -137,10 +141,17 @@ static int status_show(struct seq_file *s, void *data)
 	return 0;
 }
 
+static int register_dump_show(struct seq_file *s, void *data)
+{
+	hrx_dump_reg(s);
+	return 0;
+}
+
 int hrx_debug_create(void)
 {
 	hrx_v4l2_dir = debugfs_create_dir("hrx_v4l2", NULL);
 	hrx_status_fs = debugfs_create_file("status", 0644, hrx_v4l2_dir, NULL, &status_fops);
+	hrx_register_dump_fs = debugfs_create_file("register_dump", 0644, hrx_v4l2_dir, NULL, &register_dump_fops);
 
 	return 0;
 }

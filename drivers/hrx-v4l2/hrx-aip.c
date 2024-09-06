@@ -171,7 +171,6 @@ void aip_start(struct syna_hrx_v4l2_dev *hrx_dev, int nChanNum)
 
 	i2s_rx_mic3_flush(I2S_HDMIRX_BASE);
 
-//	hrx_dump_audio_reg();
 EXIT:
 	return;
 }

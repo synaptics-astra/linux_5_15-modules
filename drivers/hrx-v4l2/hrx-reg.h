@@ -26,19 +26,11 @@ u32 vip_reg_read(struct syna_hrx_v4l2_dev *hrx_dev, u32 reg);
 void glb_reg_write(u32 reg, u32 val);
 u32 glb_reg_read(u32 reg);
 
-
-void hrx_dump_reg(void);
-
-typedef struct _tag_VPP_REG_INFO {
+typedef struct _tag_HRX_REG_INFO {
 	char *addr_name;
 	UINT32 addr;
-} VPP_REG_INFO;
+} HRX_REG_INFO;
 
-void hrx_dump_audio_reg(void);
-
-typedef struct _tag_AUD_REG_INFO {
-	char *addr_name;
-	UINT32 addr;
-} AUD_REG_INFO;
+void hrx_dump_reg(struct seq_file *s);
 
 #endif //HRX_REG_H
