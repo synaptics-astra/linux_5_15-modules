@@ -3416,6 +3416,34 @@ static void hrx_handle_audio_pll_clk_lkd_change(struct syna_hrx_v4l2_dev *hrx_de
 			prev_audio_locked, hrx_dev->audio_locked);
 }
 
+static void hrx_handle_aip_vip_restart(struct syna_hrx_v4l2_dev *hrx_dev)
+{
+	if ((hrx_dev->vip_status != VIP_STATUS_STOP) && (hrx_dev->vip_restart == true)) {
+		HRX_LOG(HRX_DRV_DEBUG, "[Stopping vip]\n");
+		vip_stop(hrx_dev);
+	}
+
+	if ((hrx_dev->aip_status != AIP_STATUS_STOP) && (hrx_dev->aip_restart == true)) {
+		HRX_LOG(HRX_DRV_DEBUG, "[Stopping Aip]\n");
+		aip_stop(hrx_dev);
+	}
+
+	if ((hrx_dev->hrx_v4l2_state == HRX_V4L2_STREAMING_ON) && (hrx_dev->hdmi_state == HDMI_STATE_POWER_ON) && (hrx_dev->vip_restart == true)) {
+		HRX_LOG(HRX_DRV_DEBUG, "[Starting vip]\n");
+		vip_start(hrx_dev);
+	}
+
+	if ((hrx_dev->hrx_alsa_state == HRX_ALSA_STREAMING_ON) && (hrx_dev->hdmi_state == HDMI_STATE_POWER_ON) && (hrx_dev->aip_restart == true)) {
+		if (hrx_dev->aip_status != AIP_STATUS_START) {
+			HRX_LOG(HRX_DRV_DEBUG, "[Starting Aip]\n");
+			aip_start(hrx_dev, hrx_dev->in_data.channels);
+		}
+	}
+
+	hrx_dev->vip_restart = false;
+	hrx_dev->aip_restart = false;
+}
+
 static unsigned int hrx_isr_irq_handler(struct syna_hrx_v4l2_dev *hrx_dev, u32 irq)
 {
 	u32 mu0_stat = 0, mu2_stat = 0, pkt0_stat = 0;
@@ -3423,9 +3451,8 @@ static unsigned int hrx_isr_irq_handler(struct syna_hrx_v4l2_dev *hrx_dev, u32 i
 	u32 avp1_check, pkt0_check, avp1_mask, pkt0_mask;
 	u32 cmu_stat;
 
-	bool vip_restart = false;
-	bool aip_restart = false;
-
+	hrx_dev->vip_restart = false;
+	hrx_dev->aip_restart = false;
 
 	HRX_LOG(HRX_DRV_DEBUG, "%s: irq : %x\n", __func__, irq);
 
@@ -3460,26 +3487,26 @@ static unsigned int hrx_isr_irq_handler(struct syna_hrx_v4l2_dev *hrx_dev, u32 i
 		hrx_reg_write(hrx_dev, avp1_mask, HDMI_AVPUNIT_1_INT_MASK_N);
 		hrx_reg_write(hrx_dev, pkt0_mask, HDMI_PKT_0_INT_MASK_N);
 		hrx_clear_ints(hrx_dev);
-		vip_restart = true;
-		aip_restart = true;
+		hrx_dev->vip_restart = true;
+		hrx_dev->aip_restart = true;
 	}
 
 	if (mu0_stat & HDMI_MAINUNIT_0_INT_STATUS_TMDSQP_CK_OFF) {
 		hrx_handle_clock_change(hrx_dev);
-		vip_restart = true;
-		aip_restart = true;
+		hrx_dev->vip_restart = true;
+		hrx_dev->aip_restart = true;
 	}
 
 	if (mu2_stat & HDMI_MAINUNIT_2_INT_STATUS_TMDSVALID_STABLE) {
 		hrx_handle_tmds_change(hrx_dev);
-		vip_restart = true;
-		aip_restart = true;
+		hrx_dev->vip_restart = true;
+		hrx_dev->aip_restart = true;
 	}
 
 	if (avp1_stat & HDMI_IRQ_VIDEO_CHG_FLAG) {
 		hrx_handle_video_change(hrx_dev);
-		vip_restart = true;
-		aip_restart = true;
+		hrx_dev->vip_restart = true;
+		hrx_dev->aip_restart = true;
 	}
 
 
@@ -3497,7 +3524,6 @@ static unsigned int hrx_isr_irq_handler(struct syna_hrx_v4l2_dev *hrx_dev, u32 i
 		HRX_LOG(HRX_DRV_DEBUG, "[interrupt:audio] audio\n");
 		hrx_handle_audio_change(hrx_dev, avp1_stat, pkt0_stat);
 		hrx_auto_detect_audio(hrx_dev, &hrx_dev->audio_params);
-		//aip_restart = true;
 	}
 
 	if ((avp1_stat & HDMI_AVPUNIT_1_INT_STATUS_AFIFO_THR_PASS) ||
@@ -3506,7 +3532,6 @@ static unsigned int hrx_isr_irq_handler(struct syna_hrx_v4l2_dev *hrx_dev, u32 i
 		hrx_handle_audio_mute_change(hrx_dev);
 		if (avp1_stat & HDMI_AVPUNIT_1_INT_STATUS_AUD_MUTE) {
 			HRX_LOG(HRX_DRV_DEBUG, "[interrupt:audio] audio mute\n");
-			//dw_hdmi_handle_earctx_audio_change(hrx_dev);
 		}
 	}
 
@@ -3522,8 +3547,8 @@ static unsigned int hrx_isr_irq_handler(struct syna_hrx_v4l2_dev *hrx_dev, u32 i
 
 			hrx_datapath_power_off(hrx_dev);
 			hrx_power_on(hrx_dev);
-			vip_restart = true;
-			aip_restart = true;
+			hrx_dev->vip_restart = true;
+			hrx_dev->aip_restart = true;
 		}
 
 		HRX_LOG(HRX_DRV_INFO, "[SCDC] stat = 0x%x, 0x584 = 0x%x, frl=0x%x\n",
@@ -3532,28 +3557,6 @@ static unsigned int hrx_isr_irq_handler(struct syna_hrx_v4l2_dev *hrx_dev, u32 i
 
 	if (avp1_stat & HDMI_AVPUNIT_1_INT_STATUS_DEFRAMER_GBDET_ERR)
 		HRX_LOG(HRX_DRV_ERROR, "[ERROR] Guard Band Error\n");
-
-	if ((hrx_dev->vip_status != VIP_STATUS_STOP) && (vip_restart == true)) {
-		HRX_LOG(HRX_DRV_DEBUG, "[Stopping vip]\n");
-		vip_stop(hrx_dev);
-	}
-
-	if ((hrx_dev->aip_status != AIP_STATUS_STOP) && (aip_restart == true)) {
-		HRX_LOG(HRX_DRV_DEBUG, "[Stopping Aip]\n");
-		aip_stop(hrx_dev);
-	}
-
-	if ((hrx_dev->hrx_v4l2_state == HRX_V4L2_STREAMING_ON) && (hrx_dev->hdmi_state == HDMI_STATE_POWER_ON) && (vip_restart == true)) {
-		HRX_LOG(HRX_DRV_DEBUG, "[Starting vip]\n");
-		vip_start(hrx_dev);
-	}
-
-	if ((hrx_dev->hrx_alsa_state == HRX_ALSA_STREAMING_ON) && (hrx_dev->hdmi_state == HDMI_STATE_POWER_ON) && (aip_restart == true)) {
-		if (hrx_dev->aip_status != AIP_STATUS_START) {
-			HRX_LOG(HRX_DRV_DEBUG, "[Starting Aip]\n");
-			aip_start(hrx_dev, hrx_dev->in_data.channels);
-		}
-	}
 
 	return 0;
 }
@@ -3663,9 +3666,14 @@ int hrx_isr_state_update(struct syna_hrx_v4l2_dev *hrx_dev, MV_CC_MSG_t msg)
 	}
 		break;
 	default:
-	HRX_LOG(HRX_DRV_ERROR, "Invalid state\n");
-		break;
+		HRX_LOG(HRX_DRV_ERROR, "Invalid state\n");
+		return 0;
 	}
+
+	if (hrx_dev->HrxState == HRX_STATE_ALL_STABLE) {
+		hrx_handle_aip_vip_restart(hrx_dev);
+	}
+
 	return 0;
 }
 

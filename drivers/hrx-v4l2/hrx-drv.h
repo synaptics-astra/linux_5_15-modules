@@ -793,6 +793,8 @@ struct syna_hrx_v4l2_dev {
 	AIP_ALSA_CMD_DATA in_data;
 	bool aip_hold_enable;
 
+	bool vip_restart;
+	bool aip_restart;
 };
 
 int hrx_isr_state_update(struct syna_hrx_v4l2_dev *hrx_dev, MV_CC_MSG_t msg);
