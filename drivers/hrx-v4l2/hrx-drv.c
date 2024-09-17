@@ -654,6 +654,98 @@ int hrx_query_dv_timings(struct syna_hrx_v4l2_dev *hrx_dev,
 	return 0;
 }
 
+int hrx_get_refresh_rate_by_resolution(hrx_display_resolution resolution)
+{
+	int refresh_rate = 0;
+	switch (resolution) {
+	case HRX_VGA_640X480_60HZ:
+	case HRX_SD_720X480I_60HZ:
+	case HRX_SD_720X480P_60HZ:
+	case HRX_HD_1280X720P_60HZ:
+	case HRX_HD_1920X1080I_60HZ:
+	case HRX_HD_1920X1080P_60HZ:
+	case HRX_HD_3840X2160P_60HZ:
+	case HRX_HD_4096X2160P_60HZ:
+	case HRX_HD_3840X2160P_60HZ_420:
+	case HRX_HD_4096X2160P_60HZ_420:
+		refresh_rate = 60*1000;
+		break;
+	case HRX_SD_720X480I_59_94HZ:
+	case HRX_SD_720X480P_59_94HZ:
+	case HRX_HD_1280X720P_59_94HZ:
+	case HRX_HD_1920X1080I_59_94HZ:
+	case HRX_HD_1920X1080P_59_94HZ:
+	case HRX_HD_3840X2160P_59_94HZ:
+	case HRX_HD_4096X2160P_59_94HZ:
+	case HRX_HD_3840X2160P_59_94HZ_420:
+	case HRX_HD_4096X2160P_59_94HZ_420:
+		refresh_rate = 59940;
+		break;
+	case HRX_SD_720X576I_50HZ:
+	case HRX_SD_720X576P_50HZ:
+	case HRX_HD_1280X720P_50HZ:
+	case HRX_HD_1920X1080I_50HZ:
+	case HRX_HD_1920X1080P_50HZ:
+	case HRX_HD_3840X2160P_50HZ:
+	case HRX_HD_4096X2160P_50HZ:
+	case HRX_HD_3840X2160P_50HZ_420:
+	case HRX_HD_4096X2160P_50HZ_420:
+		refresh_rate = 50*1000;
+		break;
+	case HRX_HD_1280X720P_30HZ:
+	case HRX_HD_1920X1080P_30HZ:
+	case HRX_HD_3840X2160P_30HZ:
+	case HRX_HD_4096X2160P_30HZ:
+		refresh_rate = 30*1000;
+		break;
+	case HRX_HD_1920X1080P_29_97HZ:
+	case HRX_HD_3840X2160P_29_97HZ:
+	case HRX_HD_4096X2160P_29_97HZ:
+		refresh_rate = 29970;
+		break;
+	case HRX_HD_1280X720P_25HZ:
+	case HRX_HD_1920X1080P_25HZ:
+	case HRX_HD_3840X2160P_25HZ:
+	case HRX_HD_4096X2160P_25HZ:
+		refresh_rate = 25*1000;
+		break;
+	case HRX_HD_1280X720P_24HZ:
+	case HRX_HD_1920X1080P_24HZ:
+	case HRX_HD_3840X2160P_24HZ:
+	case HRX_HD_4096X2160P_24HZ:
+		refresh_rate = 24*1000;
+		break;
+	case HRX_HD_1920X1080P_23_97HZ:
+	case HRX_HD_3840X2160P_23_98HZ:
+	case HRX_HD_4096X2160P_23_98HZ:
+		refresh_rate = 23980;
+		break;
+	case HRX_HD_1920X1080P_100HZ:
+	case HRX_HD_1280X720P_100HZ:
+	case HRX_SD_720X576P_100HZ:
+		refresh_rate = 100*1000;
+		break;
+	case HRX_HD_1920X1080P_119_88HZ:
+	case HRX_HD_1920X1080P_120HZ:
+	case HRX_HD_1280X720P_120HZ:
+	case HRX_SD_720X480P_120HZ:
+		refresh_rate = 120*1000;
+		break;
+	case HRX_SD_720X480P_240HZ:
+		refresh_rate = 240*1000;
+		break;
+	case HRX_SD_720X576P_200HZ:
+		refresh_rate = 200*1000;
+		break;
+	default:
+		refresh_rate = 60*1000;
+		break;
+	}
+
+		return refresh_rate;
+}
+
+
 int hrx_get_tg_params(struct syna_hrx_v4l2_dev *hrx_dev, VIP_TG_PARAMS *pParams)
 {
 	int r = 0;
@@ -820,90 +912,7 @@ int hrx_get_tg_params(struct syna_hrx_v4l2_dev *hrx_dev, VIP_TG_PARAMS *pParams)
 	}
 
 	//set frame rate
-	switch (res) {
-	case HRX_VGA_640X480_60HZ:
-	case HRX_SD_720X480I_60HZ:
-	case HRX_SD_720X480P_60HZ:
-	case HRX_HD_1280X720P_60HZ:
-	case HRX_HD_1920X1080I_60HZ:
-	case HRX_HD_1920X1080P_60HZ:
-	case HRX_HD_3840X2160P_60HZ:
-	case HRX_HD_4096X2160P_60HZ:
-	case HRX_HD_3840X2160P_60HZ_420:
-	case HRX_HD_4096X2160P_60HZ_420:
-		pParams->refresh_rate = 60*1000;
-		break;
-	case HRX_SD_720X480I_59_94HZ:
-	case HRX_SD_720X480P_59_94HZ:
-	case HRX_HD_1280X720P_59_94HZ:
-	case HRX_HD_1920X1080I_59_94HZ:
-	case HRX_HD_1920X1080P_59_94HZ:
-	case HRX_HD_3840X2160P_59_94HZ:
-	case HRX_HD_4096X2160P_59_94HZ:
-	case HRX_HD_3840X2160P_59_94HZ_420:
-	case HRX_HD_4096X2160P_59_94HZ_420:
-		pParams->refresh_rate = 59940;
-		break;
-	case HRX_SD_720X576I_50HZ:
-	case HRX_SD_720X576P_50HZ:
-	case HRX_HD_1280X720P_50HZ:
-	case HRX_HD_1920X1080I_50HZ:
-	case HRX_HD_1920X1080P_50HZ:
-	case HRX_HD_3840X2160P_50HZ:
-	case HRX_HD_4096X2160P_50HZ:
-	case HRX_HD_3840X2160P_50HZ_420:
-	case HRX_HD_4096X2160P_50HZ_420:
-		pParams->refresh_rate = 50*1000;
-		break;
-	case HRX_HD_1280X720P_30HZ:
-	case HRX_HD_1920X1080P_30HZ:
-	case HRX_HD_3840X2160P_30HZ:
-	case HRX_HD_4096X2160P_30HZ:
-		pParams->refresh_rate = 30*1000;
-		break;
-	case HRX_HD_1920X1080P_29_97HZ:
-	case HRX_HD_3840X2160P_29_97HZ:
-	case HRX_HD_4096X2160P_29_97HZ:
-		pParams->refresh_rate = 29970;
-		break;
-	case HRX_HD_1280X720P_25HZ:
-	case HRX_HD_1920X1080P_25HZ:
-	case HRX_HD_3840X2160P_25HZ:
-	case HRX_HD_4096X2160P_25HZ:
-		pParams->refresh_rate = 25*1000;
-		break;
-	case HRX_HD_1280X720P_24HZ:
-	case HRX_HD_1920X1080P_24HZ:
-	case HRX_HD_3840X2160P_24HZ:
-	case HRX_HD_4096X2160P_24HZ:
-		pParams->refresh_rate = 24*1000;
-		break;
-	case HRX_HD_1920X1080P_23_97HZ:
-	case HRX_HD_3840X2160P_23_98HZ:
-	case HRX_HD_4096X2160P_23_98HZ:
-		pParams->refresh_rate = 23980;
-		break;
-	case HRX_HD_1920X1080P_100HZ:
-	case HRX_HD_1280X720P_100HZ:
-	case HRX_SD_720X576P_100HZ:
-		pParams->refresh_rate = 100*1000;
-		break;
-	case HRX_HD_1920X1080P_119_88HZ:
-	case HRX_HD_1920X1080P_120HZ:
-	case HRX_HD_1280X720P_120HZ:
-	case HRX_SD_720X480P_120HZ:
-		pParams->refresh_rate = 120*1000;
-		break;
-	case HRX_SD_720X480P_240HZ:
-		pParams->refresh_rate = 240*1000;
-		break;
-	case HRX_SD_720X576P_200HZ:
-		pParams->refresh_rate = 200*1000;
-		break;
-	default:
-		pParams->refresh_rate = 60*1000;
-		break;
-	}
+	pParams->refresh_rate = hrx_get_refresh_rate_by_resolution(res);
 	pParams->pixel_freq = pParams->htotal * pParams->vtotal * pParams->refresh_rate;
 	return r;
 }
@@ -1006,6 +1015,89 @@ void hrx_audio_pll_init(struct syna_hrx_v4l2_dev *hrx_dev)
 		HDMI_PKT_0_INT_MASK_N_ACR_MASK);
 }
 
+static void hrx_reset_frame_interval(struct syna_hrx_v4l2_dev *hrx_dev)
+{
+	hrx_dev->video_params.FITotal.numerator = 1;
+	hrx_dev->video_params.FITotal.denominator = 1;
+	hrx_dev->video_params.FIActive.numerator = 1;
+	hrx_dev->video_params.FIActive.denominator = 1;
+	hrx_dev->video_params.FIRequested.numerator = 1;
+	hrx_dev->video_params.FIRequested.denominator = 1;
+}
+
+static void hrx_update_total_frame_interval(struct syna_hrx_v4l2_dev *hrx_dev)
+{
+	u32 RefRate = 0;
+
+	RefRate = hrx_get_refresh_rate_by_resolution(hrx_dev->video_params.HrxIpTimingParam.DispResId);
+	RefRate += 500;
+
+	hrx_dev->video_params.FITotal.numerator = 1;
+	hrx_dev->video_params.FITotal.denominator = RefRate/1000;
+
+	// Updated buffer display index w.r.t. Active FPS
+	hrx_dev->display_frame_index = (hrx_dev->video_params.FITotal.denominator / hrx_dev->video_params.FIActive.denominator);
+
+	HRX_LOG(HRX_DRV_INFO,
+			"HRX[%s] Total %d, Requested %d, Active %d, Display Index %d\n", __func__,
+			hrx_dev->video_params.FITotal.denominator,
+			hrx_dev->video_params.FIRequested.denominator,
+			hrx_dev->video_params.FIActive.denominator,
+			hrx_dev->display_frame_index);
+}
+
+void hrx_update_active_frame_interval(struct syna_hrx_v4l2_dev *hrx_dev)
+{
+	int i = 0;
+	int requestedDenominator = hrx_dev->video_params.FIRequested.denominator;
+	int totalDenominator = hrx_dev->video_params.FITotal.denominator;
+	int activeDenominator = hrx_dev->video_params.FIActive.denominator;
+
+	if(hrx_dev->video_params.FIRequested.numerator == hrx_dev->video_params.FIActive.numerator)
+	{
+		if(requestedDenominator == totalDenominator)
+			activeDenominator = requestedDenominator;
+		else
+		{
+			if((totalDenominator % requestedDenominator) == 0)
+				activeDenominator = requestedDenominator;
+			else
+			{
+				for(i = 0; i < totalDenominator; i++)
+				{
+					if(totalDenominator % (requestedDenominator + i) == 0)
+					{
+						activeDenominator = requestedDenominator + i;
+						break;
+					}
+					else if(totalDenominator % (requestedDenominator - i) == 0)
+					{
+						activeDenominator = requestedDenominator - i;
+						break;
+					}
+					else
+						activeDenominator = totalDenominator;
+				}
+			}
+		}
+		hrx_dev->video_params.FIActive.denominator = activeDenominator;
+	}
+	else
+	{
+		HRX_LOG(HRX_DRV_ERROR, "Frameinterval numerator %d is not supported\n", hrx_dev->video_params.FIRequested.numerator);
+	}
+
+	// Updated buffer display index w.r.t. Active FPS
+	hrx_dev->display_frame_index = (hrx_dev->video_params.FITotal.denominator / hrx_dev->video_params.FIActive.denominator);
+
+	HRX_LOG(HRX_DRV_INFO,
+			"HRX[%s] Total %d, Requested %d, Active %d, Display Index %d\n", __func__,
+			hrx_dev->video_params.FITotal.denominator,
+			hrx_dev->video_params.FIRequested.denominator,
+			hrx_dev->video_params.FIActive.denominator,
+			hrx_dev->display_frame_index);
+}
+
 static void hrx_load_default_settings(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	u8 edid[256];
@@ -1088,6 +1180,7 @@ static void hrx_load_default_settings(struct syna_hrx_v4l2_dev *hrx_dev)
 	hrx_reset_datapath(hrx_dev);
 	mdelay(50);
 	hrx_query_dv_timings(hrx_dev, &timings);
+	hrx_reset_frame_interval(hrx_dev);
 	hrx_get_infoframes(hrx_dev);
 	hrx_dev->hdmi_state = HDMI_STATE_POWER_OFF;
 }
@@ -3671,6 +3764,7 @@ int hrx_isr_state_update(struct syna_hrx_v4l2_dev *hrx_dev, MV_CC_MSG_t msg)
 	}
 
 	if (hrx_dev->HrxState == HRX_STATE_ALL_STABLE) {
+		hrx_update_total_frame_interval(hrx_dev);
 		hrx_handle_aip_vip_restart(hrx_dev);
 	}
 

@@ -283,6 +283,11 @@ typedef enum tag_hrx_mw_signal_polarity {
 	HRX_MW_NEGATIVE_POLARITY
 } hrx_mw_signal_polarity;
 
+typedef struct hrx_frame_interval {
+	u16 numerator;
+	u16 denominator;
+} hrx_frameinterval;
+
 /********************************************************************
  * Timing parameters which Application will maintain. This will be used
  * as intermidiate struct to deal with GUI as well as Command APIs
@@ -478,6 +483,9 @@ typedef struct tag_hrx_auto_detect_vid_params {
 	hrx_sig_video_format			VideoFrmt;
 	hrx_hdmi_rx_col_std				HrxIpColorStd;
 	hrx_aspect_ratio				AspectRatio;
+	hrx_frameinterval				FITotal;
+	hrx_frameinterval				FIRequested;
+	hrx_frameinterval				FIActive;
 	u8								ActiveFmt;
 	u8								hdmiVSIF[31];
 	u8								hdmiAVIF[16];
@@ -692,6 +700,8 @@ struct syna_hrx_v4l2_dev {
 	int vip_vtotal;			// VIP input total height in pixel
 	int vip_sync_type;
 	int vip_top;			//field status of interlace mode
+	u32 display_frame_index;
+	u32 frame_count;
 
 	/* SCL handles */
 	VPP_MEM scl_coeffs_mem_handle[VIP_MAX_NUM_PREDEFINED_COEFFS];
@@ -801,6 +811,7 @@ int hrx_isr_state_update(struct syna_hrx_v4l2_dev *hrx_dev, MV_CC_MSG_t msg);
 void hrx_intr_reset(struct syna_hrx_v4l2_dev *hrx_dev);
 bool hrx_is_hdmi2(struct syna_hrx_v4l2_dev *hrx_dev);
 int hrx_get_tg_params(struct syna_hrx_v4l2_dev *hrx_dev, VIP_TG_PARAMS *pParams);
+int hrx_get_refresh_rate_by_resolution(hrx_display_resolution resolution);
 
 int syna_hrx_audio_init(struct syna_hrx_v4l2_dev *hrx_dev);
 void syna_hrx_audio_exit(struct syna_hrx_v4l2_dev *hrx_dev);
@@ -809,6 +820,7 @@ int hrx_get_aud_err(struct syna_hrx_v4l2_dev *hrx_dev, u32 *pAudErr);
 int hrx_toggle_hpd(struct syna_hrx_v4l2_dev *hrx_dev, bool hpd);
 bool hrx_is_5v_connected(struct syna_hrx_v4l2_dev *hrx_dev);
 int aip_alsa_get_hrx_status(ENUM_HRX_STATUS *hrx_status);
+void hrx_update_active_frame_interval(struct syna_hrx_v4l2_dev *hrx_dev);
 
 extern int aip_alsa_set_ops(const struct alsa_aip_ops *ptr);
 

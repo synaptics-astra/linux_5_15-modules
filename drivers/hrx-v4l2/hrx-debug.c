@@ -101,11 +101,13 @@ static int status_show(struct seq_file *s, void *data)
 
 	seq_printf(
 			s,
-			"Resolution(Total) \t= %dx%d\nResolution(Active) \t= %dx%d\n",
+			"Resolution(Total) \t= %dx%d@%d\nResolution(Active) \t= %dx%d@%d\n",
 			hrx_dev->video_params.HrxIpTimingParam.HTotal,
 			hrx_dev->video_params.HrxIpTimingParam.VTotal,
+			hrx_dev->video_params.FITotal.denominator,
 			hrx_dev->video_params.HrxIpTimingParam.HActive,
-			hrx_dev->video_params.HrxIpTimingParam.VActive
+			hrx_dev->video_params.HrxIpTimingParam.VActive,
+			hrx_dev->video_params.FIActive.denominator
 	);
 
 	seq_printf(

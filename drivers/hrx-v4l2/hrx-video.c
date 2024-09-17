@@ -198,16 +198,24 @@ struct vb2_buffer *syna_hrx_get_free_buf(struct syna_hrx_v4l2_dev *hrx_dev)
 	} else {
 		/* Use reserved buffer for hrx, in case sink element is holding rest of the buffers */
 		return hrx_dev->reserved_buf;
-        }
+	}
 }
 
 void syna_hrx_buf_processed(struct syna_hrx_v4l2_dev *hrx_dev, struct vb2_buffer *buf)
 {
-	/* Don't submit the reserved buffer */
-	if(hrx_dev->reserved_buf != buf) {
-		count--;
-		vb2_buffer_done(buf,  VB2_BUF_STATE_DONE);
+	if((hrx_dev->display_frame_index == 0) || ((hrx_dev->frame_count % hrx_dev->display_frame_index) == 0))
+	{
+		/* Don't submit the reserved buffer */
+		if(hrx_dev->reserved_buf != buf) {
+			count--;
+			vb2_buffer_done(buf,  VB2_BUF_STATE_DONE);
+		}
 	}
+	else
+	{
+		syna_hrx_buf_unused(hrx_dev, buf);
+	}
+	hrx_dev->frame_count += 1;
 }
 
 static int vb2ops_syna_hrx_queue_setup(struct vb2_queue *vq,
@@ -285,6 +293,7 @@ static void vb2ops_hrx_stop_streaming(struct vb2_queue *q)
 	if (hrx_dev->reserved_buf)
 		vb2_buffer_done(hrx_dev->reserved_buf, VB2_BUF_STATE_ERROR);
 	hrx_dev->reserved_buf = NULL;
+	hrx_dev->frame_count = 0;
 
 	if (hrx_dev->dum_thread)
 		kthread_stop(hrx_dev->dum_thread);
@@ -509,6 +518,41 @@ static int vidioc_hrx_try_fmt_vid_cap_mplane(struct file *file, void *priv,
 	return 0;
 }
 
+static int vidioc_hrx_get_parm(struct file *file, void *priv,
+			 struct v4l2_streamparm *sp)
+{
+	struct syna_hrx_v4l2_dev *hrx_dev = video_drvdata(file);
+	struct v4l2_captureparm *cp = &sp->parm.capture;
+
+	cp->capability = V4L2_CAP_TIMEPERFRAME;
+
+	//update v4l2 frameinterval structure
+	cp->timeperframe.numerator = hrx_dev->video_params.FIActive.numerator;
+	cp->timeperframe.denominator = hrx_dev->video_params.FIActive.denominator;
+
+	return 0;
+}
+
+static int vidioc_hrx_set_parm(struct file *file, void *priv,
+			 struct v4l2_streamparm *sp)
+{
+	struct syna_hrx_v4l2_dev *hrx_dev = video_drvdata(file);
+	struct v4l2_captureparm *cp = &sp->parm.capture;
+
+	// update requested frameinterval structure
+	hrx_dev->video_params.FIRequested.numerator = cp->timeperframe.numerator;
+	hrx_dev->video_params.FIRequested.denominator = cp->timeperframe.denominator;
+
+	/* update active fps w.r.t. requested fps */
+	hrx_update_active_frame_interval(hrx_dev);
+
+	cp->timeperframe.numerator = hrx_dev->video_params.FIActive.numerator;
+	cp->timeperframe.denominator = hrx_dev->video_params.FIActive.denominator;
+
+	return 0;
+}
+
+
 static const struct v4l2_file_operations syna_hrx_fops = {
 	.owner = THIS_MODULE,
 	.open = hrx_driver_open,
@@ -547,6 +591,9 @@ const struct v4l2_ioctl_ops syna_hrx_ioctl_ops = {
 
 	.vidioc_create_bufs = vb2_ioctl_create_bufs,
 	.vidioc_prepare_buf = vb2_ioctl_prepare_buf,
+
+	.vidioc_s_parm = vidioc_hrx_set_parm,
+	.vidioc_g_parm = vidioc_hrx_get_parm,
 	/*
 	 *.vidioc_decoder_cmd = vidioc_decoder_cmd,
 	 *.vidioc_try_decoder_cmd = v4l2_m2m_ioctl_try_decoder_cmd,
