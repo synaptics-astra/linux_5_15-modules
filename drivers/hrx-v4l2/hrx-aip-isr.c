@@ -773,7 +773,7 @@ int aip_main_task_process(struct syna_hrx_v4l2_dev *hrx_dev)
 			if (hrx_dev->eSignalStatus == AIP_SIGNAL_STATUS_UNSTABLE) {
 				if (!bSync) {
 					hrx_dev->eSignalStatus = AIP_SIGNAL_STATUS_STABLE;
-					hrx_dev->nInputThres   = PCM_BURST_SIZE;
+					hrx_dev->nInputThres   = hrx_dev->in_data.period_bytes * 2;
 					pAudioType->eDataFmt   = AIP_FORMAT_PCM;
 					rc = aip_buffer_rd_update(pDataBuffer, nBurstSize);
 					HRX_LOG(AIP_DEBUG, "[AIP]:%s(%d), detect as PCM format\n", __func__, __LINE__);

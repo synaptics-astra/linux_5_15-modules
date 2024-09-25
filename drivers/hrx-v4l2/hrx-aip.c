@@ -127,11 +127,6 @@ void aip_start(struct syna_hrx_v4l2_dev *hrx_dev, int nChanNum)
 		goto EXIT;
 	}
 
-	if (nChanNum != 2) {
-		rc = HRX_AIP_EBADPARAM;
-		goto EXIT;
-	}
-
 	if (hrx_dev->eSourceType == AIP_SOURCE_INVALID) {
 		HRX_LOG(AIP_ERROR, "invalid input source: %d\n", hrx_dev->eSourceType);
 		rc = HRX_AIP_EUNCONFIG;
