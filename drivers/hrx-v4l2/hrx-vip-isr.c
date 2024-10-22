@@ -10,6 +10,7 @@
 #include "hrx-aip.h"
 #include "hrx-dmaheap.h"
 
+#define CHECK_INTR_CNT
 #define VIP_DHUB_BURST_OPT (256)
 #define VIP_DHUB_BURST_MMU_ONLY (64)
 #define VIP_AVIOMTR_DHUB_ADDR (0)
@@ -681,7 +682,9 @@ void vip_stop_isr_task(struct syna_hrx_v4l2_dev *hrx_dev)
 static int vip_watcher_task(void *param)
 {
 	struct syna_hrx_v4l2_dev *hrx_dev = (struct syna_hrx_v4l2_dev *)param;
+#ifndef CHECK_INTR_CNT
 	unsigned int status1 = 0, status2 = 0;
+#endif
 	unsigned int vcount_vip_tg = 0;
 	static unsigned int prev_vcount_vip_tg;
 	//static unsigned int no_change_count;
