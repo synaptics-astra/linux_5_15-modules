@@ -10,6 +10,7 @@
  */
 
 #include <linux/bitops.h>
+#include <linux/jiffies.h>
 #include <linux/module.h>
 #include <linux/netdevice.h>
 #include <linux/of.h>
@@ -156,8 +157,29 @@ static int sunplus_ack_interrupt(struct phy_device *phydev)
 
 	phy_write(phydev, SUNPLUS_INT_STS, val);
 
-	if (val & LNK_STS_CHG) {
+	return 0;
+}
+
+static irqreturn_t sunplus_handle_interrupt(struct phy_device *phydev)
+{
+	int irq_status;
+
+	irq_status = phy_read(phydev, SUNPLUS_INT_STS);
+
+	if (irq_status < 0) {
+		phy_error(phydev);
+		return IRQ_NONE;
+	}
+
+	if (!irq_status)
+		return IRQ_NONE;
+
+	phy_write(phydev, SUNPLUS_INT_STS, irq_status);
+
+	if (irq_status & LNK_STS_CHG) {
+		static unsigned long last_jiffies;
 		int oldpage, sts = phy_read(phydev, SUNPLUS_STS);
+		bool update = true;
 
 		oldpage = phy_select_page(phydev, 0x6);
 		if (oldpage < 0)
@@ -167,34 +189,22 @@ static int sunplus_ack_interrupt(struct phy_device *phydev)
 			__phy_write(phydev, 0x10, 0x5540);
 			__phy_write(phydev, 0x12, 0x8400);
 			__phy_write(phydev, 0x14, 0x1088);
+			last_jiffies = jiffies;
 		} else {
-			__phy_write(phydev, 0x10, 0x5563);
-			__phy_write(phydev, 0x12, 0x0400);
-			__phy_write(phydev, 0x14, 0x7088);
+			if (time_after(jiffies, last_jiffies + msecs_to_jiffies(50))) {
+				__phy_write(phydev, 0x10, 0x5563);
+				__phy_write(phydev, 0x12, 0x0400);
+				__phy_write(phydev, 0x14, 0x7088);
+			} else {
+				update = false;
+			}
 		}
 error:
-		return phy_restore_page(phydev, oldpage, 0);
+		phy_restore_page(phydev, oldpage, 0);
+
+		if (update)
+			phy_trigger_machine(phydev);
 	}
-
-	return 0;
-}
-
-static irqreturn_t sunplus_handle_interrupt(struct phy_device *phydev)
-{
-	int irq_status;
-
-	irq_status = phy_read(phydev, SUNPLUS_INT_STS);
-	if (irq_status < 0) {
-		phy_error(phydev);
-		return IRQ_NONE;
-	}
-
-	if (!irq_status)
-		return IRQ_NONE;
-
-	sunplus_ack_interrupt(phydev);
-
-	phy_trigger_machine(phydev);
 
 	return IRQ_HANDLED;
 }
