@@ -45,6 +45,7 @@
 struct sunplus_ephy {
 	void __iomem *base;
 	struct device *dev;
+	struct phy_device *phydev;
 };
 
 static u8 bgs;
@@ -301,6 +302,7 @@ static int sunplus_probe(struct phy_device *phydev)
 		goto err_find_dev;
 	}
 
+	priv->phydev = phydev;
 	phydev->priv = priv;
 
 err_find_dev:
@@ -363,6 +365,33 @@ static int sunplus_ephy_probe(struct platform_device *pdev)
 	return 0;
 }
 
+static void sunplus_ephy_shutdown(struct platform_device *pdev)
+{
+	struct sunplus_ephy *priv = platform_get_drvdata(pdev);
+	struct phy_device *phydev = priv->phydev;
+	int phy_val;
+	u32 val;
+
+	if (!phydev)
+		return;
+
+	phy_val = phy_read(phydev, SUNPLUS_GLOBAL_CONF);
+	if (phy_val < 0 || (phy_val & EN_WOL))
+		return;
+
+	/* disable aps */
+	phy_write_paged(phydev, 0x1, 0x12, 0x4824);
+
+	/* PD enable control */
+	phy_write_paged(phydev, 0x6, 0x1c, 0x8880);
+
+	phy_write(phydev, 0x00, 0x3900);
+
+	val = readl(priv->base + EPHY_CTRL);
+	val |= EPHY_SHUTDOWN;
+	writel(val, priv->base + EPHY_CTRL);
+}
+
 static const struct of_device_id sunplus_ephy_dt_ids[] = {
 	{ .compatible = "sunplus,ephy" },
 	{}
@@ -376,6 +405,7 @@ static struct platform_driver sunplus_ephy_driver = {
 		.probe_type = PROBE_FORCE_SYNCHRONOUS,
 	},
 	.probe	= sunplus_ephy_probe,
+	.shutdown = sunplus_ephy_shutdown,
 };
 
 static int __init sunplus_ephy_driver_init(void)
