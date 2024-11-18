@@ -44,22 +44,22 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #ifndef PVRVERSION_H
 #define PVRVERSION_H
 
-#define PVRVERSION_MAJ               23U
-#define PVRVERSION_MIN               1U
+#define PVRVERSION_MAJ               24U
+#define PVRVERSION_MIN               2U
 
 #define PVRVERSION_FAMILY           "rogueddk"
-#define PVRVERSION_BRANCHNAME       "23.1"
-#define PVRVERSION_BUILD             6404501
+#define PVRVERSION_BRANCHNAME       "24.2"
+#define PVRVERSION_BUILD             6643903
 #define PVRVERSION_BSCONTROL        "Rogue_DDK_Linux_WS"
 
-#define PVRVERSION_STRING           "Rogue_DDK_Linux_WS rogueddk 23.1@6404501"
-#define PVRVERSION_STRING_SHORT     "23.1@6404501"
+#define PVRVERSION_STRING           "Rogue_DDK_Linux_WS rogueddk 24.2@6643903"
+#define PVRVERSION_STRING_SHORT     "24.2@6643903"
 
 #define COPYRIGHT_TXT               "Copyright (c) Imagination Technologies Ltd. All Rights Reserved."
 
-#define PVRVERSION_BUILD_HI          640
-#define PVRVERSION_BUILD_LO          4501
-#define PVRVERSION_STRING_NUMERIC   "23.1.640.4501"
+#define PVRVERSION_BUILD_HI          664
+#define PVRVERSION_BUILD_LO          3903
+#define PVRVERSION_STRING_NUMERIC   "24.2.664.3903"
 
 #define PVRVERSION_PACK(MAJOR,MINOR) (((IMG_UINT32)((IMG_UINT32)(MAJOR) & 0xFFFFU) << 16U) | (((MINOR) & 0xFFFFU) << 0U))
 #define PVRVERSION_UNPACK_MAJ(VERSION) (((VERSION) >> 16U) & 0xFFFFU)

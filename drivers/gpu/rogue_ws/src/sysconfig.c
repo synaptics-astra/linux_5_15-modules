@@ -53,6 +53,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "rgx_bvnc_defs_km.h"
 #include <linux/ioport.h>
 #include <linux/of.h>
+#include "pvrversion.h"
 
 #define DEBUG_ENABLE_ACTIVE_PM 1
 
@@ -130,13 +131,12 @@ void UMAPhysHeapDevPAddrToCpuPAddr(IMG_HANDLE hPrivData,
 	}
 }
 
-PVRSRV_ERROR SynaPrePowerState(IMG_HANDLE hSysData,
+static PVRSRV_ERROR SynaPrePowerState(IMG_HANDLE hSysData,
 		PVRSRV_SYS_POWER_STATE eNewPowerState,
 		PVRSRV_SYS_POWER_STATE eCurrentPowerState,
 		PVRSRV_POWER_FLAGS bForced)
 {
-	if ((eNewPowerState == PVRSRV_SYS_POWER_STATE_ON) &&
-	    (eNewPowerState != eCurrentPowerState))
+	if (eNewPowerState == PVRSRV_SYS_POWER_STATE_ON)
 	{
 		/* Enable clock, PLATYPUS's GFX Core Clock register have protected by TEE,
 		   need call TA to open the clock. DOLPHIN/DVF GFX Core Clock is normal*/
@@ -161,13 +161,12 @@ PVRSRV_ERROR SynaPrePowerState(IMG_HANDLE hSysData,
 	return PVRSRV_OK;
 }
 
-PVRSRV_ERROR SynaPostPowerState(IMG_HANDLE hSysData,
+static PVRSRV_ERROR SynaPostPowerState(IMG_HANDLE hSysData,
 		PVRSRV_SYS_POWER_STATE eNewPowerState,
 		PVRSRV_SYS_POWER_STATE eCurrentPowerState,
 		PVRSRV_POWER_FLAGS bForced)
 {
-	if ((eNewPowerState == PVRSRV_SYS_POWER_STATE_OFF) &&
-	    (eNewPowerState != eCurrentPowerState))
+	if (eNewPowerState == PVRSRV_SYS_POWER_STATE_OFF)
 	{
 		/* Disable clock, PLATYPUS's GFX Core Clock register have protected by TEE,
 		   need call TA to clock the clock. DOLPHIN/DVF GFX Core Clock is normal*/
@@ -186,7 +185,7 @@ PVRSRV_ERROR SynaPostPowerState(IMG_HANDLE hSysData,
 static void SetFrequency(IMG_UINT32 ui32Frequency)
 {
 #ifdef CONFIG_GPU_DOLPHIN
-	/*DOLPHIN only have 700MHZ freq, do nothing for V680*/
+	/*DOLPHIN only have 700MHZ freq, do nothing for DOLPHIN*/
 #else
 	int i32Count = _FoundFreqCount(ui32Frequency);
 	int ui32Ret;
@@ -236,7 +235,7 @@ PVRSRV_ERROR SysDevInit(void *pvOSDevice, PVRSRV_DEVICE_CONFIG **ppsDevConfig)
 	struct platform_device *pPlatformDev = to_platform_device((struct device *)pvOSDevice);
 	struct device_node *pDeviceNode = ((struct device *)pvOSDevice)->of_node;
 
-	printk(KERN_INFO "Synaptics PVR init. DDK 23.1__RTM_6404501\n");
+	printk(KERN_INFO "Synaptics PVR init. DDK %d.%d@%d\n", PVRVERSION_MAJ, PVRVERSION_MIN, PVRVERSION_BUILD);
 
 	if (gsDevices[0].pvOSDevice)
 	{
@@ -270,10 +269,10 @@ PVRSRV_ERROR SysDevInit(void *pvOSDevice, PVRSRV_DEVICE_CONFIG **ppsDevConfig)
 	gsPhysHeapFuncs.pfnCpuPAddrToDevPAddr = UMAPhysHeapCpuPAddrToDevPAddr;
 	gsPhysHeapFuncs.pfnDevPAddrToCpuPAddr = UMAPhysHeapDevPAddrToCpuPAddr;
 
-	gsPhysHeapConfig[ui32NextPhysHeapID].pszPDumpMemspaceName = "SYNA_SYSMEM";
+	gsPhysHeapConfig[ui32NextPhysHeapID].uConfig.sUMA.pszPDumpMemspaceName = "SYNA_SYSMEM";
 	gsPhysHeapConfig[ui32NextPhysHeapID].eType = PHYS_HEAP_TYPE_UMA;
-	gsPhysHeapConfig[ui32NextPhysHeapID].psMemFuncs = &gsPhysHeapFuncs;
-	gsPhysHeapConfig[ui32NextPhysHeapID].hPrivData = NULL;
+	gsPhysHeapConfig[ui32NextPhysHeapID].uConfig.sUMA.psMemFuncs = &gsPhysHeapFuncs;
+	gsPhysHeapConfig[ui32NextPhysHeapID].uConfig.sUMA.hPrivData = NULL;
 	gsPhysHeapConfig[ui32NextPhysHeapID].ui32UsageFlags = PHYS_HEAP_USAGE_GPU_LOCAL;
 	ui32NextPhysHeapID += 1;
 
@@ -309,14 +308,14 @@ PVRSRV_ERROR SysDevInit(void *pvOSDevice, PVRSRV_DEVICE_CONFIG **ppsDevConfig)
 	gsDevices[0].pfnTDRGXStart               = syna_PFN_TD_RGXSTART;
 	gsDevices[0].pfnTDRGXStop                = syna_PFN_TD_RGXSTOP;
 
-	gsPhysHeapConfig[ui32NextPhysHeapID].pszPDumpMemspaceName = "SYNA_SECURE_FW";
-	gsPhysHeapConfig[ui32NextPhysHeapID].eType                = PHYS_HEAP_TYPE_LMA;
-	gsPhysHeapConfig[ui32NextPhysHeapID].psMemFuncs           = &gsPhysHeapFuncs;
-	gsPhysHeapConfig[ui32NextPhysHeapID].hPrivData            = NULL;
-	gsPhysHeapConfig[ui32NextPhysHeapID].ui32UsageFlags       = PHYS_HEAP_USAGE_GPU_SECURE|PHYS_HEAP_USAGE_FW_CODE|PHYS_HEAP_USAGE_FW_PRIV_DATA;
-	gsPhysHeapConfig[ui32NextPhysHeapID].sStartAddr.uiAddr    = getSecureHeapPaddr();
-	gsPhysHeapConfig[ui32NextPhysHeapID].sCardBase.uiAddr     = getSecureHeapPaddr();
-	gsPhysHeapConfig[ui32NextPhysHeapID].uiSize               = (FW_CODE_SIZE+FW_DATA_SIZE)*2;
+	gsPhysHeapConfig[ui32NextPhysHeapID].uConfig.sLMA.pszPDumpMemspaceName = "SYNA_SECURE_FW";
+	gsPhysHeapConfig[ui32NextPhysHeapID].eType                             = PHYS_HEAP_TYPE_LMA;
+	gsPhysHeapConfig[ui32NextPhysHeapID].uConfig.sLMA.psMemFuncs           = &gsPhysHeapFuncs;
+	gsPhysHeapConfig[ui32NextPhysHeapID].uConfig.sLMA.hPrivData            = NULL;
+	gsPhysHeapConfig[ui32NextPhysHeapID].ui32UsageFlags                    = PHYS_HEAP_USAGE_GPU_SECURE|PHYS_HEAP_USAGE_FW_CODE|PHYS_HEAP_USAGE_FW_PRIV_DATA;
+	gsPhysHeapConfig[ui32NextPhysHeapID].uConfig.sLMA.sStartAddr.uiAddr    = getSecureHeapPaddr();
+	gsPhysHeapConfig[ui32NextPhysHeapID].uConfig.sLMA.sCardBase.uiAddr     = getSecureHeapPaddr();
+	gsPhysHeapConfig[ui32NextPhysHeapID].uConfig.sLMA.uiSize               = (FW_CODE_SIZE+FW_DATA_SIZE)*2;
 	ui32NextPhysHeapID++;
 
 	/* Device's physical heaps */

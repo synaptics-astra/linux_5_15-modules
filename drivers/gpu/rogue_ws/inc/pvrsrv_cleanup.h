@@ -111,7 +111,7 @@ typedef PVRSRV_ERROR (*CLEANUP_THREAD_FN)(void *pvParam);
 /* Indicates if the timeout on a given item has been reached.
  * _item - pointer to the PVRSRV_CLEANUP_THREAD_WORK
  */
-#define CLEANUP_THREAD_RETRY_TIMEOUT_REACHED(_item) \
+#define CLEANUP_THREAD_RETRY_TIMEOUT_NOT_REACHED(_item) \
 	((_item)->ui32TimeEnd - (_item)->ui32TimeStart >= \
 			OSClockms() - (_item)->ui32TimeStart)
 
@@ -191,9 +191,14 @@ typedef struct _PVRSRV_CLEANUP_THREAD_WORK_
 	                                    error logged when this is reached. */
 	IMG_UINT32 ui32RetryCount;       /*!< Number of times the callback should be
 	                                    re-tried when it returns error. */
-	IMG_BOOL bDependsOnHW;           /*!< Retry again after the RGX interrupt signals
-	                                    the global event object */
+	IMG_BOOL bDependsOnHW;           /*!< Don't drop the cleanup task if retry limit
+	                                      is reached, we could depend on event from
+	                                      device to continue. */
 	PVRSRV_CLEANUP_TYPE eCleanupType;/*!< Type of work item added to queue */
+#if defined(DEBUG)
+	const char *pszFun;
+	unsigned int ui32LineNum;
+#endif
 } PVRSRV_CLEANUP_THREAD_WORK;
 
 
@@ -208,8 +213,16 @@ typedef struct _PVRSRV_CLEANUP_THREAD_WORK_
 
 @Return         None
 */ /***************************************************************************/
-void PVRSRVCleanupThreadAddWork(PVRSRV_DEVICE_NODE *psDevNode,
-                                PVRSRV_CLEANUP_THREAD_WORK *psData);
+#if defined(DEBUG)
+#define PVRSRVCleanupThreadAddWork(DEV, DATA)		PVRSRVCleanupThreadAddWork_Debug(DEV, DATA, __FILE__, __LINE__)
+void PVRSRVCleanupThreadAddWork_Debug(PVRSRV_DEVICE_NODE *psDevNode,
+                                      PVRSRV_CLEANUP_THREAD_WORK *psData,
+                                      const char *pszFun, const unsigned int ui32LineNum);
+#else
+#define PVRSRVCleanupThreadAddWork					PVRSRVCleanupThreadAddWork_Int
+void PVRSRVCleanupThreadAddWork_Int(PVRSRV_DEVICE_NODE *psDevNode,
+                                    PVRSRV_CLEANUP_THREAD_WORK *psData);
+#endif
 
 /**************************************************************************/ /*!
 @Function       PVRSRVCleanupThreadWaitForDevice

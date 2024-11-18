@@ -1066,5 +1066,3 @@ void RGXMipsCheckFaultAddress(MMU_CONTEXT *psFwMMUCtx,
 	                                         RGXMIPSFW_TLB_VALID) ?
 	                             ("valid") : ("not valid");
 }
-
-

@@ -48,6 +48,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 #include "img_types.h"
 #include "pvrsrv_error.h"
+#include "pvrsrv_device.h"
 
 typedef enum _VMM_CONF_PARAM_
 {
@@ -67,7 +68,17 @@ typedef enum _VMM_CONF_PARAM_
 	VMM_CONF_ISOLATION_GROUP_DRV4 = 13,
 	VMM_CONF_ISOLATION_GROUP_DRV5 = 14,
 	VMM_CONF_ISOLATION_GROUP_DRV6 = 15,
-	VMM_CONF_ISOLATION_GROUP_DRV7 = 16
+	VMM_CONF_ISOLATION_GROUP_DRV7 = 16,
+	VMM_CONF_TIME_SLICE_DRV0 = 17,
+	VMM_CONF_TIME_SLICE_DRV1 = 18,
+	VMM_CONF_TIME_SLICE_DRV2 = 19,
+	VMM_CONF_TIME_SLICE_DRV3 = 20,
+	VMM_CONF_TIME_SLICE_DRV4 = 21,
+	VMM_CONF_TIME_SLICE_DRV5 = 22,
+	VMM_CONF_TIME_SLICE_DRV6 = 23,
+	VMM_CONF_TIME_SLICE_DRV7 = 24,
+	VMM_CONF_TIME_SLICE_INTERVAL = 25,
+	VMM_CONF_VZ_CONNECTION_COOLDOWN_PERIOD = 26,
 } VMM_CONF_PARAM;
 
 /*
@@ -187,7 +198,9 @@ typedef struct _VMM_PVZ_CONNECTION_
                 connection to the host.
  @Return        PVRSRV_OK on success. Otherwise, a PVRSRV error code
 ******************************************************************************/
-PVRSRV_ERROR VMMCreatePvzConnection(VMM_PVZ_CONNECTION **psPvzConnection);
-void VMMDestroyPvzConnection(VMM_PVZ_CONNECTION *psPvzConnection);
+PVRSRV_ERROR VMMCreatePvzConnection(VMM_PVZ_CONNECTION **psPvzConnection,
+									PVRSRV_DEVICE_CONFIG *psDevConfig);
+void VMMDestroyPvzConnection(VMM_PVZ_CONNECTION *psPvzConnection,
+							 PVRSRV_DEVICE_CONFIG *psDevConfig);
 
 #endif /* VMM_IMPL_H */

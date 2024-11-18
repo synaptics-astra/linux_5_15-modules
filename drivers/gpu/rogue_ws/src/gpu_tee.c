@@ -6,7 +6,6 @@
 #include <linux/tee_drv.h>
 
 #include "gpu_tz.h"
-#include "ion_support.h"
 //#include "vz_support.h"
 #include "interrupt_support.h"
 #include "rgx_bvnc_defs_km.h"
@@ -20,6 +19,7 @@
 #include <linux/dma-heap.h>
 #endif
 #ifdef CONFIG_ION
+#include "ion_support.h"
 #include <linux/ion.h>
 #endif
 
@@ -233,7 +233,7 @@ phys_addr_t getSecureHeapPaddr(void)
 	return fw_phy_addr;
 }
 
-static int getValueFromTA(int cmdId, int *size)
+int getValueFromTA(int cmdId, int *size)
 {
 	int result;
 	struct tee_ioctl_invoke_arg arg;
@@ -258,7 +258,7 @@ static int getValueFromTA(int cmdId, int *size)
 	return result;
 }
 
-static int setFwParams(int cmdId, IMG_UINT64 a, IMG_UINT64 b, IMG_UINT32 c, IMG_UINT32 d)
+int setFwParams(int cmdId, IMG_UINT64 a, IMG_UINT64 b, IMG_UINT32 c, IMG_UINT32 d)
 {
 	int result;
 	struct tee_ioctl_invoke_arg arg;
@@ -294,7 +294,7 @@ static int setFwParams(int cmdId, IMG_UINT64 a, IMG_UINT64 b, IMG_UINT32 c, IMG_
 	return result;
 }
 
-static int setFwPageTableAddr(int cmdId, IMG_UINT64 a, IMG_UINT64 b, IMG_UINT64 c, IMG_UINT64 d)
+int setFwPageTableAddr(int cmdId, IMG_UINT64 a, IMG_UINT64 b, IMG_UINT64 c, IMG_UINT64 d)
 {
 	int result;
 	struct tee_ioctl_invoke_arg arg;
@@ -395,7 +395,7 @@ void deinit_tz()
 	}
 }
 
-PVRSRV_ERROR syna_PFN_TD_SEND_FW_IMAGE(IMG_HANDLE hSysData, PVRSRV_TD_FW_PARAMS *psTDFWParams)
+PVRSRV_ERROR syna_PFN_TD_SEND_FW_IMAGE(IMG_HANDLE hSysData, PVRSRV_FW_PARAMS *psTDFWParams)
 {
 	struct tee_ioctl_invoke_arg arg;
 	struct tee_param param[4];

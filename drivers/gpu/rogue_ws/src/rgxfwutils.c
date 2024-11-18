@@ -53,7 +53,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "rgx_fwif_km.h"
 #include "pdump_km.h"
 #include "osfunc.h"
-#include "oskm_apphint.h"
+#include "os_apphint.h"
 #include "cache_km.h"
 #include "allocmem.h"
 #include "physheap.h"
@@ -64,6 +64,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "pvr_debug.h"
 #include "pvr_notifier.h"
 #include "rgxfwutils.h"
+#include "rgxfwcmnctx.h"
+#include "rgxfwriscv.h"
 #include "rgx_options.h"
 #include "rgx_fwif_alignchecks.h"
 #include "rgx_fwif_resetframework.h"
@@ -76,14 +78,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "rgxccb.h"
 #include "rgxcompute.h"
 #include "rgxtransfer.h"
-#include "rgxpower.h"
 #include "rgxtdmtransfer.h"
+#include "rgxpower.h"
 #if defined(SUPPORT_DISPLAY_CLASS)
 #include "dc_server.h"
 #endif
 #include "rgxmem.h"
 #include "rgxmmudefs_km.h"
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 #include "rgxmipsmmuinit.h"
+#endif
 #include "rgxta3d.h"
 #if defined(SUPPORT_RGXKICKSYNC_BRIDGE)
 #include "rgxkicksync.h"
@@ -105,7 +109,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 #ifdef __linux__
 #include <linux/kernel.h>	/* sprintf */
-#include "rogue_trace_events.h"
 #else
 #include <stdio.h>
 #include <string.h>
@@ -122,9 +125,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "rgxpdvfs.h"
 #endif
 
-#if defined(SUPPORT_VALIDATION) && defined(SUPPORT_SOC_TIMER)
-#include "rgxsoctimer.h"
+#if defined(SUPPORT_FW_OPP_TABLE) && defined(CONFIG_OF)
+#include "pvr_dvfs_common.h"
 #endif
+
 
 #include "vz_vmm_pvz.h"
 #include "rgx_heaps.h"
@@ -138,11 +142,23 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #define RGXFW_HWPERF_L1_SIZE_MIN        (16U)
 #define RGXFW_HWPERF_L1_SIZE_DEFAULT    PVRSRV_APPHINT_HWPERFFWBUFSIZEINKB
 #define RGXFW_HWPERF_L1_SIZE_MAX        (12288U)
+#if defined(RGX_FEATURE_HOST_SECURITY_VERSION_MAX_VALUE_IDX)
+#if defined(DEBUG)
+/* Catch the use of auto-increment when meta_registers_unpacked_accesses feature is
+ * present in case we ever use it. No WA exists so it must not be used */
+#define CHECK_HWBRN_68777(v) \
+	do { \
+		PVR_ASSERT(((v) & RGX_CR_META_SP_MSLVCTRL0_AUTOINCR_EN) == 0); \
+	} while (0)
+#else
+#define CHECK_HWBRN_68777(v)
+#endif
+#endif
 
 /* Firmware CCB length */
 #if defined(NO_HARDWARE) && defined(PDUMP)
 #define RGXFWIF_FWCCB_NUMCMDS_LOG2   (10)
-#elif defined(SUPPORT_PDVFS)
+#elif defined(SUPPORT_PDVFS) || defined(SUPPORT_WORKLOAD_ESTIMATION)
 #define RGXFWIF_FWCCB_NUMCMDS_LOG2   (8)
 #else
 #define RGXFWIF_FWCCB_NUMCMDS_LOG2   (5)
@@ -150,22 +166,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 #if defined(RGX_FW_IRQ_OS_COUNTERS)
 const IMG_UINT32 gaui32FwOsIrqCntRegAddr[RGXFW_MAX_NUM_OSIDS] = {IRQ_COUNTER_STORAGE_REGS};
-#endif
-
-/*
- * Maximum length of time a DM can run for before the DM will be marked
- * as out-of-time. CDM has an increased value due to longer running kernels.
- *
- * These deadlines are increased on FPGA, EMU and VP due to the slower
- * execution time of these platforms. PDUMPS are also included since they
- * are often run on EMU, FPGA or in CSim.
- */
-#if defined(FPGA) || defined(EMULATOR) || defined(VIRTUAL_PLATFORM) || defined(PDUMP)
-#define RGXFWIF_MAX_WORKLOAD_DEADLINE_MS     (480000)
-#define RGXFWIF_MAX_CDM_WORKLOAD_DEADLINE_MS (10800000)
-#else
-#define RGXFWIF_MAX_WORKLOAD_DEADLINE_MS     (40000)
-#define RGXFWIF_MAX_CDM_WORKLOAD_DEADLINE_MS (600000)
 #endif
 
 /* Workload Estimation Firmware CCB length */
@@ -183,6 +183,18 @@ typedef struct
 	PVRSRV_RGXDEV_INFO      *psDevInfo;
 } RGX_DEFERRED_KCCB_CMD;
 
+typedef struct
+{
+	IMG_INT32  i32Priority;
+	IMG_UINT32 ui32IsolationGroups;
+	IMG_UINT32 ui32TSPercentage;
+}RGX_QOS_DEFAULTS;
+
+#define RGX_QOS_DEFAULTS_INIT(osid) \
+	{RGX_DRIVERID_##osid##_DEFAULT_PRIORITY,\
+	RGX_DRIVERID_##osid##_DEFAULT_ISOLATION_GROUP,\
+	RGX_DRIVERID_##osid##_DEFAULT_TIME_SLICE}
+
 #if defined(PDUMP)
 /* ensure PIDs are 32-bit because a 32-bit PDump load is generated for the
  * PID filter example entries
@@ -192,65 +204,16 @@ static_assert(sizeof(IMG_PID) == sizeof(IMG_UINT32),
 		"generates WRW commands for loading the PID values");
 #endif
 
+#if (RGXFW_MAX_NUM_OSIDS > 1)
+static_assert(RGX_DRIVER_DEFAULT_TIME_SLICES_SUM <= PVRSRV_VZ_TIME_SLICE_MAX, "Invalid driverid time slice aggregate");
+#endif
+
 static void RGXFreeFwOsData(PVRSRV_RGXDEV_INFO *psDevInfo);
 static void RGXFreeFwSysData(PVRSRV_RGXDEV_INFO *psDevInfo);
 
-#if defined(RGX_FEATURE_SLC_VIVT_BIT_MASK)
-static PVRSRV_ERROR _AllocateSLC3Fence(PVRSRV_RGXDEV_INFO* psDevInfo, RGXFWIF_SYSINIT* psFwSysInit)
-{
-	PVRSRV_ERROR eError;
-	DEVMEM_MEMDESC** ppsSLC3FenceMemDesc = &psDevInfo->psSLC3FenceMemDesc;
-	IMG_UINT32 ui32CacheLineSize = GET_ROGUE_CACHE_LINE_SIZE(
-			RGX_GET_FEATURE_VALUE(psDevInfo, SLC_CACHE_LINE_SIZE_BITS));
-
-	PVR_DPF_ENTERED;
-
-	eError = DevmemAllocate(psDevInfo->psFirmwareMainHeap,
-			1,
-			ui32CacheLineSize,
-			PVRSRV_MEMALLOCFLAG_GPU_READABLE |
-			PVRSRV_MEMALLOCFLAG_GPU_WRITEABLE |
-			PVRSRV_MEMALLOCFLAG_GPU_UNCACHED |
-			PVRSRV_MEMALLOCFLAG_PHYS_HEAP_HINT(FW_MAIN),
-			"FwSLC3FenceWA",
-			ppsSLC3FenceMemDesc);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF_RETURN_RC(eError);
-	}
-
-	/* We need to map it so the heap for this allocation is set */
-	eError = DevmemMapToDevice(*ppsSLC3FenceMemDesc,
-							   psDevInfo->psFirmwareMainHeap,
-							   &psFwSysInit->sSLC3FenceDevVAddr);
-	if (eError != PVRSRV_OK)
-	{
-		DevmemFree(*ppsSLC3FenceMemDesc);
-		*ppsSLC3FenceMemDesc = NULL;
-	}
-
-	PVR_DPF_RETURN_RC1(eError, *ppsSLC3FenceMemDesc);
-}
-
-static void _FreeSLC3Fence(PVRSRV_RGXDEV_INFO* psDevInfo)
-{
-	DEVMEM_MEMDESC* psSLC3FenceMemDesc = psDevInfo->psSLC3FenceMemDesc;
-
-	if (psSLC3FenceMemDesc)
-	{
-		DevmemReleaseDevVirtAddr(psSLC3FenceMemDesc);
-		DevmemFree(psSLC3FenceMemDesc);
-	}
-}
-#endif
 
 static void __MTSScheduleWrite(PVRSRV_RGXDEV_INFO *psDevInfo, IMG_UINT32 ui32Value)
 {
-	/* Ensure any uncached/WC memory writes are flushed from CPU write buffers
-	 * before kicking MTS.
-	 */
-	OSWriteMemoryBarrier(NULL);
-
 	/* This should *NOT* happen. Try to trace what caused this and avoid a NPE
 	 * with the Write/Read at the foot of the function.
 	 */
@@ -550,10 +513,9 @@ static PVRSRV_ERROR RGXFWSetupFirmwareGcovBuffer(PVRSRV_RGXDEV_INFO*			psDevInfo
 static PVRSRV_ERROR RGXFWSetupCounterBuffer(PVRSRV_RGXDEV_INFO* psDevInfo,
 		DEVMEM_MEMDESC**			ppsBufferMemDesc,
 		IMG_UINT32					ui32CounterDataBufferSize,
-		RGXFWIF_COUNTER_DUMP_CTL*	psCounterDumpCtl,
-		const IMG_CHAR*				pszBufferName)
+		RGXFWIF_COUNTER_DUMP_CTL*	psCounterDumpCtl)
 {
-	PVRSRV_ERROR	eError;
+	PVRSRV_ERROR eError;
 
 	eError = RGXSetupFwAllocation(psDevInfo,
 								  (RGX_FWSHAREDMEM_CPU_RO_ALLOCFLAGS |
@@ -567,6 +529,7 @@ static PVRSRV_ERROR RGXFWSetupCounterBuffer(PVRSRV_RGXDEV_INFO* psDevInfo,
 	PVR_LOG_RETURN_IF_ERROR(eError, "RGXSetupFwAllocation");
 
 	psCounterDumpCtl->ui32SizeInDwords = ui32CounterDataBufferSize >> 2;
+	RGXFwSharedMemCacheOpValue(psCounterDumpCtl->ui32SizeInDwords, FLUSH);
 
 	return PVRSRV_OK;
 }
@@ -629,9 +592,13 @@ static PVRSRV_ERROR RGXFWSetupAlignChecks(PVRSRV_DEVICE_NODE *psDeviceNode,
 		paui32AlignChecks += ARRAY_SIZE(aui32RGXFWAlignChecksKM);
 
 		*paui32AlignChecks = 0;
+
+		OSWriteMemoryBarrier(paui32AlignChecks);
+		RGXFwSharedMemCacheOpExec(paui32AlignChecks - (ARRAY_SIZE(aui32RGXFWAlignChecksKM) + 1),
+		                          ui32RGXFWAlignChecksTotal,
+		                          PVRSRV_CACHE_OP_FLUSH);
 	}
 
-	OSWriteMemoryBarrier(paui32AlignChecks);
 
 	DevmemPDumpLoadMem(	psDevInfo->psRGXFWAlignChecksMemDesc,
 						0,
@@ -688,7 +655,7 @@ PVRSRV_ERROR RGXSetFirmwareAddress(RGXFWIF_DEV_VIRTADDR	*ppDest,
 		bCachedInMETA = (PVRSRV_MEMALLOCFLAG_DEVICE_FLAG(FIRMWARE_CACHED) & uiDevFlags) != 0;
 
 		/* Honour the SLC cache flags */
-		eError = DevmemDeviceCacheMode(psDeviceNode, uiDevFlags, &uiGPUCacheMode);
+		eError = DevmemDeviceCacheMode(uiDevFlags, &uiGPUCacheMode);
 		PVR_LOG_GOTO_IF_ERROR(eError, "DevmemDeviceCacheMode", failDevCacheMode);
 
 		/*
@@ -713,8 +680,10 @@ PVRSRV_ERROR RGXSetFirmwareAddress(RGXFWIF_DEV_VIRTADDR	*ppDest,
 		{
 			ui32Offset |= RGXFW_SEGMMU_DATA_VIVT_SLC_UNCACHED;
 		}
+
 		ppDest->ui32Addr = ui32Offset;
 	}
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 	else if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, MIPS))
 	{
 		eError = DevmemAcquireDevVirtAddr(psSrc, &psDevVirtAddr);
@@ -722,6 +691,7 @@ PVRSRV_ERROR RGXSetFirmwareAddress(RGXFWIF_DEV_VIRTADDR	*ppDest,
 
 		ppDest->ui32Addr = (IMG_UINT32)((psDevVirtAddr.uiAddr + uiExtraOffset) & 0xFFFFFFFF);
 	}
+#endif
 	else
 	{
 		IMG_UINT32      ui32Offset;
@@ -801,477 +771,20 @@ void RGXUnsetFirmwareAddress(DEVMEM_MEMDESC *psSrc)
 	DevmemReleaseDevVirtAddr(psSrc);
 }
 
-struct _RGX_SERVER_COMMON_CONTEXT_ {
-	PVRSRV_RGXDEV_INFO *psDevInfo;
-	DEVMEM_MEMDESC *psFWCommonContextMemDesc;
-	PRGXFWIF_FWCOMMONCONTEXT sFWCommonContextFWAddr;
-	SERVER_MMU_CONTEXT *psServerMMUContext;
-	DEVMEM_MEMDESC *psFWMemContextMemDesc;
-	DEVMEM_MEMDESC *psFWFrameworkMemDesc;
-	DEVMEM_MEMDESC *psContextStateMemDesc;
-	RGX_CLIENT_CCB *psClientCCB;
-	DEVMEM_MEMDESC *psClientCCBMemDesc;
-	DEVMEM_MEMDESC *psClientCCBCtrlMemDesc;
-	IMG_BOOL bCommonContextMemProvided;
-	IMG_UINT32 ui32ContextID;
-	DLLIST_NODE sListNode;
-	RGX_CONTEXT_RESET_REASON eLastResetReason;
-	IMG_UINT32 ui32LastResetJobRef;
-	IMG_INT32 i32Priority;
-	RGX_CCB_REQUESTOR_TYPE eRequestor;
-};
-
-/*************************************************************************/ /*!
-@Function       _CheckPriority
-@Description    Check if priority is allowed for requestor type
-@Input          psDevInfo    pointer to DevInfo struct
-@Input          i32Priority Requested priority
-@Input          eRequestor   Requestor type specifying data master
-@Return         PVRSRV_ERROR PVRSRV_OK on success
-*/ /**************************************************************************/
-static PVRSRV_ERROR _CheckPriority(PVRSRV_RGXDEV_INFO *psDevInfo,
-								   IMG_INT32 i32Priority,
-								   RGX_CCB_REQUESTOR_TYPE eRequestor)
-{
-	/* Only contexts from a single PID allowed with real time priority (highest priority) */
-	if (i32Priority == RGX_CTX_PRIORITY_REALTIME)
-	{
-		DLLIST_NODE *psNode, *psNext;
-
-		dllist_foreach_node(&psDevInfo->sCommonCtxtListHead, psNode, psNext)
-		{
-			RGX_SERVER_COMMON_CONTEXT *psThisContext =
-				IMG_CONTAINER_OF(psNode, RGX_SERVER_COMMON_CONTEXT, sListNode);
-
-			if (psThisContext->i32Priority == RGX_CTX_PRIORITY_REALTIME &&
-				psThisContext->eRequestor == eRequestor &&
-				RGXGetPIDFromServerMMUContext(psThisContext->psServerMMUContext) != OSGetCurrentClientProcessIDKM())
-			{
-				PVR_LOG(("Only one process can have contexts with real time priority"));
-				return PVRSRV_ERROR_INVALID_PARAMS;
-			}
-		}
-	}
-
-	return PVRSRV_OK;
-}
-
-PVRSRV_ERROR FWCommonContextAllocate(CONNECTION_DATA *psConnection,
-									 PVRSRV_DEVICE_NODE *psDeviceNode,
-									 RGX_CCB_REQUESTOR_TYPE eRGXCCBRequestor,
-									 RGXFWIF_DM eDM,
-									 SERVER_MMU_CONTEXT *psServerMMUContext,
-									 DEVMEM_MEMDESC *psAllocatedMemDesc,
-									 IMG_UINT32 ui32AllocatedOffset,
-									 DEVMEM_MEMDESC *psFWMemContextMemDesc,
-									 DEVMEM_MEMDESC *psContextStateMemDesc,
-									 IMG_UINT32 ui32CCBAllocSizeLog2,
-									 IMG_UINT32 ui32CCBMaxAllocSizeLog2,
-									 IMG_UINT32 ui32ContextFlags,
-									 IMG_INT32 i32Priority,
-									 IMG_UINT32 ui32MaxDeadlineMS,
-									 IMG_UINT64 ui64RobustnessAddress,
-									 RGX_COMMON_CONTEXT_INFO *psInfo,
-									 RGX_SERVER_COMMON_CONTEXT **ppsServerCommonContext)
-{
-	PVRSRV_RGXDEV_INFO *psDevInfo = psDeviceNode->pvDevice;
-	RGX_SERVER_COMMON_CONTEXT *psServerCommonContext;
-	RGXFWIF_FWCOMMONCONTEXT *psFWCommonContext;
-	IMG_UINT32 ui32FWCommonContextOffset;
-	IMG_UINT8 *pui8Ptr;
-	PVRSRV_ERROR eError;
-
-	/*
-	 * Allocate all the resources that are required
-	 */
-	psServerCommonContext = OSAllocMem(sizeof(*psServerCommonContext));
-	if (psServerCommonContext == NULL)
-	{
-		eError = PVRSRV_ERROR_OUT_OF_MEMORY;
-		goto fail_alloc;
-	}
-
-	psServerCommonContext->psDevInfo = psDevInfo;
-	psServerCommonContext->psServerMMUContext = psServerMMUContext;
-
-	if (psAllocatedMemDesc)
-	{
-		PDUMPCOMMENT(psDeviceNode,
-					 "Using existing MemDesc for Rogue firmware %s context (offset = %d)",
-					 aszCCBRequestors[eRGXCCBRequestor][REQ_PDUMP_COMMENT],
-					 ui32AllocatedOffset);
-		ui32FWCommonContextOffset = ui32AllocatedOffset;
-		psServerCommonContext->psFWCommonContextMemDesc = psAllocatedMemDesc;
-		psServerCommonContext->bCommonContextMemProvided = IMG_TRUE;
-	}
-	else
-	{
-		/* Allocate device memory for the firmware context */
-		PDUMPCOMMENT(psDeviceNode,
-					 "Allocate Rogue firmware %s context", aszCCBRequestors[eRGXCCBRequestor][REQ_PDUMP_COMMENT]);
-		eError = DevmemFwAllocate(psDevInfo,
-								sizeof(*psFWCommonContext),
-								RGX_FWCOMCTX_ALLOCFLAGS,
-								"FwContext",
-								&psServerCommonContext->psFWCommonContextMemDesc);
-		if (eError != PVRSRV_OK)
-		{
-			PVR_DPF((PVR_DBG_ERROR,
-			         "%s: Failed to allocate firmware %s context (%s)",
-			         __func__,
-			         aszCCBRequestors[eRGXCCBRequestor][REQ_PDUMP_COMMENT],
-			         PVRSRVGetErrorString(eError)));
-			goto fail_contextalloc;
-		}
-		ui32FWCommonContextOffset = 0;
-		psServerCommonContext->bCommonContextMemProvided = IMG_FALSE;
-	}
-
-	/* Record this context so we can refer to it if the FW needs to tell us it was reset. */
-	psServerCommonContext->eLastResetReason    = RGX_CONTEXT_RESET_REASON_NONE;
-	psServerCommonContext->ui32LastResetJobRef = 0;
-	psServerCommonContext->ui32ContextID       = psDevInfo->ui32CommonCtxtCurrentID++;
-
-	/*
-	 * Temporarily map the firmware context to the kernel and initialise it
-	 */
-	eError = DevmemAcquireCpuVirtAddr(psServerCommonContext->psFWCommonContextMemDesc,
-	                                  (void **)&pui8Ptr);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR,
-		         "%s: Failed to map firmware %s context to CPU (%s)",
-		         __func__,
-		         aszCCBRequestors[eRGXCCBRequestor][REQ_PDUMP_COMMENT],
-		         PVRSRVGetErrorString(eError)));
-		goto fail_cpuvirtacquire;
-	}
-
-	/* Allocate the client CCB */
-	eError = RGXCreateCCB(psDevInfo,
-						  ui32CCBAllocSizeLog2,
-						  ui32CCBMaxAllocSizeLog2,
-						  ui32ContextFlags,
-						  psConnection,
-						  eRGXCCBRequestor,
-						  psServerCommonContext,
-						  &psServerCommonContext->psClientCCB,
-						  &psServerCommonContext->psClientCCBMemDesc,
-						  &psServerCommonContext->psClientCCBCtrlMemDesc);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR,
-		         "%s: failed to create CCB for %s context (%s)",
-		         __func__,
-		         aszCCBRequestors[eRGXCCBRequestor][REQ_PDUMP_COMMENT],
-		         PVRSRVGetErrorString(eError)));
-		goto fail_allocateccb;
-	}
-
-	psFWCommonContext = (RGXFWIF_FWCOMMONCONTEXT *) (pui8Ptr + ui32FWCommonContextOffset);
-	psFWCommonContext->eDM = eDM;
-	BITMASK_SET(psFWCommonContext->ui32CompatFlags, RGXFWIF_CONTEXT_COMPAT_FLAGS_HAS_DEFER_COUNT);
-
-	/* Set the firmware CCB device addresses in the firmware common context */
-	eError = RGXSetFirmwareAddress(&psFWCommonContext->psCCB,
-						  psServerCommonContext->psClientCCBMemDesc,
-						  0, RFW_FWADDR_FLAG_NONE);
-	PVR_LOG_GOTO_IF_ERROR(eError, "RGXSetFirmwareAddress:1", fail_cccbfwaddr);
-
-	eError = RGXSetFirmwareAddress(&psFWCommonContext->psCCBCtl,
-						  psServerCommonContext->psClientCCBCtrlMemDesc,
-						  0, RFW_FWADDR_FLAG_NONE);
-	PVR_LOG_GOTO_IF_ERROR(eError, "RGXSetFirmwareAddress:2", fail_cccbctrlfwaddr);
-
-	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, META_DMA))
-	{
-		RGXSetMetaDMAAddress(&psFWCommonContext->sCCBMetaDMAAddr,
-							 psServerCommonContext->psClientCCBMemDesc,
-							 &psFWCommonContext->psCCB,
-							 0);
-	}
-
-	/* Set the memory context device address */
-	psServerCommonContext->psFWMemContextMemDesc = psFWMemContextMemDesc;
-	eError = RGXSetFirmwareAddress(&psFWCommonContext->psFWMemContext,
-						  psFWMemContextMemDesc,
-						  0, RFW_FWADDR_FLAG_NONE);
-	PVR_LOG_GOTO_IF_ERROR(eError, "RGXSetFirmwareAddress:3", fail_fwmemctxfwaddr);
-
-	/* Set the framework register updates address */
-	psServerCommonContext->psFWFrameworkMemDesc = psInfo->psFWFrameworkMemDesc;
-	if (psInfo->psFWFrameworkMemDesc != NULL)
-	{
-		eError = RGXSetFirmwareAddress(&psFWCommonContext->psRFCmd,
-				psInfo->psFWFrameworkMemDesc,
-				0, RFW_FWADDR_FLAG_NONE);
-		PVR_LOG_GOTO_IF_ERROR(eError, "RGXSetFirmwareAddress:4", fail_fwframeworkfwaddr);
-	}
-	else
-	{
-		/* This should never be touched in this contexts without a framework
-		 * memdesc, but ensure it is zero so we see crashes if it is.
-		 */
-		psFWCommonContext->psRFCmd.ui32Addr = 0;
-	}
-
-	eError = _CheckPriority(psDevInfo, i32Priority, eRGXCCBRequestor);
-	PVR_LOG_GOTO_IF_ERROR(eError, "_CheckPriority", fail_checkpriority);
-
-	psServerCommonContext->i32Priority = i32Priority;
-	psServerCommonContext->eRequestor = eRGXCCBRequestor;
-
-	psFWCommonContext->i32Priority = i32Priority;
-	psFWCommonContext->ui32PrioritySeqNum = 0;
-	psFWCommonContext->ui32MaxDeadlineMS = MIN(ui32MaxDeadlineMS,
-											   (eDM == RGXFWIF_DM_CDM ?
-												RGXFWIF_MAX_CDM_WORKLOAD_DEADLINE_MS :
-												RGXFWIF_MAX_WORKLOAD_DEADLINE_MS));
-	psFWCommonContext->ui64RobustnessAddress = ui64RobustnessAddress;
-
-	/* Store a references to Server Common Context and PID for notifications back from the FW. */
-	psFWCommonContext->ui32ServerCommonContextID = psServerCommonContext->ui32ContextID;
-	psFWCommonContext->ui32PID                   = OSGetCurrentClientProcessIDKM();
-	OSCachedMemCopy(psFWCommonContext->szProcName, psConnection->pszProcName, RGXFW_PROCESS_NAME_LEN);
-
-	/* Set the firmware GPU context state buffer */
-	psServerCommonContext->psContextStateMemDesc = psContextStateMemDesc;
-	if (psContextStateMemDesc)
-	{
-		eError = RGXSetFirmwareAddress(&psFWCommonContext->psContextState,
-							  psContextStateMemDesc,
-							  0,
-							  RFW_FWADDR_FLAG_NONE);
-		PVR_LOG_GOTO_IF_ERROR(eError, "RGXSetFirmwareAddress:5", fail_ctxstatefwaddr);
-	}
-
-	/*
-	 * Dump the created context
-	 */
-	PDUMPCOMMENT(psDeviceNode,
-				 "Dump %s context", aszCCBRequestors[eRGXCCBRequestor][REQ_PDUMP_COMMENT]);
-	DevmemPDumpLoadMem(psServerCommonContext->psFWCommonContextMemDesc,
-					   ui32FWCommonContextOffset,
-					   sizeof(*psFWCommonContext),
-					   PDUMP_FLAGS_CONTINUOUS);
-
-	/* We've finished the setup so release the CPU mapping */
-	DevmemReleaseCpuVirtAddr(psServerCommonContext->psFWCommonContextMemDesc);
-
-	/* Map this allocation into the FW */
-	eError = RGXSetFirmwareAddress(&psServerCommonContext->sFWCommonContextFWAddr,
-						  psServerCommonContext->psFWCommonContextMemDesc,
-						  ui32FWCommonContextOffset,
-						  RFW_FWADDR_FLAG_NONE);
-	PVR_LOG_GOTO_IF_ERROR(eError, "RGXSetFirmwareAddress:6", fail_fwcommonctxfwaddr);
-
-#if defined(__linux__)
-	{
-		IMG_UINT32 ui32FWAddr;
-		switch (eDM) {
-			case RGXFWIF_DM_GEOM:
-				ui32FWAddr = (IMG_UINT32) ((uintptr_t) IMG_CONTAINER_OF((void *) ((uintptr_t)
-						psServerCommonContext->sFWCommonContextFWAddr.ui32Addr), RGXFWIF_FWRENDERCONTEXT, sTAContext));
-				break;
-			case RGXFWIF_DM_3D:
-				ui32FWAddr = (IMG_UINT32) ((uintptr_t) IMG_CONTAINER_OF((void *) ((uintptr_t)
-						psServerCommonContext->sFWCommonContextFWAddr.ui32Addr), RGXFWIF_FWRENDERCONTEXT, s3DContext));
-				break;
-			default:
-				ui32FWAddr = psServerCommonContext->sFWCommonContextFWAddr.ui32Addr;
-				break;
-		}
-
-		trace_rogue_create_fw_context(OSGetCurrentClientProcessNameKM(),
-									  aszCCBRequestors[eRGXCCBRequestor][REQ_PDUMP_COMMENT],
-									  psDeviceNode->sDevId.ui32InternalID,
-									  ui32FWAddr);
-	}
-#endif
-	/*Add the node to the list when finalised */
-	OSWRLockAcquireWrite(psDevInfo->hCommonCtxtListLock);
-	dllist_add_to_tail(&(psDevInfo->sCommonCtxtListHead), &(psServerCommonContext->sListNode));
-	OSWRLockReleaseWrite(psDevInfo->hCommonCtxtListLock);
-
-	*ppsServerCommonContext = psServerCommonContext;
-	return PVRSRV_OK;
-
-fail_fwcommonctxfwaddr:
-	if (psContextStateMemDesc)
-	{
-		RGXUnsetFirmwareAddress(psContextStateMemDesc);
-	}
-fail_ctxstatefwaddr:
-fail_checkpriority:
-	if (psInfo->psFWFrameworkMemDesc != NULL)
-	{
-		RGXUnsetFirmwareAddress(psInfo->psFWFrameworkMemDesc);
-	}
-fail_fwframeworkfwaddr:
-	RGXUnsetFirmwareAddress(psFWMemContextMemDesc);
-fail_fwmemctxfwaddr:
-	RGXUnsetFirmwareAddress(psServerCommonContext->psClientCCBCtrlMemDesc);
-fail_cccbctrlfwaddr:
-	RGXUnsetFirmwareAddress(psServerCommonContext->psClientCCBMemDesc);
-fail_cccbfwaddr:
-	RGXDestroyCCB(psDevInfo, psServerCommonContext->psClientCCB);
-fail_allocateccb:
-	DevmemReleaseCpuVirtAddr(psServerCommonContext->psFWCommonContextMemDesc);
-fail_cpuvirtacquire:
-	if (!psServerCommonContext->bCommonContextMemProvided)
-	{
-		DevmemFwUnmapAndFree(psDevInfo, psServerCommonContext->psFWCommonContextMemDesc);
-		psServerCommonContext->psFWCommonContextMemDesc = NULL;
-	}
-fail_contextalloc:
-	OSFreeMem(psServerCommonContext);
-fail_alloc:
-	return eError;
-}
-
-void FWCommonContextFree(RGX_SERVER_COMMON_CONTEXT *psServerCommonContext)
-{
-
-	OSWRLockAcquireWrite(psServerCommonContext->psDevInfo->hCommonCtxtListLock);
-	/* Remove the context from the list of all contexts. */
-	dllist_remove_node(&psServerCommonContext->sListNode);
-	OSWRLockReleaseWrite(psServerCommonContext->psDevInfo->hCommonCtxtListLock);
-
-	/*
-		Unmap the context itself and then all its resources
-	*/
-
-	/* Unmap the FW common context */
-	RGXUnsetFirmwareAddress(psServerCommonContext->psFWCommonContextMemDesc);
-	/* Umap context state buffer (if there was one) */
-	if (psServerCommonContext->psContextStateMemDesc)
-	{
-		RGXUnsetFirmwareAddress(psServerCommonContext->psContextStateMemDesc);
-	}
-	/* Unmap the framework buffer */
-	if (psServerCommonContext->psFWFrameworkMemDesc != NULL)
-	{
-		RGXUnsetFirmwareAddress(psServerCommonContext->psFWFrameworkMemDesc);
-	}
-	/* Unmap client CCB and CCB control */
-	RGXUnsetFirmwareAddress(psServerCommonContext->psClientCCBCtrlMemDesc);
-	RGXUnsetFirmwareAddress(psServerCommonContext->psClientCCBMemDesc);
-	/* Unmap the memory context */
-	RGXUnsetFirmwareAddress(psServerCommonContext->psFWMemContextMemDesc);
-
-	/* Destroy the client CCB */
-	RGXDestroyCCB(psServerCommonContext->psDevInfo, psServerCommonContext->psClientCCB);
-
-
-	/* Free the FW common context (if there was one) */
-	if (!psServerCommonContext->bCommonContextMemProvided)
-	{
-		DevmemFwUnmapAndFree(psServerCommonContext->psDevInfo,
-						psServerCommonContext->psFWCommonContextMemDesc);
-		psServerCommonContext->psFWCommonContextMemDesc = NULL;
-	}
-	/* Free the hosts representation of the common context */
-	OSFreeMem(psServerCommonContext);
-}
-
-PRGXFWIF_FWCOMMONCONTEXT FWCommonContextGetFWAddress(RGX_SERVER_COMMON_CONTEXT *psServerCommonContext)
-{
-	return psServerCommonContext->sFWCommonContextFWAddr;
-}
-
-RGX_CLIENT_CCB *FWCommonContextGetClientCCB(RGX_SERVER_COMMON_CONTEXT *psServerCommonContext)
-{
-	return psServerCommonContext->psClientCCB;
-}
-
-RGX_CONTEXT_RESET_REASON FWCommonContextGetLastResetReason(RGX_SERVER_COMMON_CONTEXT *psServerCommonContext,
-                                                               IMG_UINT32 *pui32LastResetJobRef)
-{
-	RGX_CONTEXT_RESET_REASON eLastResetReason;
-
-	PVR_ASSERT(psServerCommonContext != NULL);
-	PVR_ASSERT(pui32LastResetJobRef != NULL);
-
-	/* Take the most recent reason & job ref and reset for next time... */
-	eLastResetReason      = psServerCommonContext->eLastResetReason;
-	*pui32LastResetJobRef = psServerCommonContext->ui32LastResetJobRef;
-	psServerCommonContext->eLastResetReason = RGX_CONTEXT_RESET_REASON_NONE;
-	psServerCommonContext->ui32LastResetJobRef = 0;
-
-	if (eLastResetReason == RGX_CONTEXT_RESET_REASON_HARD_CONTEXT_SWITCH)
-	{
-		PVR_DPF((PVR_DBG_WARNING,
-		         "A Hard Context Switch was triggered on the GPU to ensure Quality of Service."));
-	}
-
-	return eLastResetReason;
-}
-
-PVRSRV_RGXDEV_INFO* FWCommonContextGetRGXDevInfo(RGX_SERVER_COMMON_CONTEXT *psServerCommonContext)
-{
-	return psServerCommonContext->psDevInfo;
-}
-
-PVRSRV_ERROR RGXGetFWCommonContextAddrFromServerMMUCtx(PVRSRV_RGXDEV_INFO *psDevInfo,
-													   SERVER_MMU_CONTEXT *psServerMMUContext,
-													   PRGXFWIF_FWCOMMONCONTEXT *psFWCommonContextFWAddr)
-{
-	DLLIST_NODE *psNode, *psNext;
-	dllist_foreach_node(&psDevInfo->sCommonCtxtListHead, psNode, psNext)
-	{
-		RGX_SERVER_COMMON_CONTEXT *psThisContext =
-			IMG_CONTAINER_OF(psNode, RGX_SERVER_COMMON_CONTEXT, sListNode);
-
-		if (psThisContext->psServerMMUContext == psServerMMUContext)
-		{
-			psFWCommonContextFWAddr->ui32Addr = psThisContext->sFWCommonContextFWAddr.ui32Addr;
-			return PVRSRV_OK;
-		}
-	}
-	return PVRSRV_ERROR_INVALID_PARAMS;
-}
-
-PRGXFWIF_FWCOMMONCONTEXT RGXGetFWCommonContextAddrFromServerCommonCtx(PVRSRV_RGXDEV_INFO *psDevInfo,
-													                  DLLIST_NODE *psNode)
-{
-	RGX_SERVER_COMMON_CONTEXT *psThisContext =
-			IMG_CONTAINER_OF(psNode, RGX_SERVER_COMMON_CONTEXT, sListNode);
-
-	return FWCommonContextGetFWAddress(psThisContext);
-}
-
-PVRSRV_ERROR FWCommonContextSetFlags(RGX_SERVER_COMMON_CONTEXT *psServerCommonContext,
-                                     IMG_UINT32 ui32ContextFlags)
-{
-	PVRSRV_ERROR eError = PVRSRV_OK;
-
-	if (BITMASK_ANY(ui32ContextFlags, ~RGX_CONTEXT_FLAGS_WRITEABLE_MASK))
-	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: Context flag(s) invalid or not writeable (%d)",
-		         __func__, ui32ContextFlags));
-		eError = PVRSRV_ERROR_INVALID_PARAMS;
-	}
-	else
-	{
-		RGXSetCCBFlags(psServerCommonContext->psClientCCB,
-		               ui32ContextFlags);
-	}
-
-	return eError;
-}
-
 /*!
 *******************************************************************************
  @Function		RGXFreeCCB
  @Description	Free the kernel or firmware CCB
  @Input			psDevInfo
  @Input			ppsCCBCtl
+ @Input			ppvCCBCtlLocal
  @Input			ppsCCBCtlMemDesc
  @Input			ppsCCBMemDesc
  @Input			psCCBCtlFWAddr
 ******************************************************************************/
 static void RGXFreeCCB(PVRSRV_RGXDEV_INFO	*psDevInfo,
 					   RGXFWIF_CCB_CTL		**ppsCCBCtl,
+					   RGXFWIF_CCB_CTL		**ppsCCBCtlLocal,
 					   DEVMEM_MEMDESC		**ppsCCBCtlMemDesc,
 					   IMG_UINT8			**ppui8CCB,
 					   DEVMEM_MEMDESC		**ppsCCBMemDesc)
@@ -1295,6 +808,11 @@ static void RGXFreeCCB(PVRSRV_RGXDEV_INFO	*psDevInfo,
 		}
 		DevmemFwUnmapAndFree(psDevInfo, *ppsCCBCtlMemDesc);
 		*ppsCCBCtlMemDesc = NULL;
+	}
+	if (*ppsCCBCtlLocal != NULL)
+	{
+		OSFreeMem(*ppsCCBCtlLocal);
+		*ppsCCBCtlLocal = NULL;
 	}
 }
 
@@ -1343,6 +861,7 @@ static void RGXFreeCCBReturnSlots(PVRSRV_RGXDEV_INFO *psDevInfo,
 ******************************************************************************/
 static PVRSRV_ERROR RGXSetupCCB(PVRSRV_RGXDEV_INFO	*psDevInfo,
 								RGXFWIF_CCB_CTL		**ppsCCBCtl,
+								RGXFWIF_CCB_CTL		**ppsCCBCtlLocal,
 								DEVMEM_MEMDESC		**ppsCCBCtlMemDesc,
 								IMG_UINT8			**ppui8CCB,
 								DEVMEM_MEMDESC		**ppsCCBMemDesc,
@@ -1365,7 +884,7 @@ static PVRSRV_ERROR RGXSetupCCB(PVRSRV_RGXDEV_INFO	*psDevInfo,
 
 	if (unlikely(iStrLen < 0))
 	{
-		OSStringLCopy(szCCBCtlName, "FwCCBControl", DEVMEM_ANNOTATION_MAX_LEN);
+		OSStringSafeCopy(szCCBCtlName, "FwCCBControl", DEVMEM_ANNOTATION_MAX_LEN);
 	}
 
 	/* Allocate memory for the CCB control.*/
@@ -1396,11 +915,15 @@ static PVRSRV_ERROR RGXSetupCCB(PVRSRV_RGXDEV_INFO	*psDevInfo,
 	/*
 	 * Initialise the CCB control.
 	 */
-	psCCBCtl = *ppsCCBCtl;
-	psCCBCtl->ui32WriteOffset = 0;
-	psCCBCtl->ui32ReadOffset = 0;
+	psCCBCtl = OSAllocZMem(sizeof(*psCCBCtl));
+	PVR_LOG_GOTO_IF_NOMEM(psCCBCtl, eError, fail);
+
 	psCCBCtl->ui32WrapMask = ui32CCBSize - 1;
-	psCCBCtl->ui32CmdSize = ui32CmdSize;
+
+	OSDeviceMemCopy(*ppsCCBCtl, psCCBCtl, sizeof(*psCCBCtl));
+	RGXFwSharedMemCacheOpPtr(psCCBCtl, FLUSH);
+
+	*ppsCCBCtlLocal = psCCBCtl;
 
 	/* Pdump the CCB control */
 	PDUMPCOMMENT(psDevInfo->psDeviceNode, "Initialise %s", szCCBCtlName);
@@ -1414,6 +937,7 @@ static PVRSRV_ERROR RGXSetupCCB(PVRSRV_RGXDEV_INFO	*psDevInfo,
 fail:
 	RGXFreeCCB(psDevInfo,
 			   ppsCCBCtl,
+			   ppsCCBCtlLocal,
 			   ppsCCBCtlMemDesc,
 			   ppui8CCB,
 			   ppsCCBMemDesc);
@@ -1426,14 +950,20 @@ static void RGXSetupFaultReadRegisterRollback(PVRSRV_RGXDEV_INFO *psDevInfo)
 {
 	PMR *psPMR;
 
-	if (psDevInfo->psRGXFaultAddressMemDesc)
+#if defined(RGX_FEATURE_SLC_FAULT_ACCESS_ADDR_PHYS_BIT_MASK)
+	/* Run-time check feature support */
+	if (PVRSRV_IS_FEATURE_SUPPORTED(psDevInfo->psDeviceNode, SLC_FAULT_ACCESS_ADDR_PHYS))
+#endif
 	{
-		if (DevmemServerGetImportHandle(psDevInfo->psRGXFaultAddressMemDesc, (void **)&psPMR) == PVRSRV_OK)
+		if (psDevInfo->psRGXFaultAddressMemDesc)
 		{
-			PMRUnlockSysPhysAddresses(psPMR);
+			if (DevmemServerGetImportHandle(psDevInfo->psRGXFaultAddressMemDesc, (void **)&psPMR) == PVRSRV_OK)
+			{
+				PMRUnlockSysPhysAddresses(psPMR);
+			}
+			DevmemFwUnmapAndFree(psDevInfo, psDevInfo->psRGXFaultAddressMemDesc);
+			psDevInfo->psRGXFaultAddressMemDesc = NULL;
 		}
-		DevmemFwUnmapAndFree(psDevInfo, psDevInfo->psRGXFaultAddressMemDesc);
-		psDevInfo->psRGXFaultAddressMemDesc = NULL;
 	}
 }
 
@@ -1446,8 +976,16 @@ static PVRSRV_ERROR RGXSetupFaultReadRegister(PVRSRV_DEVICE_NODE *psDeviceNode, 
 	PVRSRV_RGXDEV_INFO	*psDevInfo = psDeviceNode->pvDevice;
 	PMR					*psPMR;
 
+#if defined(RGX_FEATURE_SLC_FAULT_ACCESS_ADDR_PHYS_BIT_MASK)
+	/* Run-time check feature support */
+	if (!PVRSRV_IS_FEATURE_SUPPORTED(psDeviceNode, SLC_FAULT_ACCESS_ADDR_PHYS))
+	{
+		return PVRSRV_OK;
+	}
+#endif
+
 	/* Allocate page of memory to use for page faults on non-blocking memory transactions.
-	 * Doesn't need to be cleared as it is initialised with the 0xDEADBEE0 pattern below. */
+	 * Doesn't need to be cleared as it is initialised with the 0xDEADBEEF pattern below. */
 	psDevInfo->psRGXFaultAddressMemDesc = NULL;
 	eError = DevmemFwAllocateExportable(psDeviceNode,
 			ui32PageSize,
@@ -1464,31 +1002,32 @@ static PVRSRV_ERROR RGXSetupFaultReadRegister(PVRSRV_DEVICE_NODE *psDeviceNode, 
 		goto failFaultAddressDescAlloc;
 	}
 
-	eError = DevmemAcquireCpuVirtAddr(psDevInfo->psRGXFaultAddressMemDesc,
-									  (void **)&pui32MemoryVirtAddr);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR,
-		         "%s: Failed to acquire mem for fault address (%u)",
-		         __func__, eError));
-		goto failFaultAddressDescAqCpuVirt;
-	}
 
 	if (!psDeviceNode->bAutoVzFwIsUp)
 	{
+		eError = DevmemAcquireCpuVirtAddr(psDevInfo->psRGXFaultAddressMemDesc,
+										  (void **)&pui32MemoryVirtAddr);
+		if (eError != PVRSRV_OK)
+		{
+			PVR_DPF((PVR_DBG_ERROR,
+					 "%s: Failed to acquire mem for fault address (%u)",
+					 __func__, eError));
+			goto failFaultAddressDescAqCpuVirt;
+		}
+
 		/* fill the page with a known pattern when booting the firmware */
 		for (i = 0; i < ui32PageSize/sizeof(IMG_UINT32); i++)
 		{
-			*(pui32MemoryVirtAddr + i) = 0xDEADBEE0;
+			*(pui32MemoryVirtAddr + i) = 0xDEADBEEF;
 		}
+
+		OSWriteMemoryBarrier(pui32MemoryVirtAddr);
+		RGXFwSharedMemCacheOpExec(pui32MemoryVirtAddr, ui32PageSize, PVRSRV_CACHE_OP_FLUSH);
+
+		DevmemReleaseCpuVirtAddr(psDevInfo->psRGXFaultAddressMemDesc);
 	}
 
-	OSWriteMemoryBarrier(pui32MemoryVirtAddr);
-
-	DevmemReleaseCpuVirtAddr(psDevInfo->psRGXFaultAddressMemDesc);
-
 	eError = DevmemServerGetImportHandle(psDevInfo->psRGXFaultAddressMemDesc, (void **)&psPMR);
-
 	if (eError != PVRSRV_OK)
 	{
 		PVR_DPF((PVR_DBG_ERROR,
@@ -1513,8 +1052,7 @@ static PVRSRV_ERROR RGXSetupFaultReadRegister(PVRSRV_DEVICE_NODE *psDeviceNode, 
 			goto failFaultAddressDescLockPhys;
 		}
 
-		eError = PMR_DevPhysAddr(psPMR,ui32Log2PageSize, 1, 0, &(psFwSysInit->sFaultPhysAddr), &bValid);
-
+		eError = PMR_DevPhysAddr(psPMR,ui32Log2PageSize, 1, 0, &(psFwSysInit->sFaultPhysAddr), &bValid, DEVICE_USE);
 		if (eError != PVRSRV_OK)
 		{
 			PVR_DPF((PVR_DBG_ERROR,
@@ -1559,6 +1097,14 @@ static PVRSRV_ERROR RGXPDumpFaultReadRegister(PVRSRV_RGXDEV_INFO *psDevInfo)
 	PMR *psFWInitPMR, *psFaultAddrPMR;
 	IMG_UINT32 ui32Dstoffset;
 
+#if defined(RGX_FEATURE_SLC_FAULT_ACCESS_ADDR_PHYS_BIT_MASK)
+	/* Run-time check feature support */
+	if (!PVRSRV_IS_FEATURE_SUPPORTED(psDevInfo->psDeviceNode, SLC_FAULT_ACCESS_ADDR_PHYS))
+	{
+		return PVRSRV_OK;
+	}
+#endif
+
 	psFWInitPMR = (PMR *)(psDevInfo->psRGXFWIfSysInitMemDesc->psImport->hPMR);
 	ui32Dstoffset = psDevInfo->psRGXFWIfSysInitMemDesc->uiOffset + offsetof(RGXFWIF_SYSINIT, sFaultPhysAddr.uiAddr);
 
@@ -1579,36 +1125,6 @@ static PVRSRV_ERROR RGXPDumpFaultReadRegister(PVRSRV_RGXDEV_INFO *psDevInfo)
 
 #if defined(SUPPORT_TBI_INTERFACE)
 /*************************************************************************/ /*!
-@Function       RGXTBIBufferIsInitRequired
-
-@Description    Returns true if the firmware tbi buffer is not allocated and
-		might be required by the firmware soon. TBI buffer allocated
-		on-demand to reduce RAM footprint on systems not needing
-		tbi.
-
-@Input          psDevInfo	 RGX device info
-
-@Return		IMG_BOOL	Whether on-demand allocation(s) is/are needed
-				or not
-*/ /**************************************************************************/
-INLINE IMG_BOOL RGXTBIBufferIsInitRequired(PVRSRV_RGXDEV_INFO *psDevInfo)
-{
-	RGXFWIF_TRACEBUF*  psTraceBufCtl = psDevInfo->psRGXFWIfTraceBufCtl;
-
-	/* The firmware expects a tbi buffer only when:
-	 *	- Logtype is "tbi"
-	 */
-	if ((psDevInfo->psRGXFWIfTBIBufferMemDesc == NULL)
-		 && (psTraceBufCtl->ui32LogType & ~RGXFWIF_LOG_TYPE_TRACE)
-		 && (psTraceBufCtl->ui32LogType & RGXFWIF_LOG_TYPE_GROUP_MASK))
-	{
-		return IMG_TRUE;
-	}
-
-	return IMG_FALSE;
-}
-
-/*************************************************************************/ /*!
 @Function       RGXTBIBufferDeinit
 
 @Description    Deinitialises all the allocations and references that are made
@@ -1622,6 +1138,7 @@ static void RGXTBIBufferDeinit(PVRSRV_RGXDEV_INFO *psDevInfo)
 	DevmemFwUnmapAndFree(psDevInfo, psDevInfo->psRGXFWIfTBIBufferMemDesc);
 	psDevInfo->psRGXFWIfTBIBufferMemDesc = NULL;
 	psDevInfo->ui32RGXFWIfHWPerfBufSize = 0;
+	psDevInfo->ui32RGXL2HWPerfBufSize = 0;
 }
 
 /*************************************************************************/ /*!
@@ -1684,39 +1201,6 @@ fail:
 #endif
 
 /*************************************************************************/ /*!
-@Function       RGXTraceBufferIsInitRequired
-
-@Description    Returns true if the firmware trace buffer is not allocated and
-		might be required by the firmware soon. Trace buffer allocated
-		on-demand to reduce RAM footprint on systems not needing
-		firmware trace.
-
-@Input          psDevInfo	 RGX device info
-
-@Return		IMG_BOOL	Whether on-demand allocation(s) is/are needed
-				or not
-*/ /**************************************************************************/
-INLINE IMG_BOOL RGXTraceBufferIsInitRequired(PVRSRV_RGXDEV_INFO *psDevInfo)
-{
-	RGXFWIF_TRACEBUF*  psTraceBufCtl = psDevInfo->psRGXFWIfTraceBufCtl;
-
-	/* The firmware expects a trace buffer only when:
-	 *	- Logtype is "trace" AND
-	 *	- at least one LogGroup is configured
-	 *	- the Driver Mode is not Guest
-	 */
-	if ((psDevInfo->psRGXFWIfTraceBufferMemDesc[0] == NULL)
-		&& (psTraceBufCtl->ui32LogType & RGXFWIF_LOG_TYPE_TRACE)
-		&& (psTraceBufCtl->ui32LogType & RGXFWIF_LOG_TYPE_GROUP_MASK)
-		&& !PVRSRV_VZ_MODE_IS(GUEST))
-	{
-		return IMG_TRUE;
-	}
-
-	return IMG_FALSE;
-}
-
-/*************************************************************************/ /*!
 @Function       RGXTraceBufferDeinit
 
 @Description    Deinitialises all the allocations and references that are made
@@ -1727,17 +1211,16 @@ INLINE IMG_BOOL RGXTraceBufferIsInitRequired(PVRSRV_RGXDEV_INFO *psDevInfo)
 */ /**************************************************************************/
 static void RGXTraceBufferDeinit(PVRSRV_RGXDEV_INFO *psDevInfo)
 {
-	RGXFWIF_TRACEBUF*  psTraceBufCtl = psDevInfo->psRGXFWIfTraceBufCtl;
 	IMG_UINT32 i;
 
 	for (i = 0; i < RGXFW_THREAD_NUM; i++)
 	{
 		if (psDevInfo->psRGXFWIfTraceBufferMemDesc[i])
 		{
-			if (psTraceBufCtl->sTraceBuf[i].pui32TraceBuffer != NULL)
+			if (psDevInfo->apui32TraceBuffer[i] != NULL)
 			{
 				DevmemReleaseCpuVirtAddr(psDevInfo->psRGXFWIfTraceBufferMemDesc[i]);
-				psTraceBufCtl->sTraceBuf[i].pui32TraceBuffer = NULL;
+				psDevInfo->apui32TraceBuffer[i] = NULL;
 			}
 
 			DevmemFwUnmapAndFree(psDevInfo, psDevInfo->psRGXFWIfTraceBufferMemDesc[i]);
@@ -1768,30 +1251,33 @@ PVRSRV_ERROR RGXTraceBufferInitOnDemandResources(PVRSRV_RGXDEV_INFO* psDevInfo,
 	IMG_CHAR           pszBufferName[] = "FwTraceBuffer_Thread0";
 
 	/* Check AppHint value for module-param FWTraceBufSizeInDWords */
-	OSCreateKMAppHintState(&pvAppHintState);
+	OSCreateAppHintState(&pvAppHintState);
 	ui32DefaultTraceBufSize = RGXFW_TRACE_BUF_DEFAULT_SIZE_IN_DWORDS;
-	OSGetKMAppHintUINT32(APPHINT_NO_DEVICE,
+	OSGetAppHintUINT32(APPHINT_NO_DEVICE,
 						 pvAppHintState,
 						 FWTraceBufSizeInDWords,
 						 &ui32DefaultTraceBufSize,
-						 &psTraceBufCtl->ui32TraceBufSizeInDWords);
-	OSFreeKMAppHintState(pvAppHintState);
+						 &psDevInfo->ui32TraceBufSizeInDWords);
+	OSFreeAppHintState(pvAppHintState);
 	pvAppHintState = NULL;
 
-	if (psTraceBufCtl->ui32TraceBufSizeInDWords < RGXFW_TRACE_BUF_MIN_SIZE_IN_DWORDS ||
-		psTraceBufCtl->ui32TraceBufSizeInDWords > RGXFW_TRACE_BUF_MAX_SIZE_IN_DWORDS)
+	/* Write tracebuf size once to devmem */
+	psTraceBufCtl->ui32TraceBufSizeInDWords = psDevInfo->ui32TraceBufSizeInDWords;
+
+	if (psDevInfo->ui32TraceBufSizeInDWords < RGXFW_TRACE_BUF_MIN_SIZE_IN_DWORDS ||
+		psDevInfo->ui32TraceBufSizeInDWords > RGXFW_TRACE_BUF_MAX_SIZE_IN_DWORDS)
 	{
 		PVR_DPF((PVR_DBG_ERROR,
 				 "%s: Requested trace buffer size (%u) out of its minimum (%u) & maximum (%u) range. Exiting error.",
 				  __func__,
-				  psTraceBufCtl->ui32TraceBufSizeInDWords,
+				  psDevInfo->ui32TraceBufSizeInDWords,
 				  RGXFW_TRACE_BUF_MIN_SIZE_IN_DWORDS,
 				  RGXFW_TRACE_BUF_MAX_SIZE_IN_DWORDS));
 		eError = PVRSRV_ERROR_OUT_OF_RANGE;
 		goto exit_error;
 	}
 
-	uiTraceBufSizeInBytes = psTraceBufCtl->ui32TraceBufSizeInDWords * sizeof(IMG_UINT32);
+	uiTraceBufSizeInBytes = psDevInfo->ui32TraceBufSizeInDWords * sizeof(IMG_UINT32);
 
 	for (ui32FwThreadNum = 0; ui32FwThreadNum < RGXFW_THREAD_NUM; ui32FwThreadNum++)
 	{
@@ -1811,7 +1297,7 @@ PVRSRV_ERROR RGXTraceBufferInitOnDemandResources(PVRSRV_RGXDEV_INFO* psDevInfo,
 									  pszBufferName,
 									  &psDevInfo->psRGXFWIfTraceBufferMemDesc[ui32FwThreadNum],
 									  &psTraceBufCtl->sTraceBuf[ui32FwThreadNum].pui32RGXFWIfTraceBuffer,
-									  (void**)&psTraceBufCtl->sTraceBuf[ui32FwThreadNum].pui32TraceBuffer,
+									  (void**)&psDevInfo->apui32TraceBuffer[ui32FwThreadNum],
 									  RFW_FWADDR_NOREF_FLAG);
 		PVR_LOG_GOTO_IF_ERROR(eError, "RGXSetupFwAllocation", fail);
 	}
@@ -1834,14 +1320,14 @@ exit_error:
 @Input          psDevInfo RGX device info
  */ /*************************************************************************/
 static void RGXPDumpLoadFWInitData(PVRSRV_RGXDEV_INFO *psDevInfo,
-								   IMG_UINT32         ui32HWPerfCountersDataSize,
-								   IMG_BOOL           bEnableSignatureChecks)
+								   RGX_INIT_APPHINTS  *psApphints,
+								   IMG_UINT32         ui32HWPerfCountersDataSize)
 {
-	IMG_UINT32 ui32ConfigFlags    = psDevInfo->psRGXFWIfFwSysData->ui32ConfigFlags;
-	IMG_UINT32 ui32FwOsCfgFlags   = psDevInfo->psRGXFWIfFwOsData->ui32FwOsConfigFlags;
+	IMG_UINT32 ui32ConfigFlags  = psDevInfo->psRGXFWIfFwSysData->ui32ConfigFlags;
+	IMG_UINT32 ui32FwOsCfgFlags = psDevInfo->psRGXFWIfFwOsData->ui32FwOsConfigFlags;
 
 	PDUMPCOMMENT(psDevInfo->psDeviceNode, "Dump RGXFW Init data");
-	if (!bEnableSignatureChecks)
+	if (!psApphints->bEnableSignatureChecks)
 	{
 		PDUMPCOMMENT(psDevInfo->psDeviceNode,
 					 "(to enable rgxfw signatures place the following line after the RTCONF line)");
@@ -1935,10 +1421,6 @@ static void RGXPDumpLoadFWInitData(PVRSRV_RGXDEV_INFO *psDevInfo,
 				 "( Ctx Switch Soft Reset Enable:              0x%08x)", RGXFWIF_INICFG_CTXSWITCH_SRESET_EN);
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
 				 "( Enable HWPerf:                             0x%08x)", RGXFWIF_INICFG_HWPERF_EN);
-#if defined(SUPPORT_VALIDATION)
-	PDUMPCOMMENT(psDevInfo->psDeviceNode,
-				 "( Enable generic DM Killing Rand mode:       0x%08x)", RGXFWIF_INICFG_DM_KILL_MODE_RAND_EN);
-#endif /* defined(SUPPORT_VALIDATION) */
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
 				 "( Rascal+Dust Power Island:                  0x%08x)", RGXFWIF_INICFG_POW_RASCALDUST);
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
@@ -1948,6 +1430,12 @@ static void RGXPDumpLoadFWInitData(PVRSRV_RGXDEV_INFO *psDevInfo,
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
 				 "( Disable Auto Clock Gating:                 0x%08x)", RGXFWIF_INICFG_DISABLE_CLKGATING_EN);
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
+#if defined(RGX_FEATURE_PIPELINED_DATAMASTERS_VERSION_MAX_VALUE_IDX)
+				 "( Try overlapping DM pipelines:              0x%08x)", RGXFWIF_INICFG_TRY_OVERLAPPING_DM_PIPELINES_EN);
+	PDUMPCOMMENT(psDevInfo->psDeviceNode,
+				 "( Enable DM pipeline roadblocks:             0x%08x)", RGXFWIF_INICFG_DM_PIPELINE_ROADBLOCKS_EN);
+	PDUMPCOMMENT(psDevInfo->psDeviceNode,
+#endif
 				 "( Enable register configuration:             0x%08x)", RGXFWIF_INICFG_REGCONFIG_EN);
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
 				 "( Assert on TA Out-of-Memory:                0x%08x)", RGXFWIF_INICFG_ASSERT_ON_OUTOFMEMORY);
@@ -1960,13 +1448,11 @@ static void RGXPDumpLoadFWInitData(PVRSRV_RGXDEV_INFO *psDevInfo,
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
 				 "( Assert on HWR trigger (page fault, lockup, overrun or poll failure): 0x%08x)", RGXFWIF_INICFG_ASSERT_ON_HWR_TRIGGER);
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
-				 "( Enable coherent memory accesses:           0x%08x)", RGXFWIF_INICFG_FABRIC_COHERENCY_ENABLED);
-	PDUMPCOMMENT(psDevInfo->psDeviceNode,
 				 "( Enable IRQ validation:                     0x%08x)", RGXFWIF_INICFG_VALIDATE_IRQ);
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
 				 "( SPU power state mask change Enable:        0x%08x)", RGXFWIF_INICFG_SPU_POWER_STATE_MASK_CHANGE_EN);
 #if defined(SUPPORT_WORKLOAD_ESTIMATION)
-	if (!PVRSRV_VZ_MODE_IS(GUEST))
+	if (!PVRSRV_VZ_MODE_IS(GUEST, DEVINFO, psDevInfo))
 	{
 		PDUMPCOMMENT(psDevInfo->psDeviceNode,
 					 "( Enable Workload Estimation:                0x%08x)", RGXFWIF_INICFG_WORKEST);
@@ -1976,8 +1462,6 @@ static void RGXPDumpLoadFWInitData(PVRSRV_RGXDEV_INFO *psDevInfo,
 #endif /* defined(SUPPORT_PDVFS) */
 	}
 #endif /* defined(SUPPORT_WORKLOAD_ESTIMATION) */
-	PDUMPCOMMENT(psDevInfo->psDeviceNode,
-				 "( CDM Arbitration Mode (task demand=b'01, round robin=b'10): 0x%08x)", RGXFWIF_INICFG_CDM_ARBITRATION_MASK);
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
 				 "( ISP Scheduling Mode (v1=b'01, v2=b'10):    0x%08x)", RGXFWIF_INICFG_ISPSCHEDMODE_MASK);
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
@@ -1996,11 +1480,15 @@ static void RGXPDumpLoadFWInitData(PVRSRV_RGXDEV_INFO *psDevInfo,
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
 				 "( Ctx Switch TDM Enable:                     0x%08x)", RGXFWIF_INICFG_OS_CTXSWITCH_TDM_EN);
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
-				 "( Ctx Switch TA Enable:                      0x%08x)", RGXFWIF_INICFG_OS_CTXSWITCH_GEOM_EN);
+				 "( Ctx Switch GEOM Enable:                    0x%08x)", RGXFWIF_INICFG_OS_CTXSWITCH_GEOM_EN);
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
 				 "( Ctx Switch 3D Enable:                      0x%08x)", RGXFWIF_INICFG_OS_CTXSWITCH_3D_EN);
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
 				 "( Ctx Switch CDM Enable:                     0x%08x)", RGXFWIF_INICFG_OS_CTXSWITCH_CDM_EN);
+#if defined(RGX_FEATURE_RAY_TRACING_ARCH_MAX_VALUE_IDX)
+	PDUMPCOMMENT(psDevInfo->psDeviceNode,
+				 "( Ctx Switch RDM Enable:                     0x%08x)", RGXFWIF_INICFG_OS_CTXSWITCH_RDM_EN);
+#endif
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
 				 "( Lower Priority Ctx Switch  2D Enable:      0x%08x)", RGXFWIF_INICFG_OS_LOW_PRIO_CS_TDM);
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
@@ -2009,12 +1497,50 @@ static void RGXPDumpLoadFWInitData(PVRSRV_RGXDEV_INFO *psDevInfo,
 				 "( Lower Priority Ctx Switch  3D Enable:      0x%08x)", RGXFWIF_INICFG_OS_LOW_PRIO_CS_3D);
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
 				 "( Lower Priority Ctx Switch CDM Enable:      0x%08x)", RGXFWIF_INICFG_OS_LOW_PRIO_CS_CDM);
+#if defined(RGX_FEATURE_RAY_TRACING_ARCH_MAX_VALUE_IDX)
+	PDUMPCOMMENT(psDevInfo->psDeviceNode,
+				 "( Lower Priority Ctx Switch RDM Enable:      0x%08x)", RGXFWIF_INICFG_OS_LOW_PRIO_CS_RDM);
+#endif
 
 	DevmemPDumpLoadMemValue32(psDevInfo->psRGXFWIfFwOsDataMemDesc,
 							  offsetof(RGXFWIF_OSDATA, ui32FwOsConfigFlags),
 							  ui32FwOsCfgFlags,
 							  PDUMP_FLAGS_CONTINUOUS);
 
+#if defined(RGX_FEATURE_NUM_SPU_MAX_VALUE_IDX)
+	{
+		PDUMP_FLAGS_T      ui32PDumpFlags = PDUMP_FLAGS_CONTINUOUS;
+		IMG_UINT32         ui32AllPowUnitsMask = (1 << psDevInfo->sDevFeatureCfg.ui32MAXPowUnitCount) - 1;
+		IMG_BOOL           bRunTimeUpdate = IMG_FALSE;
+		IMG_UINT32         ui32DstOffset = psDevInfo->psRGXFWIfRuntimeCfgMemDesc->uiOffset + offsetof(RGXFWIF_RUNTIME_CFG, ui32PowUnitsState);
+		IMG_CHAR           aszPowUnitsMaskRegVar[] = ":SYSMEM:$1";
+		IMG_CHAR           aszPowUnitsEnable[] = "RUNTIME_POW_UNITS_MASK";
+		PMR                *psPMR = (PMR *)(psDevInfo->psRGXFWIfRuntimeCfgMemDesc->psImport->hPMR);
+
+
+		if (bRunTimeUpdate)
+		{
+			PDUMPIF(psDevInfo->psDeviceNode, aszPowUnitsEnable, ui32PDumpFlags);
+		}
+
+		PDUMPCOMMENTWITHFLAGS(psDevInfo->psDeviceNode, ui32PDumpFlags,
+		                      "Load initial value power units mask in FW runtime configuration");
+		DevmemPDumpLoadMemValue32(psDevInfo->psRGXFWIfRuntimeCfgMemDesc,
+								  ui32DstOffset,
+								  psDevInfo->psRGXFWIfRuntimeCfg->ui32PowUnitsState,
+								  ui32PDumpFlags);
+
+		if (bRunTimeUpdate)
+		{
+			PDUMPELSE(psDevInfo->psDeviceNode, aszPowUnitsEnable, ui32PDumpFlags);
+			PDUMPCOMMENTWITHFLAGS(psDevInfo->psDeviceNode, ui32PDumpFlags, "Read initial SPU mask value from HW registers");
+			PDumpRegRead32ToInternalVar(psDevInfo->psDeviceNode, RGX_PDUMPREG_NAME, RGX_CR_SPU_ENABLE, aszPowUnitsMaskRegVar, ui32PDumpFlags);
+			PDumpWriteVarANDValueOp(psDevInfo->psDeviceNode, aszPowUnitsMaskRegVar, ui32AllPowUnitsMask, ui32PDumpFlags);
+			PDumpInternalVarToMemLabel(psPMR, ui32DstOffset, aszPowUnitsMaskRegVar, ui32PDumpFlags);
+			PDUMPFI(psDevInfo->psDeviceNode, aszPowUnitsEnable, ui32PDumpFlags);
+		}
+	}
+#endif
 
 #if defined(SUPPORT_SECURITY_VALIDATION)
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
@@ -2086,7 +1612,11 @@ static void RGXPDumpLoadFWInitData(PVRSRV_RGXDEV_INFO *psDevInfo,
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
 				 "(Set the log config here)");
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
-				 "( Log Type: set bit 0 for TRACE, reset for TBI)");
+				 "( Log Type: TRACE mode using shared memory buffer: 0x00000001)");
+	PDUMPCOMMENT(psDevInfo->psDeviceNode,
+				 "(           TBI mode via external interface or sim support: 0x00000000)");
+	PDUMPCOMMENT(psDevInfo->psDeviceNode,
+				 "(           Note: TBI mode will hang on most hardware devices!)");
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
 				 "( MAIN Group Enable: 0x%08x)", RGXFWIF_LOG_TYPE_GROUP_MAIN);
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
@@ -2109,15 +1639,16 @@ static void RGXPDumpLoadFWInitData(PVRSRV_RGXDEV_INFO *psDevInfo,
 				 "( HWR Group Enable: 0x%08x)", RGXFWIF_LOG_TYPE_GROUP_HWR);
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
 				 "( HWP Group Enable: 0x%08x)", RGXFWIF_LOG_TYPE_GROUP_HWP);
-
-	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, META_DMA))
-	{
-		PDUMPCOMMENT(psDevInfo->psDeviceNode,
-					 "( DMA Group Enable: 0x%08x)", RGXFWIF_LOG_TYPE_GROUP_DMA);
-	}
-
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
 				 "( MISC Group Enable: 0x%08x)", RGXFWIF_LOG_TYPE_GROUP_MISC);
+	PDUMPCOMMENT(psDevInfo->psDeviceNode,
+				 "( VZ Group Enable: 0x%08x)", RGXFWIF_LOG_TYPE_GROUP_VZ);
+	PDUMPCOMMENT(psDevInfo->psDeviceNode,
+				 "( SAFETY Group Enable: 0x%08x)", RGXFWIF_LOG_TYPE_GROUP_SAFETY);
+	PDUMPCOMMENT(psDevInfo->psDeviceNode,
+				 "( VERBOSE Group Enable: 0x%08x)", RGXFWIF_LOG_TYPE_GROUP_VERBOSE);
+	PDUMPCOMMENT(psDevInfo->psDeviceNode,
+				 "( CUSTOMER Group Enable: 0x%08x)", RGXFWIF_LOG_TYPE_GROUP_CUSTOMER);
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
 				 "( DEBUG Group Enable: 0x%08x)", RGXFWIF_LOG_TYPE_GROUP_DEBUG);
 	DevmemPDumpLoadMemValue32(psDevInfo->psRGXFWIfTraceBufCtlMemDesc,
@@ -2134,13 +1665,19 @@ static void RGXPDumpLoadFWInitData(PVRSRV_RGXDEV_INFO *psDevInfo,
 
 #if defined(SUPPORT_USER_REGISTER_CONFIGURATION)
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
-				 "(Number of registers configurations for types(byte index): pow on(%d), dust change(%d), ta(%d), 3d(%d), cdm(%d), tla(%d), TDM(%d))",
+				 "(Number of registers configurations for types(byte index): pow on(%d), dust change(%d), ta(%d), 3d(%d), cdm(%d), "
+#if defined(RGX_FEATURE_TLA_BIT_MASK)
+				 "tla(%d), "
+#endif
+				 "tdm(%d))",
 				 RGXFWIF_REG_CFG_TYPE_PWR_ON,
 				 RGXFWIF_REG_CFG_TYPE_DUST_CHANGE,
 				 RGXFWIF_REG_CFG_TYPE_TA,
 				 RGXFWIF_REG_CFG_TYPE_3D,
 				 RGXFWIF_REG_CFG_TYPE_CDM,
+#if defined(RGX_FEATURE_TLA_BIT_MASK)
 				 RGXFWIF_REG_CFG_TYPE_TLA,
+#endif
 				 RGXFWIF_REG_CFG_TYPE_TDM);
 
 	{
@@ -2179,7 +1716,7 @@ static void RGXPDumpLoadFWInitData(PVRSRV_RGXDEV_INFO *psDevInfo,
 
  @Description Allocate a Guard Page at the start of a Guest's Main Heap
 
- @Input       psDevceNode
+ @Input       psDevInfo
 
  @Return      PVRSRV_ERROR
 ******************************************************************************/
@@ -2211,23 +1748,21 @@ static PVRSRV_ERROR RGXSetupFwGuardPage(PVRSRV_RGXDEV_INFO *psDevInfo)
  @Return      PVRSRV_ERROR
 ******************************************************************************/
 static PVRSRV_ERROR RGXSetupFwSysData(PVRSRV_DEVICE_NODE       *psDeviceNode,
-									  IMG_BOOL                 bEnableSignatureChecks,
-									  IMG_UINT32               ui32SignatureChecksBufSize,
-									  IMG_UINT32               ui32HWPerfFWBufSizeKB,
-									  IMG_UINT64               ui64HWPerfFilter,
+									  RGX_INIT_APPHINTS        *psApphints,
 									  IMG_UINT32               ui32ConfigFlags,
 									  IMG_UINT32               ui32ConfigFlagsExt,
-									  IMG_UINT32               ui32LogType,
-									  IMG_UINT32               ui32FilterFlags,
-									  IMG_UINT32               ui32JonesDisableMask,
-									  IMG_UINT32               ui32HWPerfCountersDataSize,
-									  IMG_UINT32               *pui32TPUTrilinearFracMask,
-									  RGX_RD_POWER_ISLAND_CONF eRGXRDPowerIslandConf,
-									  FW_PERF_CONF             eFirmwarePerf)
+									  IMG_UINT32               ui32HWPerfCountersDataSize)
 {
 	PVRSRV_ERROR eError;
 	PVRSRV_RGXDEV_INFO *psDevInfo = psDeviceNode->pvDevice;
-	RGXFWIF_SYSINIT *psFwSysInitScratch = NULL;
+#if defined(RGX_FEATURE_NUM_SPU_MAX_VALUE_IDX)
+	IMG_UINT32         ui32AllPowUnitsMask = (1 << psDevInfo->sDevFeatureCfg.ui32MAXPowUnitCount) - 1;
+	IMG_UINT32         ui32AllRACMask = (1 << psDevInfo->sDevFeatureCfg.ui32MAXRACCount) - 1;
+#endif
+	RGXFWIF_SYSINIT    *psFwSysInitScratch = NULL;
+#if defined(PDUMP)
+	IMG_UINT32         ui32SignatureChecksBufSize = psApphints->ui32SignatureChecksBufSize;
+#endif
 
 	psFwSysInitScratch = OSAllocZMem(sizeof(*psFwSysInitScratch));
 	PVR_LOG_GOTO_IF_NOMEM(psFwSysInitScratch, eError, fail);
@@ -2257,51 +1792,72 @@ static PVRSRV_ERROR RGXSetupFwSysData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 	{
 		RGX_DATA *psRGXData = (RGX_DATA*) psDeviceNode->psDevConfig->hDevData;
 		IMG_BOOL bSysEnableRDPowIsland = psRGXData->psRGXTimingInfo->bEnableRDPowIsland;
-		IMG_BOOL bEnableRDPowIsland = ((eRGXRDPowerIslandConf == RGX_RD_POWER_ISLAND_DEFAULT) && bSysEnableRDPowIsland) ||
-		                               (eRGXRDPowerIslandConf == RGX_RD_POWER_ISLAND_FORCE_ON);
+		IMG_BOOL bEnableRDPowIsland = ((psApphints->eRGXRDPowerIslandConf == RGX_RD_POWER_ISLAND_DEFAULT) && bSysEnableRDPowIsland) ||
+		                               (psApphints->eRGXRDPowerIslandConf == RGX_RD_POWER_ISLAND_FORCE_ON);
 
 		ui32ConfigFlags |= bEnableRDPowIsland? RGXFWIF_INICFG_POW_RASCALDUST : 0;
 	}
 
-#if defined(SUPPORT_WORKLOAD_ESTIMATION)
-	if (!PVRSRV_VZ_MODE_IS(GUEST))
+
+	if (!PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))
 	{
+#if defined(SUPPORT_WORKLOAD_ESTIMATION)
 		ui32ConfigFlags |= RGXFWIF_INICFG_WORKEST;
-#if defined(SUPPORT_PDVFS)
+#endif
+#if defined(SUPPORT_FW_OPP_TABLE)
 		{
-			RGXFWIF_PDVFS_OPP   *psPDVFSOPPInfo;
+			RGXFWIF_OPP_INFO    *psOPPInfo;
 			IMG_DVFS_DEVICE_CFG *psDVFSDeviceCfg;
 
 			/* Pro-active DVFS depends on Workload Estimation */
-			psPDVFSOPPInfo = &psFwSysInitScratch->sPDVFSOPPInfo;
+			psOPPInfo = &psFwSysInitScratch->sOPPInfo;
 			psDVFSDeviceCfg = &psDeviceNode->psDevConfig->sDVFS.sDVFSDeviceCfg;
-			PVR_LOG_IF_FALSE(psDVFSDeviceCfg->pasOPPTable, "RGXSetupFwSysData: Missing OPP Table");
-
-			if (psDVFSDeviceCfg->pasOPPTable != NULL)
+#if defined(CONFIG_OF) && defined(CONFIG_PM_OPP) && !defined(NO_HARDWARE)
+			if (psDVFSDeviceCfg->bDTConfig)
 			{
-				if (psDVFSDeviceCfg->ui32OPPTableSize > ARRAY_SIZE(psPDVFSOPPInfo->asOPPValues))
+				/* OPP table configured from Device tree */
+				eError = DVFSCopyOPPTable(psDeviceNode,
+										  psOPPInfo,
+										  ARRAY_SIZE(psOPPInfo->asOPPValues));
+				if (eError != PVRSRV_OK)
 				{
-					PVR_DPF((PVR_DBG_ERROR,
-							 "%s: OPP Table too large: Size = %u, Maximum size = %lu",
-							 __func__,
-							 psDVFSDeviceCfg->ui32OPPTableSize,
-							 (unsigned long)(ARRAY_SIZE(psPDVFSOPPInfo->asOPPValues))));
-					eError = PVRSRV_ERROR_INVALID_PARAMS;
+					PVR_DPF((PVR_DBG_ERROR, "Unable to copy OPP table to FW init buffer (%u)", eError));
 					goto fail;
 				}
-
-				OSDeviceMemCopy(psPDVFSOPPInfo->asOPPValues,
-								psDVFSDeviceCfg->pasOPPTable,
-								sizeof(psPDVFSOPPInfo->asOPPValues));
-
-				psPDVFSOPPInfo->ui32MaxOPPPoint = psDVFSDeviceCfg->ui32OPPTableSize - 1;
-
-				ui32ConfigFlags |= RGXFWIF_INICFG_PDVFS;
 			}
+#endif
+			if (!psDVFSDeviceCfg->bDTConfig)
+			{
+				PVR_LOG_IF_FALSE(psDVFSDeviceCfg->pasOPPTable, "RGXSetupFwSysData: Missing OPP Table");
+
+				if (psDVFSDeviceCfg->pasOPPTable != NULL)
+				{
+					if (psDVFSDeviceCfg->ui32OPPTableSize > ARRAY_SIZE(psOPPInfo->asOPPValues))
+					{
+						PVR_DPF((PVR_DBG_ERROR,
+								 "%s: OPP Table too large: Size = %u, Maximum size = %lu",
+								 __func__,
+								 psDVFSDeviceCfg->ui32OPPTableSize,
+								 (unsigned long)(ARRAY_SIZE(psOPPInfo->asOPPValues))));
+						eError = PVRSRV_ERROR_INVALID_PARAMS;
+						goto fail;
+					}
+
+					OSDeviceMemCopy(psOPPInfo->asOPPValues,
+									psDVFSDeviceCfg->pasOPPTable,
+									sizeof(psOPPInfo->asOPPValues));
+
+					psOPPInfo->ui32MaxOPPPoint = psDVFSDeviceCfg->ui32OPPTableSize - 1;
+
+				}
+			}
+
+#if defined(SUPPORT_PDVFS)
+			ui32ConfigFlags |= RGXFWIF_INICFG_PDVFS;
+#endif
 		}
-#endif /* defined(SUPPORT_PDVFS) */
+#endif /* defined(SUPPORT_FW_OPP_TABLE) */
 	}
-#endif /* defined(SUPPORT_WORKLOAD_ESTIMATION) */
 
 	/* FW trace control structure */
 	eError = RGXSetupFwAllocation(psDevInfo,
@@ -2318,15 +1874,16 @@ static PVRSRV_ERROR RGXSetupFwSysData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 	if (!psDeviceNode->bAutoVzFwIsUp)
 	{
 		/* Set initial firmware log type/group(s) */
-		if (ui32LogType & ~RGXFWIF_LOG_TYPE_MASK)
+		if (psApphints->ui32LogType & ~RGXFWIF_LOG_TYPE_MASK)
 		{
 			eError = PVRSRV_ERROR_INVALID_PARAMS;
 			PVR_DPF((PVR_DBG_ERROR,
 			         "%s: Invalid initial log type (0x%X)",
-			         __func__, ui32LogType));
+			         __func__, psApphints->ui32LogType));
 			goto fail;
 		}
-		psDevInfo->psRGXFWIfTraceBufCtl->ui32LogType = ui32LogType;
+		psDevInfo->psRGXFWIfTraceBufCtl->ui32LogType = psApphints->ui32LogType;
+		RGXFwSharedMemCacheOpValue(psDevInfo->psRGXFWIfTraceBufCtl->ui32LogType, FLUSH);
 	}
 
 	/* When PDUMP is enabled, ALWAYS allocate on-demand trace buffer resource
@@ -2337,7 +1894,7 @@ static PVRSRV_ERROR RGXSetupFwSysData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 #if defined(SUPPORT_AUTOVZ)
 	/* always allocate trace buffer for AutoVz Host drivers to allow
 	 * deterministic addresses of all SysData structures */
-	if ((PVRSRV_VZ_MODE_IS(HOST)) || (RGXTraceBufferIsInitRequired(psDevInfo)))
+	if ((PVRSRV_VZ_MODE_IS(HOST, DEVINFO, psDevInfo)) || (RGXTraceBufferIsInitRequired(psDevInfo)))
 #else
 	if (RGXTraceBufferIsInitRequired(psDevInfo))
 #endif
@@ -2362,76 +1919,17 @@ static PVRSRV_ERROR RGXSetupFwSysData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 
 	/* GPIO validation setup */
 	psFwSysInitScratch->eGPIOValidationMode = RGXFWIF_GPIO_VAL_OFF;
-#if defined(SUPPORT_VALIDATION)
-	{
-		IMG_INT32 ui32AppHintDefault;
-		IMG_INT32 ui32GPIOValidationMode;
-		void      *pvAppHintState = NULL;
-
-		/* Check AppHint for GPIO validation mode */
-		OSCreateKMAppHintState(&pvAppHintState);
-		ui32AppHintDefault = PVRSRV_APPHINT_GPIOVALIDATIONMODE;
-		OSGetKMAppHintUINT32(APPHINT_NO_DEVICE,
-							 pvAppHintState,
-							 GPIOValidationMode,
-							 &ui32AppHintDefault,
-							 &ui32GPIOValidationMode);
-		OSFreeKMAppHintState(pvAppHintState);
-		pvAppHintState = NULL;
-
-		if (ui32GPIOValidationMode >= RGXFWIF_GPIO_VAL_LAST)
-		{
-			PVR_DPF((PVR_DBG_ERROR,
-			        "%s: Invalid GPIO validation mode: %d, only valid if smaller than %d. Disabling GPIO validation.",
-			        __func__,
-			        ui32GPIOValidationMode,
-			        RGXFWIF_GPIO_VAL_LAST));
-		}
-		else
-		{
-			psFwSysInitScratch->eGPIOValidationMode = (RGXFWIF_GPIO_VAL_MODE) ui32GPIOValidationMode;
-		}
-
-		psFwSysInitScratch->eGPIOValidationMode = ui32GPIOValidationMode;
-	}
-#endif
 
 #if defined(SUPPORT_POWER_SAMPLING_VIA_DEBUGFS)
 	eError = RGXFWSetupCounterBuffer(psDevInfo,
 									 &psDevInfo->psCounterBufferMemDesc,
-									 PAGE_SIZE,
-									 &psFwSysInitScratch->sCounterDumpCtl,
-									 "CounterBuffer");
+									 OSGetPageSize(),
+									 &psFwSysInitScratch->sCounterDumpCtl);
 	PVR_LOG_GOTO_IF_ERROR(eError, "Counter Buffer allocation", fail);
+
+	PVR_DPF((PVR_DBG_WARNING, "Counter buffer allocated at %p, size %zu Bytes.", psDevInfo->psCounterBufferMemDesc, OSGetPageSize()));
 #endif /* defined(SUPPORT_POWER_SAMPLING_VIA_DEBUGFS) */
 
-#if defined(SUPPORT_VALIDATION)
-	{
-		IMG_UINT32 ui32EnablePollOnChecksumErrorStatus;
-		IMG_UINT32 ui32ApphintDefault = 0;
-		void      *pvAppHintState = NULL;
-
-		/* Check AppHint for polling on GPU Checksum status */
-		OSCreateKMAppHintState(&pvAppHintState);
-		OSGetKMAppHintUINT32(APPHINT_NO_DEVICE,
-							 pvAppHintState,
-							 EnablePollOnChecksumErrorStatus,
-							 &ui32ApphintDefault,
-							 &ui32EnablePollOnChecksumErrorStatus);
-		OSFreeKMAppHintState(pvAppHintState);
-		pvAppHintState = NULL;
-
-		switch (ui32EnablePollOnChecksumErrorStatus)
-		{
-			case 0: /* no checking */ break;
-			case 3: psDevInfo->ui32ValidationFlags |= RGX_VAL_WGP_SIG_CHECK_NOERR_EN; break;
-			case 4: psDevInfo->ui32ValidationFlags |= RGX_VAL_WGP_SIG_CHECK_ERR_EN; break;
-			default:
-				PVR_DPF((PVR_DBG_WARNING, "Unsupported value in EnablePollOnChecksumErrorStatus (%d)", ui32EnablePollOnChecksumErrorStatus));
-				break;
-		}
-	}
-#endif /* defined(SUPPORT_VALIDATION) */
 
 #if defined(SUPPORT_FIRMWARE_GCOV)
 	eError = RGXFWSetupFirmwareGcovBuffer(psDevInfo,
@@ -2450,12 +1948,27 @@ static PVRSRV_ERROR RGXSetupFwSysData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 		ui32SignatureChecksBufSize = RGXFW_SIG_BUFFER_SIZE_MIN;
 	}
 
-	/* Setup Signature and Checksum Buffers for TDM, GEOM and 3D */
+	/* Setup Signature and Checksum Buffers */
+	psDevInfo->psRGXFWSigTDMChecksMemDesc = NULL;
+	psDevInfo->ui32SigTDMChecksSize = 0;
+
+	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, TDM_PDS_CHECKSUM))
+	{
+		/* Buffer allocated only when feature present because all known TDM
+		 * signature registers are dependent on this feature being present */
+		eError = RGXFWSetupSignatureChecks(psDevInfo,
+		                                   &psDevInfo->psRGXFWSigTDMChecksMemDesc,
+		                                   ui32SignatureChecksBufSize,
+		                                   &psFwSysInitScratch->asSigBufCtl[RGXFWIF_DM_TDM]);
+		PVR_LOG_GOTO_IF_ERROR(eError, "TDM Signature check setup", fail);
+		psDevInfo->ui32SigTDMChecksSize = ui32SignatureChecksBufSize;
+	}
+
 	eError = RGXFWSetupSignatureChecks(psDevInfo,
-									   &psDevInfo->psRGXFWSigTAChecksMemDesc,
-									   ui32SignatureChecksBufSize,
-									   &psFwSysInitScratch->asSigBufCtl[RGXFWIF_DM_GEOM]);
-	PVR_LOG_GOTO_IF_ERROR(eError, "TA Signature check setup", fail);
+	                                   &psDevInfo->psRGXFWSigTAChecksMemDesc,
+	                                   ui32SignatureChecksBufSize,
+	                                   &psFwSysInitScratch->asSigBufCtl[RGXFWIF_DM_GEOM]);
+	PVR_LOG_GOTO_IF_ERROR(eError, "GEOM Signature check setup", fail);
 	psDevInfo->ui32SigTAChecksSize = ui32SignatureChecksBufSize;
 
 	eError = RGXFWSetupSignatureChecks(psDevInfo,
@@ -2465,26 +1978,29 @@ static PVRSRV_ERROR RGXSetupFwSysData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 	PVR_LOG_GOTO_IF_ERROR(eError, "3D Signature check setup", fail);
 	psDevInfo->ui32Sig3DChecksSize = ui32SignatureChecksBufSize;
 
-	psDevInfo->psRGXFWSigTDM2DChecksMemDesc = NULL;
-	psDevInfo->ui32SigTDM2DChecksSize = 0;
 
-	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, TDM_PDS_CHECKSUM))
+#if defined(RGX_FEATURE_RAY_TRACING_ARCH_MAX_VALUE_IDX)
+	if (RGX_IS_FEATURE_VALUE_SUPPORTED(psDevInfo, RAY_TRACING_ARCH) &&
+		RGX_GET_FEATURE_VALUE(psDevInfo, RAY_TRACING_ARCH) > 1)
 	{
-		/* Buffer allocated only when feature present because, all known TDM
-		 * signature registers are dependent on this feature being present */
 		eError = RGXFWSetupSignatureChecks(psDevInfo,
-										   &psDevInfo->psRGXFWSigTDM2DChecksMemDesc,
-										   ui32SignatureChecksBufSize,
-										   &psFwSysInitScratch->asSigBufCtl[RGXFWIF_DM_TDM]);
-		PVR_LOG_GOTO_IF_ERROR(eError, "TDM Signature check setup", fail);
-		psDevInfo->ui32SigTDM2DChecksSize = ui32SignatureChecksBufSize;
+		                                   &psDevInfo->psRGXFWSigRDMChecksMemDesc,
+		                                   ui32SignatureChecksBufSize,
+		                                   &psFwSysInitScratch->asSigBufCtl[RGXFWIF_DM_RAY]);
+		PVR_LOG_GOTO_IF_ERROR(eError, "RDM Signature check setup", fail);
+		psDevInfo->ui32SigRDMChecksSize = ui32SignatureChecksBufSize;
 	}
+#endif
 
-	if (!bEnableSignatureChecks)
+	if (!psApphints->bEnableSignatureChecks)
 	{
 		psFwSysInitScratch->asSigBufCtl[RGXFWIF_DM_TDM].sBuffer.ui32Addr = 0x0;
 		psFwSysInitScratch->asSigBufCtl[RGXFWIF_DM_GEOM].sBuffer.ui32Addr = 0x0;
 		psFwSysInitScratch->asSigBufCtl[RGXFWIF_DM_3D].sBuffer.ui32Addr = 0x0;
+		psFwSysInitScratch->asSigBufCtl[RGXFWIF_DM_CDM].sBuffer.ui32Addr = 0x0;
+#if defined(RGX_FEATURE_RAY_TRACING_ARCH_MAX_VALUE_IDX)
+		psFwSysInitScratch->asSigBufCtl[RGXFWIF_DM_RAY].sBuffer.ui32Addr = 0x0;
+#endif
 	}
 #endif /* defined(PDUMP) */
 
@@ -2492,14 +2008,11 @@ static PVRSRV_ERROR RGXSetupFwSysData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 	                               &psFwSysInitScratch->sAlignChecks);
 	PVR_LOG_GOTO_IF_ERROR(eError, "Alignment checks setup", fail);
 
-	psFwSysInitScratch->ui32FilterFlags = ui32FilterFlags;
+	psFwSysInitScratch->ui32FilterFlags = psApphints->ui32FilterFlags;
 
 	/* Fill the remaining bits of fw the init data */
 	psFwSysInitScratch->sPDSExecBase.uiAddr = RGX_PDSCODEDATA_HEAP_BASE;
 	psFwSysInitScratch->sUSCExecBase.uiAddr = RGX_USCCODE_HEAP_BASE;
-	psFwSysInitScratch->sFBCDCStateTableBase.uiAddr = RGX_FBCDC_HEAP_BASE;
-	psFwSysInitScratch->sFBCDCLargeStateTableBase.uiAddr = RGX_FBCDC_LARGE_HEAP_BASE;
-	psFwSysInitScratch->sTextureHeapBase.uiAddr = RGX_TEXTURE_STATE_HEAP_BASE;
 
 #if defined(FIX_HW_BRN_65273_BIT_MASK)
 	if (RGX_IS_BRN_SUPPORTED(psDevInfo, 65273))
@@ -2510,17 +2023,6 @@ static PVRSRV_ERROR RGXSetupFwSysData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 	}
 #endif
 
-	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, S7_TOP_INFRASTRUCTURE))
-	{
-		psFwSysInitScratch->ui32JonesDisableMask = ui32JonesDisableMask;
-	}
-#if defined(RGX_FEATURE_SLC_VIVT_BIT_MASK)
-	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, SLC_VIVT))
-	{
-		eError = _AllocateSLC3Fence(psDevInfo, psFwSysInitScratch);
-		PVR_LOG_GOTO_IF_ERROR(eError, "SLC3Fence memory allocation", fail);
-	}
-#endif
 #if defined(SUPPORT_PDVFS)
 	/* Core clock rate */
 	eError = RGXSetupFwAllocation(psDevInfo,
@@ -2660,11 +2162,11 @@ static PVRSRV_ERROR RGXSetupFwSysData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 								  (RGX_FWSHAREDMEM_CPU_RO_ALLOCFLAGS |
 								  PVRSRV_MEMALLOCFLAG_DEVICE_FLAG(FIRMWARE_CACHED)) &
 								  RGX_AUTOVZ_KEEP_FW_DATA_MASK(psDeviceNode->bAutoVzFwIsUp),
-								  sizeof(RGXFWIF_GPU_UTIL_FWCB),
+								  sizeof(RGXFWIF_GPU_UTIL_FW),
 								  "FwGPUUtilisationBuffer",
-								  &psDevInfo->psRGXFWIfGpuUtilFWCbCtlMemDesc,
-								  &psFwSysInitScratch->sGpuUtilFWCbCtl,
-								  (void**) &psDevInfo->psRGXFWIfGpuUtilFWCb,
+								  &psDevInfo->psRGXFWIfGpuUtilFWCtlMemDesc,
+								  &psFwSysInitScratch->sGpuUtilFWCtl,
+								  (void**) &psDevInfo->psRGXFWIfGpuUtilFW,
 								  RFW_FWADDR_NOREF_FLAG);
 	PVR_LOG_GOTO_IF_ERROR(eError, "GPU Utilisation Buffer ctl allocation", fail);
 
@@ -2681,7 +2183,7 @@ static PVRSRV_ERROR RGXSetupFwSysData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 
 #if defined(SUPPORT_USER_REGISTER_CONFIGURATION)
 	eError = RGXSetupFwAllocation(psDevInfo,
-								  RGX_FWSHAREDMEM_MAIN_ALLOCFLAGS &
+								  RGX_FWSHAREDMEM_CPU_RO_ALLOCFLAGS &
 								  RGX_AUTOVZ_KEEP_FW_DATA_MASK(psDeviceNode->bAutoVzFwIsUp),
 								  sizeof(RGXFWIF_REG_CFG),
 								  "FwRegisterConfigStructure",
@@ -2692,32 +2194,62 @@ static PVRSRV_ERROR RGXSetupFwSysData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 	PVR_LOG_GOTO_IF_ERROR(eError, "Firmware register user configuration structure allocation", fail);
 #endif
 
-	psDevInfo->ui32RGXFWIfHWPerfBufSize = GetHwPerfBufferSize(ui32HWPerfFWBufSizeKB);
+#if defined(SUPPORT_SECURE_CONTEXT_SWITCH)
+	eError = RGXSetupFwAllocation(psDevInfo,
+								  (RGX_FWSHAREDMEM_GPU_ONLY_ALLOCFLAGS | PVRSRV_MEMALLOCFLAG_PHYS_HEAP_HINT(FW_MAIN)) &
+								  RGX_AUTOVZ_KEEP_FW_DATA_MASK(psDeviceNode->bAutoVzFwIsUp),
+								  RGXFW_SCRATCH_BUF_SIZE,
+								  "FwScratchBuf",
+								  &psDevInfo->psRGXFWScratchBufMemDesc,
+								  &psFwSysInitScratch->pbFwScratchBuf,
+								  NULL,
+								  RFW_FWADDR_NOREF_FLAG);
+	PVR_LOG_GOTO_IF_ERROR(eError, "Firmware scratch buffer allocation", fail);
+#endif
+
+	psDevInfo->ui32RGXFWIfHWPerfBufSize = GetHwPerfBufferSize(psApphints->ui32HWPerfFWBufSize);
+
+	/* Host L2 HWPERF buffer size in bytes must be bigger than the L1 buffer
+	 * accessed by the FW. The MISR may try to write one packet the size of the L1
+	 * buffer in some scenarios. When logging is enabled in the MISR, it can be seen
+	 * if the L2 buffer hits a full condition. The closer in size the L2 and L1 buffers
+	 * are the more chance of this happening.
+	 * Size chosen to allow MISR to write an L1 sized packet and for the client
+	 * application/daemon to drain a L1 sized packet e.g. ~ 1.5*L1.
+	 */
+	psDevInfo->ui32RGXL2HWPerfBufSize = psDevInfo->ui32RGXFWIfHWPerfBufSize +
+	        (psDevInfo->ui32RGXFWIfHWPerfBufSize>>1);
+
 	/* Second stage initialisation or HWPerf, hHWPerfLock created in first
 	 * stage. See RGXRegisterDevice() call to RGXHWPerfInit(). */
-	if (psDevInfo->ui64HWPerfFilter == 0)
+	if (psDevInfo->ui64HWPerfFilter[RGX_HWPERF_L2_STREAM_HWPERF] == 0)
 	{
-		psDevInfo->ui64HWPerfFilter = ui64HWPerfFilter;
-		psFwSysInitScratch->ui64HWPerfFilter = ui64HWPerfFilter;
+		psFwSysInitScratch->ui64HWPerfFilter =
+		    RGXHWPerfFwSetEventFilter(psDevInfo, RGX_HWPERF_L2_STREAM_HWPERF,
+		                              (IMG_UINT64) psApphints->ui32HWPerfFilter0 |
+		                              ((IMG_UINT64) psApphints->ui32HWPerfFilter1 << 32));
 	}
 	else
 	{
 		/* The filter has already been modified. This can happen if
 		 * pvr/apphint/EnableFTraceGPU was enabled. */
-		psFwSysInitScratch->ui64HWPerfFilter = psDevInfo->ui64HWPerfFilter;
+		psFwSysInitScratch->ui64HWPerfFilter = psDevInfo->ui64HWPerfFwFilter;
 	}
 
 #if !defined(PDUMP)
 	/* Allocate if HWPerf filter has already been set. This is possible either
 	 * by setting a proper AppHint or enabling GPU ftrace events. */
-	if (psDevInfo->ui64HWPerfFilter != 0)
+	if (psFwSysInitScratch->ui64HWPerfFilter != 0)
 #endif
 	{
 		/* When PDUMP is enabled, ALWAYS allocate on-demand HWPerf resources
 		 * (irrespective of HWPerf enabled or not), given that HWPerf can be
 		 * enabled during PDump playback via RTCONF at any point of time. */
-		eError = RGXHWPerfInitOnDemandResources(psDevInfo);
-		PVR_LOG_GOTO_IF_ERROR(eError, "RGXHWPerfInitOnDemandResources", fail);
+		eError = RGXHWPerfInitOnDemandL1Buffer(psDevInfo);
+		PVR_LOG_GOTO_IF_ERROR(eError, "RGXHWPerfInitOnDemandL1Buffer", fail);
+
+		eError = RGXHWPerfInitOnDemandL2Stream(psDevInfo, RGX_HWPERF_L2_STREAM_HWPERF);
+		PVR_LOG_GOTO_IF_ERROR(eError, "RGXHWPerfInitOnDemandL2Stream", fail);
 	}
 
 	eError = RGXSetupFwAllocation(psDevInfo,
@@ -2734,7 +2266,7 @@ static PVRSRV_ERROR RGXSetupFwSysData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 	psDevInfo->bPDPEnabled = (ui32ConfigFlags & RGXFWIF_INICFG_DISABLE_PDP_EN)
 							  ? IMG_FALSE : IMG_TRUE;
 
-	psFwSysInitScratch->eFirmwarePerf = eFirmwarePerf;
+	psFwSysInitScratch->eFirmwarePerf = psApphints->eFirmwarePerf;
 
 #if defined(PDUMP)
 	/* default: no filter */
@@ -2742,17 +2274,6 @@ static PVRSRV_ERROR RGXSetupFwSysData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 	psFwSysInitScratch->sPIDFilter.asItems[0].uiPID = 0;
 #endif
 
-#if defined(SUPPORT_VALIDATION)
-	{
-		IMG_UINT32 dm;
-
-		/* TPU trilinear rounding mask override */
-		for (dm = 0; dm < RGXFWIF_TPU_DM_LAST; dm++)
-		{
-			psFwSysInitScratch->aui32TPUTrilinearFracMask[dm] = pui32TPUTrilinearFracMask[dm];
-		}
-	}
-#endif
 
 #if defined(SUPPORT_SECURITY_VALIDATION)
 	{
@@ -2763,7 +2284,7 @@ static PVRSRV_ERROR RGXSetupFwSysData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 		eError = DevmemFwAllocateExportable(psDeviceNode,
 											OSGetPageSize(),
 											OSGetPageSize(),
-											RGX_FWSHAREDMEM_MAIN_ALLOCFLAGS,
+											RGX_FWSHAREDMEM_CPU_RO_ALLOCFLAGS,
 											"FwExNonSecureBuffer",
 											&psDevInfo->psRGXFWIfNonSecureBufMemDesc);
 		PVR_LOG_GOTO_IF_ERROR(eError, "Non-secure buffer allocation", fail);
@@ -2795,11 +2316,12 @@ static PVRSRV_ERROR RGXSetupFwSysData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 		psFwSysInitScratch->ui32TFBCCompressionControl =
 			(ui32ConfigFlagsExt & RGXFWIF_INICFG_EXT_TFBC_CONTROL_MASK) >> RGXFWIF_INICFG_EXT_TFBC_CONTROL_SHIFT;
 	}
-#endif /* SUPPORT_SECURITY_VALIDATION */
+#endif /* RGX_FEATURE_TFBC_LOSSY_37_PERCENT_BIT_MASK */
 
 	/* Initialize FW started flag */
 	psFwSysInitScratch->bFirmwareStarted = IMG_FALSE;
 	psFwSysInitScratch->ui32MarkerVal = 1;
+	psDevInfo->psRGXFWIfRuntimeCfg->ui32VzConnectionCooldownPeriodInSec = RGX_VZ_CONNECTION_COOLDOWN_PERIOD;
 
 	if (!psDeviceNode->bAutoVzFwIsUp)
 	{
@@ -2810,10 +2332,16 @@ static PVRSRV_ERROR RGXSetupFwSysData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 
 		/* Required info by FW to calculate the ActivePM idle timer latency */
 		psFwSysInitScratch->ui32InitialCoreClockSpeed = psRGXData->psRGXTimingInfo->ui32CoreClockSpeed;
+#if defined(SUPPORT_SOC_TIMER)
+		psFwSysInitScratch->ui32InitialSOCClockSpeed = psRGXData->psRGXTimingInfo->ui32SOCClockSpeed;
+#endif
 		psFwSysInitScratch->ui32InitialActivePMLatencyms = psRGXData->psRGXTimingInfo->ui32ActivePMLatencyms;
 
 		/* Initialise variable runtime configuration to the system defaults */
 		psRuntimeCfg->ui32CoreClockSpeed = psFwSysInitScratch->ui32InitialCoreClockSpeed;
+#if defined(SUPPORT_SOC_TIMER)
+		psRuntimeCfg->ui32SOCClockSpeed = psFwSysInitScratch->ui32InitialSOCClockSpeed;
+#endif
 		psRuntimeCfg->ui32ActivePMLatencyms = psFwSysInitScratch->ui32InitialActivePMLatencyms;
 		psRuntimeCfg->bActivePMLatencyPersistant = IMG_TRUE;
 		psRuntimeCfg->ui32HCSDeadlineMS = RGX_HCS_DEFAULT_DEADLINE_MS;
@@ -2830,53 +2358,70 @@ static PVRSRV_ERROR RGXSetupFwSysData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 			psRuntimeCfg->ui32WdgPeriodUs = RGXFW_SAFETY_WATCHDOG_PERIOD_IN_US;
 		}
 
-		if (PVRSRV_VZ_MODE_IS(NATIVE))
+		if (PVRSRV_VZ_MODE_IS(NATIVE, DEVINFO, psDevInfo))
 		{
-			psRuntimeCfg->aui32DriverPriority[RGXFW_HOST_DRIVER_ID] = 0;
+			psRuntimeCfg->ai32DriverPriority[RGXFW_HOST_DRIVER_ID] = 0;
 			psRuntimeCfg->aui32DriverIsolationGroup[RGXFW_HOST_DRIVER_ID] = RGX_DRIVERID_0_DEFAULT_ISOLATION_GROUP;
+			psRuntimeCfg->aui32TSPercentage[RGXFW_HOST_DRIVER_ID] = (IMG_UINT8)RGX_DRIVERID_0_DEFAULT_TIME_SLICE;
 		}
 		else
 		{
+			const RGX_QOS_DEFAULTS asQosDefaults[RGXFW_MAX_NUM_OSIDS] = {
+					RGX_QOS_DEFAULTS_INIT(0),
+#if (RGXFW_MAX_NUM_OSIDS > 1)
+					RGX_QOS_DEFAULTS_INIT(1),
+#if (RGXFW_MAX_NUM_OSIDS > 2)
+					RGX_QOS_DEFAULTS_INIT(2),
+					RGX_QOS_DEFAULTS_INIT(3),
+					RGX_QOS_DEFAULTS_INIT(4),
+					RGX_QOS_DEFAULTS_INIT(5),
+					RGX_QOS_DEFAULTS_INIT(6),
+					RGX_QOS_DEFAULTS_INIT(7),
+#if (RGXFW_MAX_NUM_OSIDS > 8)
+					RGX_QOS_DEFAULTS_INIT(8),
+					RGX_QOS_DEFAULTS_INIT(9),
+					RGX_QOS_DEFAULTS_INIT(10),
+					RGX_QOS_DEFAULTS_INIT(11),
+					RGX_QOS_DEFAULTS_INIT(12),
+					RGX_QOS_DEFAULTS_INIT(13),
+					RGX_QOS_DEFAULTS_INIT(14),
+					RGX_QOS_DEFAULTS_INIT(15),
+					RGX_QOS_DEFAULTS_INIT(16),
+					RGX_QOS_DEFAULTS_INIT(17),
+					RGX_QOS_DEFAULTS_INIT(18),
+					RGX_QOS_DEFAULTS_INIT(19),
+					RGX_QOS_DEFAULTS_INIT(20),
+					RGX_QOS_DEFAULTS_INIT(21),
+					RGX_QOS_DEFAULTS_INIT(22),
+					RGX_QOS_DEFAULTS_INIT(23),
+					RGX_QOS_DEFAULTS_INIT(24),
+					RGX_QOS_DEFAULTS_INIT(25),
+					RGX_QOS_DEFAULTS_INIT(26),
+					RGX_QOS_DEFAULTS_INIT(27),
+					RGX_QOS_DEFAULTS_INIT(28),
+					RGX_QOS_DEFAULTS_INIT(29),
+					RGX_QOS_DEFAULTS_INIT(30),
+					RGX_QOS_DEFAULTS_INIT(31),
+#if (RGXFW_MAX_NUM_OSIDS > 32)
+#error "Support for more than 32 OSIDs not implemented."
+#endif
+#endif /* RGXFW_MAX_NUM_OSIDS > 8 */
+#endif /* RGXFW_MAX_NUM_OSIDS > 2 */
+
+#endif /* RGXFW_MAX_NUM_OSIDS > 1 */
+			};
+
 			FOREACH_SUPPORTED_DRIVER(ui32DriverID)
 			{
-				const IMG_INT32 ai32DefaultPriorities[RGXFW_MAX_NUM_OSIDS] =
-					{RGX_DRIVERID_0_DEFAULT_PRIORITY,
-#if (RGXFW_MAX_NUM_OSIDS > 1)
-					 RGX_DRIVERID_1_DEFAULT_PRIORITY,
-#if (RGXFW_MAX_NUM_OSIDS > 2)
-					 RGX_DRIVERID_2_DEFAULT_PRIORITY,
-					 RGX_DRIVERID_3_DEFAULT_PRIORITY,
-					 RGX_DRIVERID_4_DEFAULT_PRIORITY,
-					 RGX_DRIVERID_5_DEFAULT_PRIORITY,
-					 RGX_DRIVERID_6_DEFAULT_PRIORITY,
-					 RGX_DRIVERID_7_DEFAULT_PRIORITY
-#if (RGXFW_MAX_NUM_OSIDS > 8)
-#error "Support for more than 8 OSIDs not implemented."
-#endif
-#endif
-#endif
-					};
-
-				const IMG_UINT32 aui32DefaultIsolationGroups[RGXFW_MAX_NUM_OSIDS] =
-					{RGX_DRIVERID_0_DEFAULT_ISOLATION_GROUP,
-#if (RGXFW_MAX_NUM_OSIDS > 1)
-					 RGX_DRIVERID_1_DEFAULT_ISOLATION_GROUP,
-#if (RGXFW_MAX_NUM_OSIDS > 2)
-					 RGX_DRIVERID_2_DEFAULT_ISOLATION_GROUP,
-					 RGX_DRIVERID_3_DEFAULT_ISOLATION_GROUP,
-					 RGX_DRIVERID_4_DEFAULT_ISOLATION_GROUP,
-					 RGX_DRIVERID_5_DEFAULT_ISOLATION_GROUP,
-					 RGX_DRIVERID_6_DEFAULT_ISOLATION_GROUP,
-					 RGX_DRIVERID_7_DEFAULT_ISOLATION_GROUP,
-#endif
-#endif
-					};
-
 				/* Set up initial priorities between different OSes */
-				psRuntimeCfg->aui32DriverPriority[ui32DriverID] = (IMG_UINT32)ai32DefaultPriorities[ui32DriverID];
-				psRuntimeCfg->aui32DriverIsolationGroup[ui32DriverID] = aui32DefaultIsolationGroups[ui32DriverID];
+				psRuntimeCfg->ai32DriverPriority[ui32DriverID] = asQosDefaults[ui32DriverID].i32Priority;
+				psRuntimeCfg->aui32DriverIsolationGroup[ui32DriverID] = asQosDefaults[ui32DriverID].ui32IsolationGroups;
+				psRuntimeCfg->aui32TSPercentage[ui32DriverID] = (asQosDefaults[ui32DriverID].ui32TSPercentage <=
+																				PVRSRV_VZ_TIME_SLICE_MAX) ?
+																				asQosDefaults[ui32DriverID].ui32TSPercentage:(0);
 			}
 		}
+		psRuntimeCfg->ui32TSIntervalMs = RGX_DRIVER_DEFAULT_TIME_SLICE_INTERVAL;
 
 #if defined(PVR_ENABLE_PHR) && defined(PDUMP)
 		psRuntimeCfg->ui32PHRMode = RGXFWIF_PHR_MODE_RD_RESET;
@@ -2884,24 +2429,17 @@ static PVRSRV_ERROR RGXSetupFwSysData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 		psRuntimeCfg->ui32PHRMode = 0;
 #endif
 
-		/* Initialize the DefaultDustsNumInit Field to Max Dusts */
-		psRuntimeCfg->ui32DefaultDustsNumInit = psDevInfo->sDevFeatureCfg.ui32MAXDustCount;
+		/* Initialize the PowUnitsState Field to Max Dusts */
+		psRuntimeCfg->ui32PowUnitsState = psDevInfo->sDevFeatureCfg.ui32MAXPowUnitCount;
 
 		/* flush write buffers for psDevInfo->psRGXFWIfRuntimeCfg */
 		OSWriteMemoryBarrier(psDevInfo->psRGXFWIfRuntimeCfg);
+		RGXFwSharedMemCacheOpPtr(psDevInfo->psRGXFWIfRuntimeCfg, FLUSH);
 
 		/* Setup FW coremem data */
 		if (psDevInfo->psRGXFWIfCorememDataStoreMemDesc)
 		{
 			psFwSysInitScratch->sCorememDataStore.pbyFWAddr = psDevInfo->sFWCorememDataStoreFWAddr;
-
-			if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, META_DMA))
-			{
-				RGXSetMetaDMAAddress(&psFwSysInitScratch->sCorememDataStore,
-									 psDevInfo->psRGXFWIfCorememDataStoreMemDesc,
-									 &psFwSysInitScratch->sCorememDataStore.pbyFWAddr,
-									 0);
-			}
 		}
 
 		psDevInfo->psRGXFWIfFwSysData->ui32ConfigFlags    = ui32ConfigFlags    & RGXFWIF_INICFG_ALL;
@@ -2911,32 +2449,40 @@ static PVRSRV_ERROR RGXSetupFwSysData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 		{
 			IMG_UINT64 ui64LastWord = RGXFWIF_GPU_UTIL_MAKE_WORD(OSClockns64(), RGXFWIF_GPU_UTIL_STATE_IDLE);
 			RGXFWIF_DM eDM;
+			IMG_UINT64 ui64LastWordTimeShifted =
+			        RGXFWIF_GPU_UTIL_MAKE_WORD(OSClockns64() >> RGXFWIF_DM_OS_TIMESTAMP_SHIFT, RGXFWIF_GPU_UTIL_STATE_IDLE);
+			IMG_UINT32 ui32DriverID;
 
-			psDevInfo->psRGXFWIfGpuUtilFWCb->ui64GpuLastWord = ui64LastWord;
+			psDevInfo->psRGXFWIfGpuUtilFW->ui64GpuLastWord = ui64LastWord;
 
-			for (eDM = 0; eDM < psDevInfo->sDevFeatureCfg.ui32MAXDMCount; eDM++)
+			FOREACH_SUPPORTED_DRIVER(ui32DriverID)
 			{
-				IMG_UINT32 ui32DriverID;
+				RGXFWIF_GPU_STATS *psStats = &psDevInfo->psRGXFWIfGpuUtilFW->sStats[ui32DriverID];
 
-				FOREACH_SUPPORTED_DRIVER(ui32DriverID)
+				for (eDM = 0; eDM < RGXFWIF_GPU_UTIL_DM_MAX; eDM++)
 				{
-					psDevInfo->psRGXFWIfGpuUtilFWCb->aaui64DMOSLastWord[eDM][ui32DriverID] = ui64LastWord;
+					psStats->aui32DMOSLastWord[eDM] = (IMG_UINT32)(ui64LastWordTimeShifted & IMG_UINT32_MAX);
+					psStats->aui32DMOSLastWordWrap[eDM] = (IMG_UINT32)(ui64LastWordTimeShifted >> 32);
 				}
 			}
+			RGXFwSharedMemCacheOpPtr(psDevInfo->psRGXFWIfGpuUtilFW, FLUSH);
 		}
 
 		/* init HWPERF data */
-		psDevInfo->psRGXFWIfFwSysData->ui32HWPerfRIdx = 0;
-		psDevInfo->psRGXFWIfFwSysData->ui32HWPerfWIdx = 0;
-		psDevInfo->psRGXFWIfFwSysData->ui32HWPerfWrapCount = 0;
+		psDevInfo->psRGXFWIfFwSysData->sHWPerfCtrl.ui32HWPerfRIdx = 0;
+		psDevInfo->psRGXFWIfFwSysData->sHWPerfCtrl.ui32HWPerfWIdx = 0;
+		psDevInfo->psRGXFWIfFwSysData->sHWPerfCtrl.ui32HWPerfWrapCount = 0;
 		psDevInfo->psRGXFWIfFwSysData->ui32HWPerfSize = psDevInfo->ui32RGXFWIfHWPerfBufSize;
 		psDevInfo->psRGXFWIfFwSysData->ui32HWPerfUt = 0;
 		psDevInfo->psRGXFWIfFwSysData->ui32HWPerfDropCount = 0;
 		psDevInfo->psRGXFWIfFwSysData->ui32FirstDropOrdinal = 0;
 		psDevInfo->psRGXFWIfFwSysData->ui32LastDropOrdinal = 0;
 
+		psDevInfo->psRGXFWIfFwSysData->ui32MemFaultCheck = 0;
+
 		// flush write buffers for psRGXFWIfFwSysData
 		OSWriteMemoryBarrier(psDevInfo->psRGXFWIfFwSysData);
+		RGXFwSharedMemCacheOpPtr(psDevInfo->psRGXFWIfFwSysData, FLUSH);
 
 		/*Send through the BVNC Feature Flags*/
 		eError = RGXServerFeatureFlagsToHWPerfFlags(psDevInfo, &psFwSysInitScratch->sBvncKmFeatureFlags);
@@ -2944,9 +2490,12 @@ static PVRSRV_ERROR RGXSetupFwSysData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 
 		/* populate the real FwOsInit structure with the values stored in the scratch copy */
 		OSCachedMemCopyWMB(psDevInfo->psRGXFWIfSysInit, psFwSysInitScratch, sizeof(RGXFWIF_SYSINIT));
+		RGXFwSharedMemCacheOpPtr(psDevInfo->psRGXFWIfSysInit,
+		                         FLUSH);
 	}
 
 	OSFreeMem(psFwSysInitScratch);
+
 
 	return PVRSRV_OK;
 
@@ -2983,7 +2532,7 @@ static PVRSRV_ERROR RGXSetupFwOsData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 
 	OSCachedMemSet(&sFwOsInitScratch, 0, sizeof(RGXFWIF_OSINIT));
 
-	if (PVRSRV_VZ_MODE_IS(GUEST))
+	if (PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))
 	{
 		eError = RGXSetupFwGuardPage(psDevInfo);
 		PVR_LOG_GOTO_IF_ERROR(eError, "Setting up firmware heap guard pages", fail);
@@ -3026,6 +2575,7 @@ static PVRSRV_ERROR RGXSetupFwOsData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 
 	/* Might be uncached. Be conservative and use a DeviceMemSet */
 	OSDeviceMemSet(psDevInfo->psRGXFWIfHWRInfoBufCtl, 0, sizeof(RGXFWIF_HWRINFOBUF));
+	RGXFwSharedMemCacheOpPtr(psDevInfo->psRGXFWIfHWRInfoBufCtl, FLUSH);
 
 	/* Allocate a sync for power management */
 	eError = SyncPrimContextCreate(psDevInfo->psDeviceNode,
@@ -3038,6 +2588,7 @@ static PVRSRV_ERROR RGXSetupFwOsData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 	/* Set up kernel CCB */
 	eError = RGXSetupCCB(psDevInfo,
 						 &psDevInfo->psKernelCCBCtl,
+						 &psDevInfo->psKernelCCBCtlLocal,
 						 &psDevInfo->psKernelCCBCtlMemDesc,
 						 &psDevInfo->psKernelCCB,
 						 &psDevInfo->psKernelCCBMemDesc,
@@ -3066,6 +2617,7 @@ static PVRSRV_ERROR RGXSetupFwOsData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 	/* Set up firmware CCB */
 	eError = RGXSetupCCB(psDevInfo,
 						 &psDevInfo->psFirmwareCCBCtl,
+						 &psDevInfo->psFirmwareCCBCtlLocal,
 						 &psDevInfo->psFirmwareCCBCtlMemDesc,
 						 &psDevInfo->psFirmwareCCB,
 						 &psDevInfo->psFirmwareCCBMemDesc,
@@ -3094,15 +2646,18 @@ static PVRSRV_ERROR RGXSetupFwOsData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 
 	/* flush write buffers for psRGXFWIfFwOsData */
 	OSWriteMemoryBarrier(psDevInfo->psRGXFWIfFwOsData);
+	RGXFwSharedMemCacheOpPtr(psDevInfo->psRGXFWIfFwOsData,
+	                         FLUSH);
 
 	sFwOsInitScratch.ui32HWRDebugDumpLimit = ui32HWRDebugDumpLimit;
 
 #if defined(SUPPORT_WORKLOAD_ESTIMATION)
-	if (!PVRSRV_VZ_MODE_IS(GUEST))
+	if (!PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))
 	{
 		/* Set up Workload Estimation firmware CCB */
 		eError = RGXSetupCCB(psDevInfo,
 							 &psDevInfo->psWorkEstFirmwareCCBCtl,
+							 &psDevInfo->psWorkEstFirmwareCCBCtlLocal,
 							 &psDevInfo->psWorkEstFirmwareCCBCtlMemDesc,
 							 &psDevInfo->psWorkEstFirmwareCCB,
 							 &psDevInfo->psWorkEstFirmwareCCBMemDesc,
@@ -3116,12 +2671,17 @@ static PVRSRV_ERROR RGXSetupFwOsData(PVRSRV_DEVICE_NODE       *psDeviceNode,
 	}
 #endif /* defined(SUPPORT_WORKLOAD_ESTIMATION) */
 
-	/* Initialise the compatibility check data */
-	RGXFWIF_COMPCHECKS_BVNC_INIT(sFwOsInitScratch.sRGXCompChecks.sFWBVNC);
-	RGXFWIF_COMPCHECKS_BVNC_INIT(sFwOsInitScratch.sRGXCompChecks.sHWBVNC);
+	if (PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))
+	{
+		/* Initialise the compatibility check data */
+		RGXFWIF_COMPCHECKS_BVNC_INIT(sFwOsInitScratch.sRGXCompChecks.sFWBVNC);
+		RGXFWIF_COMPCHECKS_BVNC_INIT(sFwOsInitScratch.sRGXCompChecks.sHWBVNC);
+	}
 
 	/* populate the real FwOsInit structure with the values stored in the scratch copy */
 	OSCachedMemCopyWMB(psDevInfo->psRGXFWIfOsInit, &sFwOsInitScratch, sizeof(RGXFWIF_OSINIT));
+	RGXFwSharedMemCacheOpPtr(psDevInfo->psRGXFWIfOsInit,
+	                         FLUSH);
 
 	return PVRSRV_OK;
 
@@ -3143,33 +2703,24 @@ fail:
  @Return      PVRSRV_ERROR
 ******************************************************************************/
 PVRSRV_ERROR RGXSetupFirmware(PVRSRV_DEVICE_NODE       *psDeviceNode,
-							  IMG_BOOL                 bEnableSignatureChecks,
-							  IMG_UINT32               ui32SignatureChecksBufSize,
-							  IMG_UINT32               ui32HWPerfFWBufSizeKB,
-							  IMG_UINT64               ui64HWPerfFilter,
+							  RGX_INIT_APPHINTS        *psApphints,
 							  IMG_UINT32               ui32ConfigFlags,
 							  IMG_UINT32               ui32ConfigFlagsExt,
-							  IMG_UINT32               ui32FwOsCfgFlags,
-							  IMG_UINT32               ui32LogType,
-							  IMG_UINT32               ui32FilterFlags,
-							  IMG_UINT32               ui32JonesDisableMask,
-							  IMG_UINT32               ui32HWRDebugDumpLimit,
-							  IMG_UINT32               ui32HWPerfCountersDataSize,
-							  IMG_UINT32               *pui32TPUTrilinearFracMask,
-							  RGX_RD_POWER_ISLAND_CONF eRGXRDPowerIslandConf,
-							  FW_PERF_CONF             eFirmwarePerf,
-							  IMG_UINT32               ui32KCCBSizeLog2)
+							  IMG_UINT32               ui32FwOsCfgFlags)
 {
 	PVRSRV_ERROR eError;
 	PVRSRV_RGXDEV_INFO *psDevInfo = psDeviceNode->pvDevice;
+	IMG_UINT32 ui32HWPerfCountersDataSize;
 
 	eError = RGXSetupFwOsData(psDeviceNode,
-							  ui32KCCBSizeLog2,
-							  ui32HWRDebugDumpLimit,
+							  psApphints->ui32KCCBSizeLog2,
+							  psApphints->ui32HWRDebugDumpLimit,
 							  ui32FwOsCfgFlags);
 	PVR_LOG_GOTO_IF_ERROR(eError, "Setting up firmware os data", fail);
 
-	if (PVRSRV_VZ_MODE_IS(GUEST))
+	ui32HWPerfCountersDataSize = sizeof(RGXFWIF_HWPERF_CTL);
+
+	if (PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))
 	{
 		/* Guest drivers do not configure system-wide firmware data */
 		psDevInfo->psRGXFWIfSysInit = NULL;
@@ -3178,19 +2729,10 @@ PVRSRV_ERROR RGXSetupFirmware(PVRSRV_DEVICE_NODE       *psDeviceNode,
 	{
 		/* Native and Host drivers must initialise the firmware's system data */
 		eError = RGXSetupFwSysData(psDeviceNode,
-								   bEnableSignatureChecks,
-								   ui32SignatureChecksBufSize,
-								   ui32HWPerfFWBufSizeKB,
-								   ui64HWPerfFilter,
+								   psApphints,
 								   ui32ConfigFlags,
 								   ui32ConfigFlagsExt,
-								   ui32LogType,
-								   ui32FilterFlags,
-								   ui32JonesDisableMask,
-								   ui32HWPerfCountersDataSize,
-								   pui32TPUTrilinearFracMask,
-								   eRGXRDPowerIslandConf,
-								   eFirmwarePerf);
+								   ui32HWPerfCountersDataSize);
 		PVR_LOG_GOTO_IF_ERROR(eError, "Setting up firmware system data", fail);
 	}
 
@@ -3198,8 +2740,8 @@ PVRSRV_ERROR RGXSetupFirmware(PVRSRV_DEVICE_NODE       *psDeviceNode,
 
 #if defined(PDUMP)
 	RGXPDumpLoadFWInitData(psDevInfo,
-					       ui32HWPerfCountersDataSize,
-					       bEnableSignatureChecks);
+	                       psApphints,
+	                       ui32HWPerfCountersDataSize);
 #endif /* PDUMP */
 
 fail:
@@ -3225,10 +2767,10 @@ static void RGXFreeFwSysData(PVRSRV_RGXDEV_INFO *psDevInfo)
 
 #if defined(PDUMP)
 	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, TDM_PDS_CHECKSUM) &&
-	    psDevInfo->psRGXFWSigTDM2DChecksMemDesc)
+	    psDevInfo->psRGXFWSigTDMChecksMemDesc)
 	{
-		DevmemFwUnmapAndFree(psDevInfo, psDevInfo->psRGXFWSigTDM2DChecksMemDesc);
-		psDevInfo->psRGXFWSigTDM2DChecksMemDesc = NULL;
+		DevmemFwUnmapAndFree(psDevInfo, psDevInfo->psRGXFWSigTDMChecksMemDesc);
+		psDevInfo->psRGXFWSigTDMChecksMemDesc = NULL;
 	}
 
 	if (psDevInfo->psRGXFWSigTAChecksMemDesc)
@@ -3242,6 +2784,16 @@ static void RGXFreeFwSysData(PVRSRV_RGXDEV_INFO *psDevInfo)
 		DevmemFwUnmapAndFree(psDevInfo, psDevInfo->psRGXFWSig3DChecksMemDesc);
 		psDevInfo->psRGXFWSig3DChecksMemDesc = NULL;
 	}
+
+#if defined(RGX_FEATURE_RAY_TRACING_ARCH_MAX_VALUE_IDX)
+	if (RGX_IS_FEATURE_VALUE_SUPPORTED(psDevInfo, RAY_TRACING_ARCH) &&
+		RGX_GET_FEATURE_VALUE(psDevInfo, RAY_TRACING_ARCH) > 1 &&
+	   psDevInfo->psRGXFWSigRDMChecksMemDesc)
+	{
+		DevmemFwUnmapAndFree(psDevInfo, psDevInfo->psRGXFWSigRDMChecksMemDesc);
+		psDevInfo->psRGXFWSigRDMChecksMemDesc = NULL;
+	}
+#endif
 #endif
 
 #if defined(SUPPORT_POWER_SAMPLING_VIA_DEBUGFS)
@@ -3262,15 +2814,15 @@ static void RGXFreeFwSysData(PVRSRV_RGXDEV_INFO *psDevInfo)
 
 	RGXSetupFaultReadRegisterRollback(psDevInfo);
 
-	if (psDevInfo->psRGXFWIfGpuUtilFWCbCtlMemDesc)
+	if (psDevInfo->psRGXFWIfGpuUtilFWCtlMemDesc)
 	{
-		if (psDevInfo->psRGXFWIfGpuUtilFWCb != NULL)
+		if (psDevInfo->psRGXFWIfGpuUtilFW != NULL)
 		{
-			DevmemReleaseCpuVirtAddr(psDevInfo->psRGXFWIfGpuUtilFWCbCtlMemDesc);
-			psDevInfo->psRGXFWIfGpuUtilFWCb = NULL;
+			DevmemReleaseCpuVirtAddr(psDevInfo->psRGXFWIfGpuUtilFWCtlMemDesc);
+			psDevInfo->psRGXFWIfGpuUtilFW = NULL;
 		}
-		DevmemFwUnmapAndFree(psDevInfo, psDevInfo->psRGXFWIfGpuUtilFWCbCtlMemDesc);
-		psDevInfo->psRGXFWIfGpuUtilFWCbCtlMemDesc = NULL;
+		DevmemFwUnmapAndFree(psDevInfo, psDevInfo->psRGXFWIfGpuUtilFWCtlMemDesc);
+		psDevInfo->psRGXFWIfGpuUtilFWCtlMemDesc = NULL;
 	}
 
 	if (psDevInfo->psRGXFWIfRuntimeCfgMemDesc)
@@ -3284,9 +2836,12 @@ static void RGXFreeFwSysData(PVRSRV_RGXDEV_INFO *psDevInfo)
 		psDevInfo->psRGXFWIfRuntimeCfgMemDesc = NULL;
 	}
 
-	if (psDevInfo->psRGXFWIfCorememDataStoreMemDesc)
+	if (RGX_IS_FEATURE_VALUE_SUPPORTED(psDevInfo, META_COREMEM_SIZE))
 	{
-		psDevInfo->psRGXFWIfCorememDataStoreMemDesc = NULL;
+		if (psDevInfo->psRGXFWIfCorememDataStoreMemDesc)
+		{
+			psDevInfo->psRGXFWIfCorememDataStoreMemDesc = NULL;
+		}
 	}
 
 	if (psDevInfo->psRGXFWIfTraceBufCtlMemDesc)
@@ -3349,12 +2904,6 @@ static void RGXFreeFwSysData(PVRSRV_RGXDEV_INFO *psDevInfo)
 	}
 #endif
 
-#if defined(RGX_FEATURE_SLC_VIVT_BIT_MASK)
-	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, SLC_VIVT))
-	{
-		_FreeSLC3Fence(psDevInfo);
-	}
-#endif
 #if defined(SUPPORT_PDVFS)
 	if (psDevInfo->psRGXFWIFCoreClkRateMemDesc)
 	{
@@ -3394,21 +2943,24 @@ static void RGXFreeFwOsData(PVRSRV_RGXDEV_INFO *psDevInfo)
 	                      &psDevInfo->psKernelCCBRtnSlotsMemDesc);
 	RGXFreeCCB(psDevInfo,
 	           &psDevInfo->psKernelCCBCtl,
+	           &psDevInfo->psKernelCCBCtlLocal,
 	           &psDevInfo->psKernelCCBCtlMemDesc,
 	           &psDevInfo->psKernelCCB,
 	           &psDevInfo->psKernelCCBMemDesc);
 
 	RGXFreeCCB(psDevInfo,
 	           &psDevInfo->psFirmwareCCBCtl,
+	           &psDevInfo->psFirmwareCCBCtlLocal,
 	           &psDevInfo->psFirmwareCCBCtlMemDesc,
 	           &psDevInfo->psFirmwareCCB,
 	           &psDevInfo->psFirmwareCCBMemDesc);
 
 #if defined(SUPPORT_WORKLOAD_ESTIMATION)
-	if (!PVRSRV_VZ_MODE_IS(GUEST))
+	if (!PVRSRV_VZ_MODE_IS(GUEST, DEVINFO, psDevInfo))
 	{
 		RGXFreeCCB(psDevInfo,
 		           &psDevInfo->psWorkEstFirmwareCCBCtl,
+		           &psDevInfo->psWorkEstFirmwareCCBCtlLocal,
 		           &psDevInfo->psWorkEstFirmwareCCBCtlMemDesc,
 		           &psDevInfo->psWorkEstFirmwareCCB,
 		           &psDevInfo->psWorkEstFirmwareCCBMemDesc);
@@ -3545,6 +3097,50 @@ void RGXFreeFirmware(PVRSRV_RGXDEV_INFO	*psDevInfo)
 	}
 }
 
+static INLINE PVRSRV_ERROR RGXUpdateLocalKCCBRoff(PVRSRV_RGXDEV_INFO *psDevInfo)
+{
+	const RGXFWIF_CCB_CTL *psKCCBCtl = psDevInfo->psKernelCCBCtl;
+	RGXFWIF_CCB_CTL *psKCCBCtlLocal = psDevInfo->psKernelCCBCtlLocal;
+	IMG_UINT32 ui32ReadOffset;
+
+	barrier(); /* Don't optimise order. Reads from device memory follow. */
+
+	/* update KCCB read offset */
+	RGXFwSharedMemCacheOpValue(psKCCBCtl->ui32ReadOffset, INVALIDATE);
+	ui32ReadOffset = psKCCBCtl->ui32ReadOffset;
+
+	if (ui32ReadOffset > psKCCBCtlLocal->ui32WrapMask)
+	{
+		return PVRSRV_ERROR_KERNEL_CCB_OFFSET;
+	}
+
+	psKCCBCtlLocal->ui32ReadOffset = ui32ReadOffset;
+
+	return PVRSRV_OK;
+}
+
+static INLINE PVRSRV_ERROR RGXUpdateLocalFWCCBWoff(PVRSRV_RGXDEV_INFO *psDevInfo)
+{
+	const RGXFWIF_CCB_CTL *psFWCCBCtl = psDevInfo->psFirmwareCCBCtl;
+	RGXFWIF_CCB_CTL *psFWCCBCtlLocal = psDevInfo->psFirmwareCCBCtlLocal;
+	IMG_UINT32 ui32WriteOffset;
+
+	barrier(); /* Don't optimise order. Reads from device memory follow. */
+
+	/* update FWCCB write offset */
+	RGXFwSharedMemCacheOpValue(psFWCCBCtl->ui32WriteOffset, INVALIDATE);
+	ui32WriteOffset = psFWCCBCtl->ui32WriteOffset;
+
+	if (ui32WriteOffset > psFWCCBCtlLocal->ui32WrapMask)
+	{
+		return PVRSRV_ERROR_KERNEL_CCB_OFFSET;
+	}
+
+	psFWCCBCtlLocal->ui32WriteOffset = ui32WriteOffset;
+
+	return PVRSRV_OK;
+}
+
 /******************************************************************************
  FUNCTION	: RGXAcquireKernelCCBSlot
 
@@ -3556,31 +3152,33 @@ void RGXFreeFirmware(PVRSRV_RGXDEV_INFO	*psDevInfo)
  RETURNS	: PVRSRV_ERROR
 ******************************************************************************/
 static PVRSRV_ERROR RGXAcquireKernelCCBSlot(PVRSRV_RGXDEV_INFO *psDevInfo,
-											const RGXFWIF_CCB_CTL *psKCCBCtl,
 											IMG_UINT32		*pui32Offset)
 {
-	IMG_UINT32	ui32OldWriteOffset, ui32NextWriteOffset;
-#if defined(PDUMP)
-	const DEVMEM_MEMDESC *psKCCBCtrlMemDesc = psDevInfo->psKernelCCBCtlMemDesc;
-#endif
+	IMG_UINT32 ui32NextWriteOffset;
+	RGXFWIF_CCB_CTL *psKCCBCtlLocal = psDevInfo->psKernelCCBCtlLocal;
 
-	ui32OldWriteOffset = psKCCBCtl->ui32WriteOffset;
-	ui32NextWriteOffset = (ui32OldWriteOffset + 1) & psKCCBCtl->ui32WrapMask;
+	ui32NextWriteOffset = (psKCCBCtlLocal->ui32WriteOffset + 1) & psKCCBCtlLocal->ui32WrapMask;
 
 #if defined(PDUMP)
 	/* Wait for sufficient CCB space to become available */
 	PDUMPCOMMENTWITHFLAGS(psDevInfo->psDeviceNode, 0,
-	                      "Wait for kCCB woff=%u", ui32NextWriteOffset);
-	DevmemPDumpCBP(psKCCBCtrlMemDesc,
+	                      "Wait for space to write kCCB woff=%u", psKCCBCtlLocal->ui32WriteOffset);
+	DevmemPDumpCBP(psDevInfo->psKernelCCBCtlMemDesc,
 	               offsetof(RGXFWIF_CCB_CTL, ui32ReadOffset),
-	               ui32NextWriteOffset,
+	               psKCCBCtlLocal->ui32WriteOffset,
 	               1,
-	               (psKCCBCtl->ui32WrapMask + 1));
+	               (psKCCBCtlLocal->ui32WrapMask + 1));
 #endif
 
-	if (ui32NextWriteOffset == psKCCBCtl->ui32ReadOffset)
+	if (ui32NextWriteOffset == psKCCBCtlLocal->ui32ReadOffset)
 	{
-		return PVRSRV_ERROR_KERNEL_CCB_FULL;
+		PVRSRV_ERROR eError = RGXUpdateLocalKCCBRoff(psDevInfo);
+		PVR_LOG_RETURN_IF_ERROR(eError, "RGXUpdateLocalKCCBRoff");
+
+		if (ui32NextWriteOffset == psKCCBCtlLocal->ui32ReadOffset)
+		{
+			return PVRSRV_ERROR_KERNEL_CCB_FULL;
+		}
 	}
 	*pui32Offset = ui32NextWriteOffset;
 	return PVRSRV_OK;
@@ -3596,18 +3194,24 @@ static PVRSRV_ERROR RGXAcquireKernelCCBSlot(PVRSRV_RGXDEV_INFO *psDevInfo,
 
  RETURNS	: PVRSRV_ERROR
 ******************************************************************************/
-static PVRSRV_ERROR RGXPollKernelCCBSlot(const DEVMEM_MEMDESC *psKCCBCtrlMemDesc,
-										 const RGXFWIF_CCB_CTL *psKCCBCtl)
+static PVRSRV_ERROR RGXPollKernelCCBSlot(PVRSRV_RGXDEV_INFO *psDevInfo)
 {
-	IMG_UINT32	ui32OldWriteOffset, ui32NextWriteOffset;
+	IMG_UINT32	ui32NextWriteOffset;
+	RGXFWIF_CCB_CTL *psKCCBCtlLocal = psDevInfo->psKernelCCBCtlLocal;
 
-	ui32OldWriteOffset = psKCCBCtl->ui32WriteOffset;
-	ui32NextWriteOffset = (ui32OldWriteOffset + 1) & psKCCBCtl->ui32WrapMask;
+	ui32NextWriteOffset = (psKCCBCtlLocal->ui32WriteOffset + 1) & psKCCBCtlLocal->ui32WrapMask;
 
-	LOOP_UNTIL_TIMEOUT(MAX_HW_TIME_US)
+	if (ui32NextWriteOffset != psKCCBCtlLocal->ui32ReadOffset)
 	{
+		return PVRSRV_OK;
+	}
 
-		if (ui32NextWriteOffset != psKCCBCtl->ui32ReadOffset)
+	LOOP_UNTIL_TIMEOUT_US(MAX_HW_TIME_US)
+	{
+		PVRSRV_ERROR eError = RGXUpdateLocalKCCBRoff(psDevInfo);
+		PVR_LOG_RETURN_IF_ERROR(eError, "RGXUpdateLocalKCCBRoff");
+
+		if (ui32NextWriteOffset != psKCCBCtlLocal->ui32ReadOffset)
 		{
 			return PVRSRV_OK;
 		}
@@ -3622,7 +3226,7 @@ static PVRSRV_ERROR RGXPollKernelCCBSlot(const DEVMEM_MEMDESC *psKCCBCtrlMemDesc
 		}
 
 		OSWaitus(MAX_HW_TIME_US/WAIT_TRY_COUNT);
-	} END_LOOP_UNTIL_TIMEOUT();
+	} END_LOOP_UNTIL_TIMEOUT_US();
 
 	return PVRSRV_ERROR_KERNEL_CCB_FULL;
 }
@@ -3695,6 +3299,10 @@ static IMG_UINT32 RGXGetCmdMemCopySize(RGXFWIF_KCCB_CMD_TYPE eCmdType)
 		{
 			return offsetof(RGXFWIF_KCCB_CMD, uCmdData) + sizeof(RGXFWIF_WRITE_OFFSET_UPDATE_DATA);
 		}
+		case RGXFWIF_KCCB_CMD_DISABLE_ZSSTORE:
+		{
+			return offsetof(RGXFWIF_KCCB_CMD, uCmdData) + sizeof(RGXFWIF_KCCB_CMD_DISABLE_ZSSTORE_DATA);
+		}
 		case RGXFWIF_KCCB_CMD_FORCE_UPDATE:
 		{
 			return offsetof(RGXFWIF_KCCB_CMD, uCmdData) + sizeof(RGXFWIF_KCCB_CMD_FORCE_UPDATE_DATA);
@@ -3744,25 +3352,24 @@ static IMG_UINT32 RGXGetCmdMemCopySize(RGXFWIF_KCCB_CMD_TYPE eCmdType)
 			return offsetof(RGXFWIF_KCCB_CMD, uCmdData) + sizeof(RGXFWIF_CORECLKSPEEDCHANGE_DATA);
 		}
 		case RGXFWIF_KCCB_CMD_VZ_DRV_ARRAY_CHANGE:
+		case RGXFWIF_KCCB_CMD_VZ_DRV_TIME_SLICE:
+		case RGXFWIF_KCCB_CMD_VZ_DRV_TIME_SLICE_INTERVAL:
 		case RGXFWIF_KCCB_CMD_WDG_CFG:
 		case RGXFWIF_KCCB_CMD_PHR_CFG:
 		case RGXFWIF_KCCB_CMD_HEALTH_CHECK:
-		case RGXFWIF_KCCB_CMD_LOGTYPE_UPDATE:
 		case RGXFWIF_KCCB_CMD_STATEFLAGS_CTRL:
 		{
 			/* No command specific data */
 			return offsetof(RGXFWIF_KCCB_CMD, uCmdData);
 		}
-#if defined(SUPPORT_VALIDATION)
-		case RGXFWIF_KCCB_CMD_RGXREG:
+		case RGXFWIF_KCCB_CMD_LOGTYPE_UPDATE:
 		{
-			return offsetof(RGXFWIF_KCCB_CMD, uCmdData) + sizeof(RGXFWIF_RGXREG_DATA);
+			return offsetof(RGXFWIF_KCCB_CMD, uCmdData) + sizeof(RGXFWIF_DEV_VIRTADDR);
 		}
-		case RGXFWIF_KCCB_CMD_GPUMAP:
+		case RGXFWIF_KCCB_CMD_CANCEL_WORK:
 		{
-			return offsetof(RGXFWIF_KCCB_CMD, uCmdData) + sizeof(RGXFWIF_GPUMAP_DATA);
+			return offsetof(RGXFWIF_KCCB_CMD, uCmdData) + sizeof(RGXFWIF_CANCEL_WORK_DATA);
 		}
-#endif
 		default:
 		{
 			/* Invalid (OR) Unused (OR) Newly added command type */
@@ -3777,10 +3384,13 @@ PVRSRV_ERROR RGXWaitForKCCBSlotUpdate(PVRSRV_RGXDEV_INFO *psDevInfo,
 {
 	PVRSRV_ERROR eError;
 
+	RGXFwSharedMemCacheOpValue(psDevInfo->pui32KernelCCBRtnSlots[ui32SlotNum],
+	                           INVALIDATE);
 	eError = PVRSRVWaitForValueKM(
 	              (IMG_UINT32 __iomem *)&psDevInfo->pui32KernelCCBRtnSlots[ui32SlotNum],
 				  RGXFWIF_KCCB_RTN_SLOT_CMD_EXECUTED,
-				  RGXFWIF_KCCB_RTN_SLOT_CMD_EXECUTED);
+				  RGXFWIF_KCCB_RTN_SLOT_CMD_EXECUTED,
+				  RGXFwSharedMemCacheOpExecPfn);
 	PVR_LOG_RETURN_IF_ERROR(eError, "PVRSRVWaitForValueKM");
 
 #if defined(PDUMP)
@@ -3812,17 +3422,25 @@ static PVRSRV_ERROR RGXSendCommandRaw(PVRSRV_RGXDEV_INFO  *psDevInfo,
 {
 	PVRSRV_ERROR		eError;
 	PVRSRV_DEVICE_NODE	*psDeviceNode = psDevInfo->psDeviceNode;
-	RGXFWIF_CCB_CTL		*psKCCBCtl = psDevInfo->psKernelCCBCtl;
+	RGXFWIF_CCB_CTL		*psKCCBCtl;
+	RGXFWIF_CCB_CTL		*psKCCBCtlLocal = psDevInfo->psKernelCCBCtlLocal;
 	IMG_UINT8			*pui8KCCB = psDevInfo->psKernelCCB;
 	IMG_UINT32			ui32NewWriteOffset;
-	IMG_UINT32			ui32OldWriteOffset = psKCCBCtl->ui32WriteOffset;
+	IMG_UINT32			ui32OldWriteOffset;
 	IMG_UINT32			ui32CmdMemCopySize;
 
 #if !defined(PDUMP)
 	PVR_UNREFERENCED_PARAMETER(uiPDumpFlags);
+	RGXFwSharedMemCacheOpPtr(psDevInfo->psKernelCCBCtl, INVALIDATE);
+	psKCCBCtl = psDevInfo->psKernelCCBCtl;
+	ui32OldWriteOffset = psKCCBCtlLocal->ui32WriteOffset;
+
 #else
 	IMG_BOOL bContCaptureOn = PDumpCheckFlagsWrite(psDeviceNode, PDUMP_FLAGS_CONTINUOUS | PDUMP_FLAGS_POWER); /* client connected or in pdump init phase */
 	IMG_BOOL bPDumpEnabled = PDumpCheckFlagsWrite(psDeviceNode, uiPDumpFlags); /* Are we in capture range or continuous and not in a power transition */
+
+	psKCCBCtl = psDevInfo->psKernelCCBCtl;
+	ui32OldWriteOffset = psKCCBCtlLocal->ui32WriteOffset;
 
 	if (bContCaptureOn)
 	{
@@ -3841,12 +3459,13 @@ static PVRSRV_ERROR RGXSendCommandRaw(PVRSRV_RGXDEV_INFO  *psDevInfo,
 				PVRSRVPollForValueKM(psDeviceNode,
 				                     (IMG_UINT32 __iomem *)&psKCCBCtl->ui32ReadOffset,
 				                     ui32OldWriteOffset, 0xFFFFFFFF,
-				                     POLL_FLAG_LOG_ERROR | POLL_FLAG_DEBUG_DUMP);
+				                     POLL_FLAG_LOG_ERROR | POLL_FLAG_DEBUG_DUMP,
+				                     NULL);
 
 				/* Dump Init state of Kernel CCB control (read and write offset) */
 				PDUMPCOMMENTWITHFLAGS(psDeviceNode, uiPDumpFlags,
 						"Initial state of kernel CCB Control, roff: %d, woff: %d",
-						psKCCBCtl->ui32ReadOffset, psKCCBCtl->ui32WriteOffset);
+						psKCCBCtl->ui32ReadOffset, psKCCBCtlLocal->ui32WriteOffset);
 
 				DevmemPDumpLoadMem(psDevInfo->psKernelCCBCtlMemDesc,
 						0,
@@ -3858,22 +3477,31 @@ static PVRSRV_ERROR RGXSendCommandRaw(PVRSRV_RGXDEV_INFO  *psDevInfo,
 #endif
 
 #if defined(SUPPORT_AUTOVZ)
-	if (!((KM_FW_CONNECTION_IS(READY, psDevInfo) && KM_OS_CONNECTION_IS(READY, psDevInfo)) ||
-		(KM_FW_CONNECTION_IS(ACTIVE, psDevInfo) && KM_OS_CONNECTION_IS(ACTIVE, psDevInfo))) &&
-		!PVRSRV_VZ_MODE_IS(NATIVE))
+	KM_CONNECTION_CACHEOP(Fw, INVALIDATE);
+	KM_CONNECTION_CACHEOP(Os, INVALIDATE);
+	if (!PVRSRV_VZ_MODE_IS(NATIVE, DEVNODE, psDeviceNode))
 	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: The firmware-driver connection is invalid:"
-								"driver state = %u / firmware state = %u;"
-								"expected READY (%u/%u) or ACTIVE (%u/%u);",
-								__func__, KM_GET_OS_CONNECTION(psDevInfo), KM_GET_FW_CONNECTION(psDevInfo),
-								RGXFW_CONNECTION_OS_READY, RGXFW_CONNECTION_FW_READY,
-								RGXFW_CONNECTION_OS_ACTIVE, RGXFW_CONNECTION_FW_ACTIVE));
-		eError = PVRSRV_ERROR_PVZ_OSID_IS_OFFLINE;
-		goto _RGXSendCommandRaw_Exit;
+		if ((likely(KM_FW_CONNECTION_IS(ACTIVE, psDevInfo) &&
+			(KM_OS_CONNECTION_IS(ACTIVE, psDevInfo) || KM_OS_CONNECTION_IS(READY, psDevInfo)))) ||
+			(KM_FW_CONNECTION_IS(READY, psDevInfo) && KM_OS_CONNECTION_IS(READY, psDevInfo)))
+		{
+			RGXUpdateAutoVzWdgToken(psDevInfo);
+		}
+		else
+		{
+			PVR_DPF((PVR_DBG_ERROR, "%s: The firmware-driver connection is invalid:"
+									"driver state = %u / firmware state = %u;"
+									"expected READY (%u/%u) or ACTIVE (%u/%u) or in transition (%u/%u);",
+									__func__, KM_GET_OS_CONNECTION(psDevInfo), KM_GET_FW_CONNECTION(psDevInfo),
+									RGXFW_CONNECTION_OS_READY, RGXFW_CONNECTION_FW_READY,
+									RGXFW_CONNECTION_OS_ACTIVE, RGXFW_CONNECTION_FW_ACTIVE,
+									RGXFW_CONNECTION_OS_READY, RGXFW_CONNECTION_FW_ACTIVE));
+			eError = PVRSRV_ERROR_PVZ_OSID_IS_OFFLINE;
+			goto _RGXSendCommandRaw_Exit;
+		}
 	}
 #endif
 
-	PVR_ASSERT(sizeof(RGXFWIF_KCCB_CMD) == psKCCBCtl->ui32CmdSize);
 	if (!OSLockIsLocked(psDeviceNode->hPowerLock))
 	{
 		PVR_DPF((PVR_DBG_ERROR,
@@ -3883,7 +3511,7 @@ static PVRSRV_ERROR RGXSendCommandRaw(PVRSRV_RGXDEV_INFO  *psDevInfo,
 	}
 
 	/* Acquire a slot in the CCB */
-	eError = RGXAcquireKernelCCBSlot(psDevInfo, psKCCBCtl, &ui32NewWriteOffset);
+	eError = RGXAcquireKernelCCBSlot(psDevInfo, &ui32NewWriteOffset);
 	if (eError != PVRSRV_OK)
 	{
 		goto _RGXSendCommandRaw_Exit;
@@ -3894,8 +3522,9 @@ static PVRSRV_ERROR RGXSendCommandRaw(PVRSRV_RGXDEV_INFO  *psDevInfo,
 	PVR_LOG_RETURN_IF_FALSE(ui32CmdMemCopySize !=0, "RGXGetCmdMemCopySize failed", PVRSRV_ERROR_INVALID_CCB_COMMAND);
 
 	/* Copy the command into the CCB */
-	OSCachedMemCopyWMB(&pui8KCCB[ui32OldWriteOffset * psKCCBCtl->ui32CmdSize],
+	OSCachedMemCopy(&pui8KCCB[ui32OldWriteOffset * sizeof(RGXFWIF_KCCB_CMD)],
 	                psKCCBCmd, ui32CmdMemCopySize);
+	RGXFwSharedMemCacheOpExec(&pui8KCCB[ui32OldWriteOffset * sizeof(RGXFWIF_KCCB_CMD)], ui32CmdMemCopySize, PVRSRV_CACHE_OP_FLUSH);
 
 	/* If non-NULL pui32CmdKCCBSlot passed-in, return the kCCB slot in which the command was enqueued */
 	if (pui32CmdKCCBSlot)
@@ -3906,6 +3535,8 @@ static PVRSRV_ERROR RGXSendCommandRaw(PVRSRV_RGXDEV_INFO  *psDevInfo,
 		 * doesn't get to see stale/false value in allotted slot */
 		OSWriteDeviceMem32WithWMB(&psDevInfo->pui32KernelCCBRtnSlots[ui32OldWriteOffset],
 		                          RGXFWIF_KCCB_RTN_SLOT_NO_RESPONSE);
+		RGXFwSharedMemCacheOpValue(psDevInfo->pui32KernelCCBRtnSlots[ui32OldWriteOffset],
+		                           FLUSH);
 #if defined(PDUMP)
 		PDUMPCOMMENTWITHFLAGS(psDeviceNode, uiPDumpFlags,
 							  "Reset kCCB slot number %u", ui32OldWriteOffset);
@@ -3918,9 +3549,16 @@ static PVRSRV_ERROR RGXSendCommandRaw(PVRSRV_RGXDEV_INFO  *psDevInfo,
 		         __func__, psDevInfo, ui32OldWriteOffset, RGXFWIF_KCCB_RTN_SLOT_NO_RESPONSE, psKCCBCmd->eCmdType));
 	}
 
+	/* Memory barrier before KCCB write offset update. */
+	OSWriteMemoryBarrier(NULL);
+
+
 	/* Move past the current command */
+	psKCCBCtlLocal->ui32WriteOffset = ui32NewWriteOffset;
 	psKCCBCtl->ui32WriteOffset = ui32NewWriteOffset;
+	/* Read-back of memory before Kick MTS */
 	OSWriteMemoryBarrier(&psKCCBCtl->ui32WriteOffset);
+	RGXFwSharedMemCacheOpValue(psKCCBCtl->ui32WriteOffset, FLUSH);
 
 #if defined(PDUMP)
 	if (bContCaptureOn)
@@ -3933,7 +3571,7 @@ static PVRSRV_ERROR RGXSendCommandRaw(PVRSRV_RGXDEV_INFO  *psDevInfo,
 					uiPDumpFlags, "Dump kCCB cmd woff = %d",
 					ui32OldWriteOffset);
 			DevmemPDumpLoadMem(psDevInfo->psKernelCCBMemDesc,
-					ui32OldWriteOffset * psKCCBCtl->ui32CmdSize,
+					ui32OldWriteOffset * sizeof(RGXFWIF_KCCB_CMD),
 					ui32CmdMemCopySize,
 					uiPDumpFlags);
 
@@ -3979,7 +3617,7 @@ static PVRSRV_ERROR RGXSendCommandRaw(PVRSRV_RGXDEV_INFO  *psDevInfo,
 
 #if defined(NO_HARDWARE)
 	/* keep the roff updated because fw isn't there to update it */
-	psKCCBCtl->ui32ReadOffset = psKCCBCtl->ui32WriteOffset;
+	psKCCBCtl->ui32ReadOffset = psKCCBCtlLocal->ui32WriteOffset;
 #endif
 
 _RGXSendCommandRaw_Exit:
@@ -4087,7 +3725,7 @@ PVRSRV_ERROR RGXSendCommandsFromDeferredList(PVRSRV_RGXDEV_INFO *psDevInfo, IMG_
 	dllist_replace_head(&psDevInfo->sKCCBDeferredCommandsListHead, &sCommandList);
 	OSSpinLockRelease(psDevInfo->hLockKCCBDeferredCommandsList, uiFlags);
 
-	LOOP_UNTIL_TIMEOUT(MAX_HW_TIME_US)
+	LOOP_UNTIL_TIMEOUT_US(MAX_HW_TIME_US)
 	{
 		if (dllist_is_empty(&sCommandList))
 		{
@@ -4122,15 +3760,14 @@ PVRSRV_ERROR RGXSendCommandsFromDeferredList(PVRSRV_RGXDEV_INFO *psDevInfo, IMG_
 			/* Don't overwrite eError because if RGXPollKernelCCBSlot returns OK and the
 			 * outer loop times-out, we'll still want to return KCCB_FULL to caller
 			 */
-			eErrPollForKCCBSlot = RGXPollKernelCCBSlot(psDevInfo->psKernelCCBCtlMemDesc,
-			                                           psDevInfo->psKernelCCBCtl);
+			eErrPollForKCCBSlot = RGXPollKernelCCBSlot(psDevInfo);
 			if (eErrPollForKCCBSlot == PVRSRV_ERROR_KERNEL_CCB_FULL)
 			{
 				eError = PVRSRV_ERROR_KERNEL_CCB_FULL;
 				goto cleanup_;
 			}
 		}
-	} END_LOOP_UNTIL_TIMEOUT();
+	} END_LOOP_UNTIL_TIMEOUT_US();
 
 cleanup_:
 	/* if the local list is not empty put it back to the deferred list head
@@ -4261,41 +3898,6 @@ void RGXScheduleProcessQueuesKM(PVRSRV_CMDCOMP_HANDLE hCmdCompHandle)
 	OSScheduleMISR(psDevInfo->hProcessQueuesMISR);
 }
 
-#if defined(SUPPORT_VALIDATION)
-PVRSRV_ERROR RGXScheduleRgxRegCommand(PVRSRV_RGXDEV_INFO *psDevInfo,
-									  IMG_UINT64 ui64RegVal,
-									  IMG_UINT64 ui64Size,
-									  IMG_UINT32 ui32Offset,
-									  IMG_BOOL bWriteOp)
-{
-	RGXFWIF_KCCB_CMD sRgxRegsCmd = {0};
-	IMG_UINT32 ui32kCCBCommandSlot;
-	PVRSRV_ERROR eError;
-
-	sRgxRegsCmd.eCmdType = RGXFWIF_KCCB_CMD_RGXREG;
-	sRgxRegsCmd.uCmdData.sFwRgxData.ui64RegVal = ui64RegVal;
-	sRgxRegsCmd.uCmdData.sFwRgxData.ui32RegWidth = ui64Size;
-	sRgxRegsCmd.uCmdData.sFwRgxData.ui32RegAddr = ui32Offset;
-	sRgxRegsCmd.uCmdData.sFwRgxData.bWriteOp = bWriteOp;
-
-	eError =  RGXScheduleCommandAndGetKCCBSlot(psDevInfo,
-											   RGXFWIF_DM_GP,
-											   &sRgxRegsCmd,
-											   PDUMP_FLAGS_CONTINUOUS,
-											   &ui32kCCBCommandSlot);
-	PVR_LOG_RETURN_IF_ERROR(eError, "RGXScheduleCommandAndGetKCCBSlot");
-
-	if (bWriteOp)
-	{
-		eError = RGXWaitForKCCBSlotUpdate(psDevInfo,
-										  ui32kCCBCommandSlot,
-		                                  PDUMP_FLAGS_CONTINUOUS);
-		PVR_LOG_RETURN_IF_ERROR(eError, "RGXWaitForKCCBSlotUpdate");
-	}
-
-	return eError;
-}
-#endif
 
 /*!
 *******************************************************************************
@@ -4310,7 +3912,7 @@ static void RGX_MISRHandler_ScheduleProcessQueues(void *pvData)
 	PVRSRV_DEVICE_NODE     *psDeviceNode = pvData;
 	PVRSRV_RGXDEV_INFO     *psDevInfo = psDeviceNode->pvDevice;
 	PVRSRV_ERROR           eError;
-	PVRSRV_DEV_POWER_STATE ePowerState;
+	PVRSRV_DEV_POWER_STATE ePowerState = PVRSRV_DEV_POWER_STATE_OFF;
 
 	eError = PVRSRVPowerLock(psDeviceNode);
 	if (eError != PVRSRV_OK)
@@ -4323,39 +3925,54 @@ static void RGX_MISRHandler_ScheduleProcessQueues(void *pvData)
 	/* Check whether it's worth waking up the GPU */
 	eError = PVRSRVGetDevicePowerState(psDeviceNode, &ePowerState);
 
-	if (!PVRSRV_VZ_MODE_IS(GUEST) &&
-		(eError == PVRSRV_OK) && (ePowerState == PVRSRV_DEV_POWER_STATE_OFF))
+	if (PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))
 	{
-		/* For now, guest drivers will always wake-up the GPU */
-		RGXFWIF_GPU_UTIL_FWCB  *psUtilFWCb = psDevInfo->psRGXFWIfGpuUtilFWCb;
-		IMG_BOOL               bGPUHasWorkWaiting;
-
-		bGPUHasWorkWaiting =
-		    (RGXFWIF_GPU_UTIL_GET_STATE(psUtilFWCb->ui64GpuLastWord) == RGXFWIF_GPU_UTIL_STATE_BLOCKED);
-
-		if (!bGPUHasWorkWaiting)
+		/* Guests are not permitted to change the device power state */
+		if ((eError != PVRSRV_OK) || (ePowerState == PVRSRV_DEV_POWER_STATE_OFF))
 		{
-			/* all queues are empty, don't wake up the GPU */
+			PVRSRVPowerUnlock(psDeviceNode);
+			return;
+		}
+	}
+	else
+	{
+		if ((eError == PVRSRV_OK) && (ePowerState == PVRSRV_DEV_POWER_STATE_OFF))
+		{
+			RGXFWIF_GPU_UTIL_FW    *psUtilFW = psDevInfo->psRGXFWIfGpuUtilFW;
+			IMG_BOOL               bGPUHasWorkWaiting;
+
+			/* Check whether it's worth waking up the GPU */
+			RGXFwSharedMemCacheOpValue(psUtilFW->ui64GpuLastWord, INVALIDATE);
+			bGPUHasWorkWaiting =
+			    (RGXFWIF_GPU_UTIL_GET_STATE(psUtilFW->ui64GpuLastWord) == RGXFWIF_GPU_UTIL_STATE_BLOCKED);
+
+			if (!bGPUHasWorkWaiting)
+			{
+				/* all queues are empty, don't wake up the GPU */
+				PVRSRVPowerUnlock(psDeviceNode);
+				return;
+			}
+		}
+
+		PDUMPPOWCMDSTART(psDeviceNode);
+		/* wake up the GPU */
+		eError = PVRSRVSetDevicePowerStateKM(psDeviceNode,
+											 PVRSRV_DEV_POWER_STATE_ON,
+											 PVRSRV_POWER_FLAGS_NONE);
+		PDUMPPOWCMDEND(psDeviceNode);
+
+		if (eError != PVRSRV_OK)
+		{
+			PVR_DPF((PVR_DBG_WARNING, "%s: failed to transition device to ON (%s)",
+					__func__, PVRSRVGetErrorString(eError)));
+
 			PVRSRVPowerUnlock(psDeviceNode);
 			return;
 		}
 	}
 
-	PDUMPPOWCMDSTART(psDeviceNode);
-	/* wake up the GPU */
-	eError = PVRSRVSetDevicePowerStateKM(psDeviceNode,
-										 PVRSRV_DEV_POWER_STATE_ON,
-										 PVRSRV_POWER_FLAGS_NONE);
-	PDUMPPOWCMDEND(psDeviceNode);
-
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_WARNING, "%s: failed to transition Rogue to ON (%s)",
-				__func__, PVRSRVGetErrorString(eError)));
-
-		PVRSRVPowerUnlock(psDeviceNode);
-		return;
-	}
+	/* Memory barrier before Kick MTS */
+	OSWriteMemoryBarrier(NULL);
 
 	/* uncounted kick to the FW */
 	HTBLOGK(HTB_SF_MAIN_KICK_UNCOUNTED);
@@ -4382,87 +3999,26 @@ PVRSRV_ERROR _RGXScheduleCommandAndGetKCCBSlot(PVRSRV_RGXDEV_INFO  *psDevInfo,
 	PVRSRV_ERROR eError;
 	IMG_UINT32 uiMMUSyncUpdate;
 
-	/* Don't send the command/power up request if the device is de-initialising.
-	 * The de-init thread could destroy the device whilst the power up
-	 * sequence below is accessing the HW registers.
-	 */
+	/* Don't send the command/power up request if device not available. */
 	if (unlikely((psDevInfo == NULL) ||
 	             (psDevInfo->psDeviceNode == NULL) ||
-	             (psDevInfo->psDeviceNode->eDevState == PVRSRV_DEVICE_STATE_DEINIT)))
+				 (psDevInfo->psDeviceNode->eDevState == PVRSRV_DEVICE_STATE_PCI_ERROR)))
 	{
 		return PVRSRV_ERROR_INVALID_DEVICE;
 	}
 
-#if defined(SUPPORT_VALIDATION)
-	/* For validation, force the core to different dust count states with each kick */
-	if ((eKCCBType == RGXFWIF_DM_GEOM) || (eKCCBType == RGXFWIF_DM_CDM))
+	/* Don't send the command/power up request if device in deinit phase.
+	 * The de-init thread could destroy the device whilst the power up
+	 * sequence below is accessing the HW registers.
+	 * Not yet safe to free resources. Caller should retry later.
+	 */
+	if (psDevInfo->psDeviceNode->eDevState == PVRSRV_DEVICE_STATE_DEINIT ||
+	    psDevInfo->psDeviceNode->eDevState == PVRSRV_DEVICE_STATE_DESTRUCTING)
 	{
-		if (psDevInfo->ui32DeviceFlags & RGXKM_DEVICE_STATE_GPU_UNITS_POWER_CHANGE_EN)
-		{
-			IMG_UINT32 ui32NumDusts = RGXGetNextDustCount(&psDevInfo->sDustReqState, psDevInfo->sDevFeatureCfg.ui32MAXDustCount);
-			PVRSRVDeviceGPUUnitsPowerChange(psDevInfo->psDeviceNode, ui32NumDusts);
-		}
+		return PVRSRV_ERROR_RETRY;
 	}
 
-	if (psDevInfo->ui32ECCRAMErrInjModule != RGXKM_ECC_ERR_INJ_DISABLE)
-	{
-		if (psDevInfo->ui32ECCRAMErrInjInterval > 0U)
-		{
-			--psDevInfo->ui32ECCRAMErrInjInterval;
-		}
-		else
-		{
-			IMG_UINT64 ui64ECCRegVal = 0U;
 
-			psDevInfo->ui32ECCRAMErrInjInterval = RGXKM_ECC_ERR_INJ_INTERVAL;
-
-			if (psDevInfo->ui32ECCRAMErrInjModule == RGXKM_ECC_ERR_INJ_SLC)
-			{
-				PVR_LOG(("ECC RAM Error Inject SLC"));
-				ui64ECCRegVal = RGX_CR_ECC_RAM_ERR_INJ_SLC_SIDEKICK_EN;
-			}
-			else if (psDevInfo->ui32ECCRAMErrInjModule == RGXKM_ECC_ERR_INJ_USC)
-			{
-				PVR_LOG(("ECC RAM Error Inject USC"));
-				ui64ECCRegVal = RGX_CR_ECC_RAM_ERR_INJ_USC_EN;
-			}
-			else if (psDevInfo->ui32ECCRAMErrInjModule == RGXKM_ECC_ERR_INJ_TPU)
-			{
-#if defined(RGX_FEATURE_MAX_TPU_PER_SPU)
-				PVR_LOG(("ECC RAM Error Inject Swift TPU"));
-				ui64ECCRegVal = RGX_CR_ECC_RAM_ERR_INJ_SWIFT_EN;
-#else
-				PVR_LOG(("ECC RAM Error Inject TPU MCU L0"));
-				ui64ECCRegVal = RGX_CR_ECC_RAM_ERR_INJ_TPU_MCU_L0_EN;
-#endif
-			}
-			else if (psDevInfo->ui32ECCRAMErrInjModule == RGXKM_ECC_ERR_INJ_RASCAL)
-			{
-#if defined(RGX_CR_ECC_RAM_ERR_INJ_RASCAL_EN)
-				PVR_LOG(("ECC RAM Error Inject RASCAL"));
-				ui64ECCRegVal = RGX_CR_ECC_RAM_ERR_INJ_RASCAL_EN;
-#else
-				PVR_LOG(("ECC RAM Error Inject USC"));
-				ui64ECCRegVal = RGX_CR_ECC_RAM_ERR_INJ_USC_EN;
-#endif
-			}
-			else if (psDevInfo->ui32ECCRAMErrInjModule == RGXKM_ECC_ERR_INJ_MARS)
-			{
-				PVR_LOG(("ECC RAM Error Inject MARS"));
-				ui64ECCRegVal = RGX_CR_ECC_RAM_ERR_INJ_MARS_EN;
-			}
-			else
-			{
-			}
-
-			OSWriteMemoryBarrier(NULL);
-			OSWriteHWReg64(psDevInfo->pvRegsBaseKM, RGX_CR_ECC_RAM_ERR_INJ, ui64ECCRegVal);
-			PDUMPCOMMENT(psDevInfo->psDeviceNode, "Write reg ECC_RAM_ERR_INJ");
-			PDUMPREG64(psDevInfo->psDeviceNode, RGX_PDUMPREG_NAME, RGX_CR_ECC_RAM_ERR_INJ, ui64ECCRegVal, PDUMP_FLAGS_CONTINUOUS);
-			OSWriteMemoryBarrier(NULL);
-		}
-	}
-#endif
 
 	if (!bCallerHasPwrLock)
 	{
@@ -4472,22 +4028,24 @@ PVRSRV_ERROR _RGXScheduleCommandAndGetKCCBSlot(PVRSRV_RGXDEV_INFO  *psDevInfo,
 		if (unlikely(eError != PVRSRV_OK))
 		{
 			PVR_DPF((PVR_DBG_WARNING, "%s: failed to acquire powerlock (%s)",
-				__func__, PVRSRVGetErrorString(eError)));
+			         __func__, PVRSRVGetErrorString(eError)));
 
 			/* If system is found powered OFF, Retry scheduling the command */
 			if (likely(eError == PVRSRV_ERROR_SYSTEM_STATE_POWERED_OFF))
 			{
 				eError = PVRSRV_ERROR_RETRY;
 			}
+
 			goto RGXScheduleCommand_exit;
 		}
 	}
 
-	if (unlikely(psDevInfo->psDeviceNode->eDevState == PVRSRV_DEVICE_STATE_DEINIT))
+	if (unlikely(psDevInfo->psDeviceNode->eDevState == PVRSRV_DEVICE_STATE_DEINIT ||
+	             psDevInfo->psDeviceNode->eDevState == PVRSRV_DEVICE_STATE_DESTRUCTING))
 	{
 		/* If we have the power lock the device is valid but the deinit
 		 * thread could be waiting for the lock. */
-		eError = PVRSRV_ERROR_INVALID_DEVICE;
+		eError = PVRSRV_ERROR_RETRY;
 		goto _PVRSRVInvalidDeviceError_Exit;
 	}
 
@@ -4526,19 +4084,32 @@ RGXScheduleCommand_exit:
 void RGXCheckFirmwareCCB(PVRSRV_RGXDEV_INFO *psDevInfo)
 {
 	RGXFWIF_CCB_CTL *psFWCCBCtl = psDevInfo->psFirmwareCCBCtl;
+	RGXFWIF_CCB_CTL *psFWCCBCtlLocal = psDevInfo->psFirmwareCCBCtlLocal;
 	IMG_UINT8 *psFWCCB = psDevInfo->psFirmwareCCB;
+	PVRSRV_ERROR eError;
 
 #if defined(RGX_NUM_DRIVERS_SUPPORTED) && (RGX_NUM_DRIVERS_SUPPORTED > 1)
-	PVR_LOG_RETURN_VOID_IF_FALSE(PVRSRV_VZ_MODE_IS(NATIVE) ||
+	KM_CONNECTION_CACHEOP(Fw, INVALIDATE);
+	KM_CONNECTION_CACHEOP(Os, INVALIDATE);
+	PVR_LOG_RETURN_VOID_IF_FALSE(PVRSRV_VZ_MODE_IS(NATIVE, DEVINFO, psDevInfo) ||
 								 (KM_FW_CONNECTION_IS(ACTIVE, psDevInfo) &&
-								  KM_OS_CONNECTION_IS(ACTIVE, psDevInfo)),
+								  (KM_OS_CONNECTION_IS(ACTIVE, psDevInfo) || KM_OS_CONNECTION_IS(READY, psDevInfo))),
 								 "FW-KM connection is down");
 #endif
 
-	while (psFWCCBCtl->ui32ReadOffset != psFWCCBCtl->ui32WriteOffset)
+	eError = RGXUpdateLocalFWCCBWoff(psDevInfo);
+	if (eError != PVRSRV_OK)
+	{
+		PVR_LOG_ERROR(eError, "RGXUpdateLocalFWCCBWoff");
+		return;
+	}
+
+	while (psFWCCBCtlLocal->ui32ReadOffset != psFWCCBCtlLocal->ui32WriteOffset)
 	{
 		/* Point to the next command */
-		const RGXFWIF_FWCCB_CMD *psFwCCBCmd = ((RGXFWIF_FWCCB_CMD *)psFWCCB) + psFWCCBCtl->ui32ReadOffset;
+		const RGXFWIF_FWCCB_CMD *psFwCCBCmd = ((RGXFWIF_FWCCB_CMD *)psFWCCB) + psFWCCBCtlLocal->ui32ReadOffset;
+		RGXFwSharedMemCacheOpPtr(psFwCCBCmd, INVALIDATE);
+
 
 		HTBLOGK(HTB_SF_MAIN_FWCCB_CMD, psFwCCBCmd->eCmdType);
 		switch (psFwCCBCmd->eCmdType)
@@ -4583,7 +4154,7 @@ void RGXCheckFirmwareCCB(PVRSRV_RGXDEV_INFO *psDevInfo)
 					PDUMP_PANIC(psDevInfo->psDeviceNode, FREELISTS_RECONSTRUCTION, "Request to reconstruct free lists");
 				}
 
-				if (PVRSRV_VZ_MODE_IS(GUEST))
+				if (PVRSRV_VZ_MODE_IS(GUEST, DEVINFO, psDevInfo))
 				{
 					PVR_DPF((PVR_DBG_MESSAGE, "%s: Freelist reconstruction request (%d) for %d freelists",
 							__func__,
@@ -4626,7 +4197,7 @@ void RGXCheckFirmwareCCB(PVRSRV_RGXDEV_INFO *psDevInfo)
 						sErrorData.eResetReason = RGX_CONTEXT_RESET_REASON_FW_PAGEFAULT;
 						sErrorData.uErrData.sFwPFErrData.sFWFaultAddr.uiAddr = psCmdFwPagefault->sFWFaultAddr.uiAddr;
 
-						psDevConfig->pfnSysDevErrorNotify(psDevConfig,
+						psDevConfig->pfnSysDevErrorNotify(psDevConfig->hSysData,
 														  &sErrorData);
 					}
 				}
@@ -4635,57 +4206,13 @@ void RGXCheckFirmwareCCB(PVRSRV_RGXDEV_INFO *psDevInfo)
 
 			case RGXFWIF_FWCCB_CMD_CONTEXT_RESET_NOTIFICATION:
 			{
-				DLLIST_NODE *psNode, *psNext;
 				const RGXFWIF_FWCCB_CMD_CONTEXT_RESET_DATA *psCmdContextResetNotification =
 						&psFwCCBCmd->uCmdData.sCmdContextResetNotification;
-				RGX_SERVER_COMMON_CONTEXT *psServerCommonContext = NULL;
 				IMG_UINT32 ui32ErrorPid = 0;
 
-				OSWRLockAcquireRead(psDevInfo->hCommonCtxtListLock);
-				dllist_foreach_node(&psDevInfo->sCommonCtxtListHead, psNode, psNext)
-				{
-					RGX_SERVER_COMMON_CONTEXT *psThisContext =
-						IMG_CONTAINER_OF(psNode, RGX_SERVER_COMMON_CONTEXT, sListNode);
-
-					/* If the notification applies to all contexts update reset info
-					 * for all contexts, otherwise only do so for the appropriate ID.
-					 */
-					if (psCmdContextResetNotification->ui32Flags & RGXFWIF_FWCCB_CMD_CONTEXT_RESET_FLAG_ALL_CTXS)
-					{
-						/* Notification applies to all contexts */
-						psThisContext->eLastResetReason    = psCmdContextResetNotification->eResetReason;
-						psThisContext->ui32LastResetJobRef = psCmdContextResetNotification->ui32ResetJobRef;
-					}
-					else
-					{
-						/* Notification applies to one context only */
-						if (psThisContext->ui32ContextID == psCmdContextResetNotification->ui32ServerCommonContextID)
-						{
-							psServerCommonContext = psThisContext;
-							psServerCommonContext->eLastResetReason    = psCmdContextResetNotification->eResetReason;
-							psServerCommonContext->ui32LastResetJobRef = psCmdContextResetNotification->ui32ResetJobRef;
-							ui32ErrorPid = RGXGetPIDFromServerMMUContext(psServerCommonContext->psServerMMUContext);
-							break;
-						}
-					}
-				}
-
-				if (psCmdContextResetNotification->ui32Flags & RGXFWIF_FWCCB_CMD_CONTEXT_RESET_FLAG_ALL_CTXS)
-				{
-					PVR_DPF((PVR_DBG_MESSAGE, "%s: All contexts reset (Reason=%d, JobRef=0x%08x)",
-							__func__,
-							(IMG_UINT32)(psCmdContextResetNotification->eResetReason),
-							psCmdContextResetNotification->ui32ResetJobRef));
-				}
-				else
-				{
-					PVR_DPF((PVR_DBG_MESSAGE, "%s: Context 0x%p reset (ID=0x%08x, Reason=%d, JobRef=0x%08x)",
-							__func__,
-							psServerCommonContext,
-							psCmdContextResetNotification->ui32ServerCommonContextID,
-							(IMG_UINT32)(psCmdContextResetNotification->eResetReason),
-							psCmdContextResetNotification->ui32ResetJobRef));
-				}
+				FWCommonContextListSetLastResetReason(psDevInfo,
+				                                      &ui32ErrorPid,
+				                                      psCmdContextResetNotification);
 
 				/* Increment error counter (if appropriate) */
 				if (psCmdContextResetNotification->eResetReason == RGX_CONTEXT_RESET_REASON_WGP_CHECKSUM)
@@ -4710,7 +4237,6 @@ void RGXCheckFirmwareCCB(PVRSRV_RGXDEV_INFO *psDevInfo)
 						psDevInfo->sErrorCounts.ui32TRPErrorCount++;
 					}
 				}
-				OSWRLockReleaseRead(psDevInfo->hCommonCtxtListLock);
 
 				/* Notify system layer */
 				{
@@ -4740,7 +4266,7 @@ void RGXCheckFirmwareCCB(PVRSRV_RGXDEV_INFO *psDevInfo)
 							}
 						}
 
-						psDevConfig->pfnSysDevErrorNotify(psDevConfig,
+						psDevConfig->pfnSysDevErrorNotify(psDevConfig->hSysData,
 						                                  &sErrorData);
 					}
 				}
@@ -4779,48 +4305,56 @@ void RGXCheckFirmwareCCB(PVRSRV_RGXDEV_INFO *psDevInfo)
 				{
 					case RGXFWIF_FWCCB_CMD_UPDATE_NUM_PARTIAL_RENDERS:
 					{
-						PVRSRVStatsUpdateRenderContextStats(psDevInfo->psDeviceNode,i32AdjustmentValue,0,0,0,0,0,pidTmp);
+						PVRSRVStatsUpdateRenderContextStats(psDevInfo->psDeviceNode,i32AdjustmentValue,0,0,0,0,0,0,pidTmp);
 						break;
 					}
 					case RGXFWIF_FWCCB_CMD_UPDATE_NUM_OUT_OF_MEMORY:
 					{
-						PVRSRVStatsUpdateRenderContextStats(psDevInfo->psDeviceNode,0,i32AdjustmentValue,0,0,0,0,pidTmp);
+						PVRSRVStatsUpdateRenderContextStats(psDevInfo->psDeviceNode,0,i32AdjustmentValue,0,0,0,0,0,pidTmp);
 						break;
 					}
 					case RGXFWIF_FWCCB_CMD_UPDATE_NUM_TA_STORES:
 					{
-						PVRSRVStatsUpdateRenderContextStats(psDevInfo->psDeviceNode,0,0,i32AdjustmentValue,0,0,0,pidTmp);
+						PVRSRVStatsUpdateRenderContextStats(psDevInfo->psDeviceNode,0,0,i32AdjustmentValue,0,0,0,0,pidTmp);
 						break;
 					}
 					case RGXFWIF_FWCCB_CMD_UPDATE_NUM_3D_STORES:
 					{
-						PVRSRVStatsUpdateRenderContextStats(psDevInfo->psDeviceNode,0,0,0,i32AdjustmentValue,0,0,pidTmp);
+						PVRSRVStatsUpdateRenderContextStats(psDevInfo->psDeviceNode,0,0,0,i32AdjustmentValue,0,0,0,pidTmp);
 						break;
 					}
 					case RGXFWIF_FWCCB_CMD_UPDATE_NUM_CDM_STORES:
 					{
-						PVRSRVStatsUpdateRenderContextStats(psDevInfo->psDeviceNode,0,0,0,0,i32AdjustmentValue,0,pidTmp);
+						PVRSRVStatsUpdateRenderContextStats(psDevInfo->psDeviceNode,0,0,0,0,i32AdjustmentValue,0,0,pidTmp);
 						break;
 					}
 					case RGXFWIF_FWCCB_CMD_UPDATE_NUM_TDM_STORES:
 					{
-						PVRSRVStatsUpdateRenderContextStats(psDevInfo->psDeviceNode,0,0,0,0,0,i32AdjustmentValue,pidTmp);
+						PVRSRVStatsUpdateRenderContextStats(psDevInfo->psDeviceNode,0,0,0,0,0,i32AdjustmentValue,0,pidTmp);
 						break;
 					}
+#if defined(RGX_FEATURE_RAY_TRACING_ARCH_MAX_VALUE_IDX)
+					case RGXFWIF_FWCCB_CMD_UPDATE_NUM_RAY_STORES:
+					{
+						PVRSRVStatsUpdateRenderContextStats(psDevInfo->psDeviceNode,0,0,0,0,0,0,i32AdjustmentValue,pidTmp);
+						break;
+					}
+#endif
 				}
 #endif
 				break;
 			}
-#if defined(SUPPORT_PDVFS)
+#if defined(SUPPORT_FW_CORE_CLK_RATE_CHANGE_NOTIFY)
 			case RGXFWIF_FWCCB_CMD_CORE_CLK_RATE_CHANGE:
 			{
-				PDVFS_PROCESS_CORE_CLK_RATE_CHANGE(psDevInfo,
+				RGX_PROCESS_CORE_CLK_RATE_CHANGE(psDevInfo,
 											  psFwCCBCmd->uCmdData.sCmdCoreClkRateChange.ui32CoreClkRate);
 				break;
 			}
 #endif
 			case RGXFWIF_FWCCB_CMD_REQUEST_GPU_RESTART:
 			{
+				RGXFwSharedMemCacheOpPtr(psDevInfo->psRGXFWIfFwSysData, INVALIDATE);
 				if (psDevInfo->psRGXFWIfFwSysData != NULL  &&
 				    psDevInfo->psRGXFWIfFwSysData->ePowState != RGXFWIF_POW_OFF)
 				{
@@ -4835,6 +4369,8 @@ void RGXCheckFirmwareCCB(PVRSRV_RGXDEV_INFO *psDevInfo)
 						/* Clear the FW faulted flags... */
 						psDevInfo->psRGXFWIfFwSysData->ui32HWRStateFlags &= ~(RGXFWIF_HWR_FW_FAULT|RGXFWIF_HWR_RESTART_REQUESTED);
 						OSWriteMemoryBarrier(&psDevInfo->psRGXFWIfFwSysData->ui32HWRStateFlags);
+						RGXFwSharedMemCacheOpValue(psDevInfo->psRGXFWIfFwSysData->ui32HWRStateFlags,
+						                           FLUSH);
 
 						/* Power back up again... */
 						eError = PVRSRVSetDeviceSystemPowerState(psDevInfo->psDeviceNode,
@@ -4844,7 +4380,7 @@ void RGXCheckFirmwareCCB(PVRSRV_RGXDEV_INFO *psDevInfo)
 						/* Send a dummy KCCB command to ensure the FW wakes up and checks the queues... */
 						if (eError == PVRSRV_OK)
 						{
-							LOOP_UNTIL_TIMEOUT(MAX_HW_TIME_US)
+							LOOP_UNTIL_TIMEOUT_US(MAX_HW_TIME_US)
 							{
 								eError = RGXFWHealthCheckCmd(psDevInfo);
 								if (eError != PVRSRV_ERROR_RETRY)
@@ -4852,7 +4388,7 @@ void RGXCheckFirmwareCCB(PVRSRV_RGXDEV_INFO *psDevInfo)
 									break;
 								}
 								OSWaitus(MAX_HW_TIME_US/WAIT_TRY_COUNT);
-							} END_LOOP_UNTIL_TIMEOUT();
+							} END_LOOP_UNTIL_TIMEOUT_US();
 						}
 					}
 
@@ -4871,7 +4407,7 @@ void RGXCheckFirmwareCCB(PVRSRV_RGXDEV_INFO *psDevInfo)
 							PVRSRV_ROBUSTNESS_NOTIFY_DATA sErrorData = {0};
 
 							sErrorData.eResetReason = RGX_CONTEXT_RESET_REASON_FW_EXEC_ERR;
-							psDevConfig->pfnSysDevErrorNotify(psDevConfig,
+							psDevConfig->pfnSysDevErrorNotify(psDevConfig->hSysData,
 							                                  &sErrorData);
 						}
 					}
@@ -4884,36 +4420,6 @@ void RGXCheckFirmwareCCB(PVRSRV_RGXDEV_INFO *psDevInfo)
 				}
 				break;
 			}
-#if defined(SUPPORT_VALIDATION)
-		case RGXFWIF_FWCCB_CMD_REG_READ:
-		{
-			psDevInfo->sFwRegs.ui64RegVal = psFwCCBCmd->uCmdData.sCmdRgxRegReadData.ui64RegValue;
-			complete(&psDevInfo->sFwRegs.sRegComp);
-			break;
-		}
-#if defined(SUPPORT_SOC_TIMER)
-			case RGXFWIF_FWCCB_CMD_SAMPLE_TIMERS:
-			{
-				if (psDevInfo->psRGXFWIfFwSysData->ui32ConfigFlags & RGXFWIF_INICFG_VALIDATE_SOCUSC_TIMER)
-				{
-					PVRSRV_ERROR eSOCtimerErr = RGXValidateSOCUSCTimer(psDevInfo,
-											      PDUMP_NONE,
-											      psFwCCBCmd->uCmdData.sCmdTimers.ui64timerGray,
-											      psFwCCBCmd->uCmdData.sCmdTimers.ui64timerBinary,
-											      psFwCCBCmd->uCmdData.sCmdTimers.aui64uscTimers);
-					if (PVRSRV_OK == eSOCtimerErr)
-					{
-						PVR_DPF((PVR_DBG_WARNING, "SoC or USC Timers have increased over time"));
-					}
-					else
-					{
-						PVR_DPF((PVR_DBG_WARNING, "SoC or USC Timers have NOT increased over time"));
-					}
-				}
-				break;
-			}
-#endif
-#endif
 			default:
 			{
 				/* unknown command */
@@ -4925,7 +4431,20 @@ void RGXCheckFirmwareCCB(PVRSRV_RGXDEV_INFO *psDevInfo)
 		}
 
 		/* Update read offset */
-		psFWCCBCtl->ui32ReadOffset = (psFWCCBCtl->ui32ReadOffset + 1) & psFWCCBCtl->ui32WrapMask;
+		psFWCCBCtlLocal->ui32ReadOffset = (psFWCCBCtlLocal->ui32ReadOffset + 1) & psFWCCBCtlLocal->ui32WrapMask;
+		OSMemoryBarrier(NULL);
+		psFWCCBCtl->ui32ReadOffset = psFWCCBCtlLocal->ui32ReadOffset;
+		OSWriteMemoryBarrier(NULL);
+
+		if (psFWCCBCtlLocal->ui32ReadOffset == psFWCCBCtlLocal->ui32WriteOffset)
+		{
+			eError = RGXUpdateLocalFWCCBWoff(psDevInfo);
+			if (eError != PVRSRV_OK)
+			{
+				PVR_LOG_ERROR(eError, "RGXUpdateLocalFWCCBWoff");
+				return;
+			}
+		}
 	}
 }
 
@@ -4951,6 +4470,7 @@ PVRSRV_ERROR PVRSRVRGXFrameworkCopyCommand(PVRSRV_DEVICE_NODE *psDeviceNode,
 	}
 
 	OSDeviceMemCopy(psRFReg, pbyGPUFRegisterList, ui32FrameworkRegisterSize);
+	RGXFwSharedMemCacheOpPtr(psRFReg, FLUSH);
 
 	/* Release the CPU mapping */
 	DevmemReleaseCpuVirtAddr(psFWFrameworkMemDesc);
@@ -4982,7 +4502,7 @@ PVRSRV_ERROR PVRSRVRGXFrameworkCreateKM(PVRSRV_DEVICE_NODE	*psDeviceNode,
 		Allocate device memory for the firmware GPU framework state.
 		Sufficient info to kick one or more DMs should be contained in this buffer
 	 */
-	PDUMPCOMMENT(psDeviceNode, "Allocate Rogue firmware framework state");
+	PDUMPCOMMENT(psDeviceNode, "Allocate firmware framework state");
 
 	eError = DevmemFwAllocate(psDevInfo,
 			ui32FrameworkCommandSize,
@@ -5009,11 +4529,14 @@ PVRSRV_ERROR RGXPollForGPCommandCompletion(PVRSRV_DEVICE_NODE  *psDevNode,
 	PVRSRV_ERROR eError = PVRSRV_OK;
 	IMG_UINT32 ui32CurrentQueueLength, ui32MaxRetries;
 	PVRSRV_RGXDEV_INFO	*psDevInfo = psDevNode->pvDevice;
-	const RGXFWIF_CCB_CTL *psKCCBCtl = psDevInfo->psKernelCCBCtl;
+	RGXFWIF_CCB_CTL *psKCCBCtlLocal = psDevInfo->psKernelCCBCtlLocal;
 
-	ui32CurrentQueueLength = (psKCCBCtl->ui32WrapMask+1 +
-					psKCCBCtl->ui32WriteOffset -
-					psKCCBCtl->ui32ReadOffset) & psKCCBCtl->ui32WrapMask;
+	eError = RGXUpdateLocalKCCBRoff(psDevInfo);
+	PVR_LOG_RETURN_IF_ERROR(eError, "RGXUpdateLocalKCCBRoff");
+
+	ui32CurrentQueueLength = (psKCCBCtlLocal->ui32WrapMask+1 +
+					psKCCBCtlLocal->ui32WriteOffset -
+					psKCCBCtlLocal->ui32ReadOffset) & psKCCBCtlLocal->ui32WrapMask;
 	ui32CurrentQueueLength += psDevInfo->ui32KCCBDeferredCommandsCount;
 
 	for (ui32MaxRetries = ui32CurrentQueueLength + 1;
@@ -5026,7 +4549,7 @@ PVRSRV_ERROR RGXPollForGPCommandCompletion(PVRSRV_DEVICE_NODE  *psDevNode,
 		 * does not generate an error message. In this case, the PollForValueKM is expected to
 		 * timeout as there is work ongoing on the GPU which may take longer than the timeout period.
 		 */
-		eError = PVRSRVPollForValueKM(psDevNode, pui32LinMemAddr, ui32Value, ui32Mask, POLL_FLAG_NONE);
+		eError = PVRSRVPollForValueKM(psDevNode, pui32LinMemAddr, ui32Value, ui32Mask, POLL_FLAG_NONE, NULL);
 		if (eError != PVRSRV_ERROR_TIMEOUT)
 		{
 			break;
@@ -5058,13 +4581,15 @@ PVRSRV_ERROR RGXStateFlagCtrl(PVRSRV_RGXDEV_INFO *psDevInfo,
 	IMG_UINT32 ui32kCCBCommandSlot;
 	IMG_BOOL bWaitForFwUpdate = IMG_FALSE;
 
-	PVRSRV_VZ_RET_IF_MODE(GUEST, PVRSRV_ERROR_NOT_SUPPORTED);
-
 	if (!psDevInfo)
 	{
 		return PVRSRV_ERROR_INVALID_PARAMS;
 	}
 	psDeviceNode = psDevInfo->psDeviceNode;
+
+	PVRSRV_VZ_RET_IF_MODE(GUEST, DEVNODE, psDeviceNode, PVRSRV_ERROR_NOT_SUPPORTED);
+
+	RGXFwSharedMemCacheOpPtr(psDevInfo->psRGXFWIfFwSysData, INVALIDATE);
 	psFwSysData = psDevInfo->psRGXFWIfFwSysData;
 
 	if (NULL == psFwSysData)
@@ -5087,6 +4612,7 @@ PVRSRV_ERROR RGXStateFlagCtrl(PVRSRV_RGXDEV_INFO *psDevInfo,
 		psFwSysData->ui32ConfigFlags &= ~ui32Config;
 	}
 	OSWriteMemoryBarrier(&psFwSysData->ui32ConfigFlags);
+	RGXFwSharedMemCacheOpValue(psFwSysData->ui32ConfigFlags, FLUSH);
 
 	/* return current/new value to caller */
 	if (pui32ConfigState)
@@ -5140,6 +4666,14 @@ PVRSRV_ERROR RGXScheduleCleanupCommand(PVRSRV_RGXDEV_INFO	*psDevInfo,
 {
 	PVRSRV_ERROR eError;
 	IMG_UINT32 ui32kCCBCommandSlot;
+#if defined(PVRSRV_FORCE_UNLOAD_IF_BAD_STATE)
+	PVRSRV_DEVICE_HEALTH_STATUS eHealthStatus = OSAtomicRead(&psDevInfo->psDeviceNode->eHealthStatus);
+
+	PVR_LOG_RETURN_IF_FALSE((eHealthStatus != PVRSRV_DEVICE_HEALTH_STATUS_DEAD) &&
+							(eHealthStatus != PVRSRV_DEVICE_HEALTH_STATUS_FAULT),
+							"Cleanup aborted: Device in bad state", PVRSRV_OK);
+#endif
+
 
 	/* Clean-up commands sent during frame capture intervals must be dumped even when not in capture range... */
 	ui32PDumpFlags |= PDUMP_FLAGS_INTERVAL;
@@ -5159,8 +4693,7 @@ PVRSRV_ERROR RGXScheduleCleanupCommand(PVRSRV_RGXDEV_INFO	*psDevInfo,
 	if (eError != PVRSRV_OK)
 	{
 		/* If caller may retry, fail with no error message */
-		if ((eError != PVRSRV_ERROR_RETRY) &&
-		    (eError != PVRSRV_ERROR_KERNEL_CCB_FULL))
+		if (!PVRSRVIsRetryError(eError))
 		{
 			PVR_DPF((PVR_DBG_ERROR ,"RGXScheduleCommandAndGetKCCBSlot() failed (%s) in %s()",
 			         PVRSRVGETERRORSTRING(eError), __func__));
@@ -5225,6 +4758,9 @@ PVRSRV_ERROR RGXScheduleCleanupCommand(PVRSRV_RGXDEV_INFO	*psDevInfo,
 		If the command has was run but a resource was busy, then the request
 		will need to be retried.
 	*/
+	RGXFwSharedMemCacheOpValue(psDevInfo->pui32KernelCCBRtnSlots[ui32kCCBCommandSlot],
+	                           INVALIDATE);
+
 	if (unlikely(psDevInfo->pui32KernelCCBRtnSlots[ui32kCCBCommandSlot] & RGXFWIF_KCCB_RTN_SLOT_CLEANUP_BUSY))
 	{
 		if (psDevInfo->pui32KernelCCBRtnSlots[ui32kCCBCommandSlot] & RGXFWIF_KCCB_RTN_SLOT_POLL_FAILURE)
@@ -5260,12 +4796,14 @@ PVRSRV_ERROR RGXFWRequestCommonContextCleanUp(PVRSRV_DEVICE_NODE *psDeviceNode,
 
 	/* Force retry if this context's CCB is currently being dumped
 	 * as part of the stalled CCB debug */
-	if (psDevInfo->pvEarliestStalledClientCCB == (void*)psServerCommonContext->psClientCCB)
+	if (psDevInfo->pvEarliestStalledClientCCB == (void*)FWCommonContextGetClientCCB(psServerCommonContext))
 	{
 		PVR_DPF((PVR_DBG_WARNING,
-		         "%s: Forcing retry as psDevInfo->pvEarliestStalledClientCCB = psServerCommonContext->psClientCCB <%p>",
+		         "%s: [%u/%d]: Forcing retry as psDevInfo->pvEarliestStalledClientCCB = psCtxClientCCB <%p>",
 		         __func__,
-		         (void*)psServerCommonContext->psClientCCB));
+		         psDeviceNode->sDevId.ui32InternalID,
+		         psDeviceNode->sDevId.i32KernelDeviceID,
+		         psDevInfo->pvEarliestStalledClientCCB));
 		return PVRSRV_ERROR_RETRY;
 	}
 
@@ -5288,7 +4826,7 @@ PVRSRV_ERROR RGXFWRequestCommonContextCleanUp(PVRSRV_DEVICE_NODE *psDeviceNode,
 									   RGXFWIF_CLEANUP_FWCOMMONCONTEXT,
 									   ui32PDumpFlags);
 
-	if ((eError != PVRSRV_OK) && (eError != PVRSRV_ERROR_RETRY))
+	if ((eError != PVRSRV_OK) && !PVRSRVIsRetryError(eError))
 	{
 		PVR_DPF((PVR_DBG_ERROR,
 		         "%s: Failed to schedule a memory context cleanup with error (%u)",
@@ -5321,8 +4859,7 @@ PVRSRV_ERROR RGXFWRequestHWRTDataCleanUp(PVRSRV_DEVICE_NODE *psDeviceNode,
 	if (eError != PVRSRV_OK)
 	{
 		/* If caller may retry, fail with no error message */
-		if ((eError != PVRSRV_ERROR_RETRY) &&
-		    (eError != PVRSRV_ERROR_KERNEL_CCB_FULL))
+		if (!PVRSRVIsRetryError(eError))
 		{
 			PVR_DPF((PVR_DBG_ERROR,
 			         "%s: Failed to schedule a HWRTData cleanup with error (%u)",
@@ -5357,8 +4894,7 @@ PVRSRV_ERROR RGXFWRequestFreeListCleanUp(PVRSRV_RGXDEV_INFO *psDevInfo,
 	if (eError != PVRSRV_OK)
 	{
 		/* If caller may retry, fail with no error message */
-		if ((eError != PVRSRV_ERROR_RETRY) &&
-		    (eError != PVRSRV_ERROR_KERNEL_CCB_FULL))
+		if (!PVRSRVIsRetryError(eError))
 		{
 			PVR_DPF((PVR_DBG_ERROR,
 			         "%s: Failed to schedule a memory context cleanup with error (%u)",
@@ -5390,7 +4926,7 @@ PVRSRV_ERROR RGXFWRequestZSBufferCleanUp(PVRSRV_RGXDEV_INFO *psDevInfo,
 									   RGXFWIF_CLEANUP_ZSBUFFER,
 									   PDUMP_FLAGS_NONE);
 
-	if ((eError != PVRSRV_OK) && (eError != PVRSRV_ERROR_RETRY))
+	if ((eError != PVRSRV_OK) && !PVRSRVIsRetryError(eError))
 	{
 		PVR_DPF((PVR_DBG_ERROR,
 		         "%s: Failed to schedule a memory context cleanup with error (%u)",
@@ -5403,10 +4939,11 @@ PVRSRV_ERROR RGXFWRequestZSBufferCleanUp(PVRSRV_RGXDEV_INFO *psDevInfo,
 PVRSRV_ERROR RGXFWSetHCSDeadline(PVRSRV_RGXDEV_INFO *psDevInfo,
 								IMG_UINT32 ui32HCSDeadlineMs)
 {
-	PVRSRV_VZ_RET_IF_MODE(GUEST, PVRSRV_ERROR_NOT_SUPPORTED);
+	PVRSRV_VZ_RET_IF_MODE(GUEST, DEVINFO, psDevInfo, PVRSRV_ERROR_NOT_SUPPORTED);
 
 	psDevInfo->psRGXFWIfRuntimeCfg->ui32HCSDeadlineMS = ui32HCSDeadlineMs;
 	OSWriteMemoryBarrier(&psDevInfo->psRGXFWIfRuntimeCfg->ui32HCSDeadlineMS);
+	RGXFwSharedMemCacheOpValue(psDevInfo->psRGXFWIfRuntimeCfg->ui32HCSDeadlineMS, FLUSH);
 
 #if defined(PDUMP)
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
@@ -5420,22 +4957,72 @@ PVRSRV_ERROR RGXFWSetHCSDeadline(PVRSRV_RGXDEV_INFO *psDevInfo,
 	return PVRSRV_OK;
 }
 
-PVRSRV_ERROR RGXFWHealthCheckCmd(PVRSRV_RGXDEV_INFO *psDevInfo)
+PVRSRV_ERROR RGXFWHealthCheckCmdInt(PVRSRV_RGXDEV_INFO *psDevInfo, IMG_BOOL bCallerHasPwrLock)
 {
 	RGXFWIF_KCCB_CMD	sCmpKCCBCmd = { 0 };
 
 	sCmpKCCBCmd.eCmdType = RGXFWIF_KCCB_CMD_HEALTH_CHECK;
 
-	return	RGXScheduleCommand(psDevInfo,
-							   RGXFWIF_DM_GP,
-							   &sCmpKCCBCmd,
-							   PDUMP_FLAGS_CONTINUOUS);
+	if (bCallerHasPwrLock)
+	{
+		return	RGXScheduleCommandWithoutPowerLock(psDevInfo,
+												   RGXFWIF_DM_GP,
+												   &sCmpKCCBCmd,
+												   PDUMP_FLAGS_CONTINUOUS);
+	}
+	else
+	{
+		return	RGXScheduleCommand(psDevInfo,
+								   RGXFWIF_DM_GP,
+								   &sCmpKCCBCmd,
+								   PDUMP_FLAGS_CONTINUOUS);
+	}
 }
 
 PVRSRV_ERROR RGXFWInjectFault(PVRSRV_RGXDEV_INFO *psDevInfo)
 {
-	PVRSRV_VZ_RET_IF_MODE(GUEST, PVRSRV_ERROR_NOT_SUPPORTED);
+#if defined(RGX_FEATURE_HOST_SECURITY_VERSION_MAX_VALUE_IDX)
+	IMG_UINT32 ui32CBaseMapCtxReg;
+#endif
 
+	PVRSRV_VZ_RET_IF_MODE(GUEST, DEVINFO, psDevInfo, PVRSRV_ERROR_NOT_SUPPORTED);
+
+#if defined(RGX_FEATURE_HOST_SECURITY_VERSION_MAX_VALUE_IDX)
+	if (RGX_GET_FEATURE_VALUE(psDevInfo, HOST_SECURITY_VERSION) > 1)
+	{
+		ui32CBaseMapCtxReg = RGX_CR_MMU_CBASE_MAPPING_CONTEXT__HOST_SECURITY_GT1_AND_MHPW_LT6_AND_MMU_VER_GEQ4;
+		/* Set the mapping context */
+		RGXWriteReg32(&psDevInfo->sLayerParams, ui32CBaseMapCtxReg, MMU_CONTEXT_MAPPING_FWPRIV);
+		(void)RGXReadReg32(&psDevInfo->sLayerParams, ui32CBaseMapCtxReg); /* Fence write */
+
+		/*
+		 * Catbase-0 (FW MMU context) pointing to unmapped mem to make
+		 * FW crash from its memory context
+		 */
+		RGXWriteKernelMMUPC32(&psDevInfo->sLayerParams,
+		                      RGX_CR_MMU_CBASE_MAPPING__HOST_SECURITY_GT1,
+		                      RGX_CR_MMU_CBASE_MAPPING__HOST_SECURITY_GT1__BASE_ADDR_ALIGNSHIFT,
+		                      RGX_CR_MMU_CBASE_MAPPING__HOST_SECURITY_GT1__BASE_ADDR_SHIFT,
+		                      0xDEADBEEF);
+	}
+	else
+	{
+		ui32CBaseMapCtxReg = RGX_CR_MMU_CBASE_MAPPING_CONTEXT;
+		/* Set the mapping context */
+		RGXWriteReg32(&psDevInfo->sLayerParams, ui32CBaseMapCtxReg, MMU_CONTEXT_MAPPING_FWPRIV);
+		(void)RGXReadReg32(&psDevInfo->sLayerParams, ui32CBaseMapCtxReg); /* Fence write */
+
+		/*
+		 * Catbase-0 (FW MMU context) pointing to unmapped mem to make
+		 * FW crash from its memory context
+		 */
+		RGXWriteKernelMMUPC32(&psDevInfo->sLayerParams,
+		                      RGX_CR_MMU_CBASE_MAPPING,
+		                      RGX_CR_MMU_CBASE_MAPPING_BASE_ADDR_ALIGNSHIFT,
+		                      RGX_CR_MMU_CBASE_MAPPING_BASE_ADDR_SHIFT,
+		                      0xDEADBEEF);
+	}
+#else
 	/*
 	 * Catbase-0 (FW MMU context) pointing to unmapped mem to make
 	 * FW crash from its memory context
@@ -5448,15 +5035,21 @@ PVRSRV_ERROR RGXFWInjectFault(PVRSRV_RGXDEV_INFO *psDevInfo)
 				                      >> RGX_CR_FWCORE_MEM_CAT_BASE0_ADDR_ALIGNSHIFT)
 				                      << RGX_CR_FWCORE_MEM_CAT_BASE0_ADDR_SHIFT)
 				                      & ~RGX_CR_FWCORE_MEM_CAT_BASE0_ADDR_CLRMSK);
+#endif
+
 	return PVRSRV_OK;
 }
 
-PVRSRV_ERROR RGXFWSetFwOsState(PVRSRV_RGXDEV_INFO *psDevInfo, IMG_UINT32 ui32DriverID,
+PVRSRV_ERROR RGXFWSetFwOsState(PVRSRV_RGXDEV_INFO *psDevInfo,
+                               IMG_UINT32 ui32DriverID,
                                RGXFWIF_OS_STATE_CHANGE eOSOnlineState)
 {
 	PVRSRV_ERROR eError = PVRSRV_OK;
 	RGXFWIF_KCCB_CMD sOSOnlineStateCmd = { 0 };
-	const RGXFWIF_SYSDATA *psFwSysData = psDevInfo->psRGXFWIfFwSysData;
+	const RGXFWIF_SYSDATA *psFwSysData;
+
+	RGXFwSharedMemCacheOpPtr(psDevInfo->psRGXFWIfFwSysData, INVALIDATE);
+	psFwSysData = psDevInfo->psRGXFWIfFwSysData;
 
 	sOSOnlineStateCmd.eCmdType = RGXFWIF_KCCB_CMD_OS_ONLINE_STATE_CONFIGURE;
 	sOSOnlineStateCmd.uCmdData.sCmdOSOnlineStateData.ui32DriverID = ui32DriverID;
@@ -5469,7 +5062,7 @@ PVRSRV_ERROR RGXFWSetFwOsState(PVRSRV_RGXDEV_INFO *psDevInfo, IMG_UINT32 ui32Dri
 		PVR_UNREFERENCED_PARAMETER(psFwSysData);
 		sOSOnlineStateCmd.uCmdData.sCmdOSOnlineStateData.eNewOSState = RGXFWIF_OS_OFFLINE;
 
-		LOOP_UNTIL_TIMEOUT(MAX_HW_TIME_US)
+		LOOP_UNTIL_TIMEOUT_US(MAX_HW_TIME_US)
 		{
 			/* Send the offline command regardless if power lock is held or not.
 			 * Under AutoVz this is done during regular driver deinit, store-to-ram suspend
@@ -5488,55 +5081,46 @@ PVRSRV_ERROR RGXFWSetFwOsState(PVRSRV_RGXDEV_INFO *psDevInfo, IMG_UINT32 ui32Dri
 			}
 
 			OSWaitus(MAX_HW_TIME_US/WAIT_TRY_COUNT);
-		} END_LOOP_UNTIL_TIMEOUT();
+		} END_LOOP_UNTIL_TIMEOUT_US();
 
 		/* Guests and Host going offline should wait for confirmation
 		 * from the Firmware of the state change. If this fails, break
 		 * the connection on the OS Driver's end as backup. */
-		if (PVRSRV_VZ_MODE_IS(GUEST) || (ui32DriverID == RGXFW_HOST_DRIVER_ID))
+		if (PVRSRV_VZ_MODE_IS(GUEST, DEVINFO, psDevInfo) || (ui32DriverID == RGXFW_HOST_DRIVER_ID))
 		{
-			LOOP_UNTIL_TIMEOUT(SECONDS_TO_MICROSECONDS/2)
+			LOOP_UNTIL_TIMEOUT_US(SECONDS_TO_MICROSECONDS/2)
 			{
+				KM_CONNECTION_CACHEOP(Fw, INVALIDATE);
 				if (KM_FW_CONNECTION_IS(READY, psDevInfo))
 				{
 					bConnectionDown = IMG_TRUE;
 					break;
 				}
-			} END_LOOP_UNTIL_TIMEOUT();
+			} END_LOOP_UNTIL_TIMEOUT_US();
 
 			if (!bConnectionDown)
 			{
 				KM_SET_OS_CONNECTION(OFFLINE, psDevInfo);
+				KM_CONNECTION_CACHEOP(Os, FLUSH);
 			}
 		}
 	}
 #else
-	if (PVRSRV_VZ_MODE_IS(GUEST))
+	if (PVRSRV_VZ_MODE_IS(GUEST, DEVINFO, psDevInfo))
 	{
 		/* no reason for Guests to update their state or any other VM's.
 		 * This is the Hypervisor and Host driver's responsibility. */
 		return PVRSRV_OK;
 	}
-	else if (eOSOnlineState == RGXFWIF_OS_ONLINE)
+	else
 	{
-		LOOP_UNTIL_TIMEOUT(MAX_HW_TIME_US)
-		{
-			eError = RGXScheduleCommand(psDevInfo,
-					RGXFWIF_DM_GP,
-					&sOSOnlineStateCmd,
-					PDUMP_FLAGS_CONTINUOUS);
-			if (eError != PVRSRV_ERROR_RETRY) break;
+		const volatile RGXFWIF_OS_RUNTIME_FLAGS *psFwRunFlags;
 
-			OSWaitus(MAX_HW_TIME_US/WAIT_TRY_COUNT);
-		} END_LOOP_UNTIL_TIMEOUT();
-	}
-	else if (psFwSysData)
-	{
-		const volatile RGXFWIF_OS_RUNTIME_FLAGS *psFwRunFlags =
-		         (const volatile RGXFWIF_OS_RUNTIME_FLAGS*) &psFwSysData->asOsRuntimeFlagsMirror[ui32DriverID];
+		PVR_ASSERT(psFwSysData != NULL);
 
+		psFwRunFlags = (const volatile RGXFWIF_OS_RUNTIME_FLAGS*) &psFwSysData->asOsRuntimeFlagsMirror[ui32DriverID];
 		/* Attempt several times until the FW manages to offload the OS */
-		LOOP_UNTIL_TIMEOUT(MAX_HW_TIME_US)
+		LOOP_UNTIL_TIMEOUT_US(MAX_HW_TIME_US)
 		{
 			IMG_UINT32 ui32kCCBCommandSlot;
 
@@ -5556,7 +5140,8 @@ PVRSRV_ERROR RGXFWSetFwOsState(PVRSRV_RGXDEV_INFO *psDevInfo, IMG_UINT32 ui32Dri
 			/* read the OS state */
 			OSMemoryBarrier(NULL);
 			/* check if FW finished offloading the driver and is stopped */
-			if (psFwRunFlags->bfOsState == RGXFW_CONNECTION_FW_OFFLINE)
+			if ((eOSOnlineState == RGXFWIF_OS_ONLINE && (psFwRunFlags->bfOsState == RGXFW_CONNECTION_FW_READY || psFwRunFlags->bfOsState == RGXFW_CONNECTION_FW_ACTIVE)) ||
+			    (eOSOnlineState == RGXFWIF_OS_OFFLINE && psFwRunFlags->bfOsState == RGXFW_CONNECTION_FW_OFFLINE))
 			{
 				eError = PVRSRV_OK;
 				break;
@@ -5567,126 +5152,11 @@ PVRSRV_ERROR RGXFWSetFwOsState(PVRSRV_RGXDEV_INFO *psDevInfo, IMG_UINT32 ui32Dri
 			}
 
 			OSWaitus(MAX_HW_TIME_US/WAIT_TRY_COUNT);
-		} END_LOOP_UNTIL_TIMEOUT();
-	}
-	else
-	{
-		eError = PVRSRV_ERROR_NOT_INITIALISED;
+		} END_LOOP_UNTIL_TIMEOUT_US();
 	}
 
 return_ :
 #endif
-	return eError;
-}
-
-PVRSRV_ERROR ContextSetPriority(RGX_SERVER_COMMON_CONTEXT *psContext,
-								CONNECTION_DATA *psConnection,
-								PVRSRV_RGXDEV_INFO *psDevInfo,
-								IMG_INT32 i32Priority,
-								RGXFWIF_DM eDM)
-{
-	IMG_UINT32				ui32CmdSize;
-	IMG_UINT8				*pui8CmdPtr;
-	RGXFWIF_KCCB_CMD		sPriorityCmd = { 0 };
-	RGXFWIF_CCB_CMD_HEADER	*psCmdHeader;
-	RGXFWIF_CMD_PRIORITY	*psCmd;
-	PVRSRV_ERROR			eError;
-	RGX_CLIENT_CCB *psClientCCB = FWCommonContextGetClientCCB(psContext);
-
-	eError = _CheckPriority(psDevInfo, i32Priority, psContext->eRequestor);
-	PVR_LOG_GOTO_IF_ERROR(eError, "_CheckPriority", fail_checkpriority);
-
-	/*
-		Get space for command
-	*/
-	ui32CmdSize = RGX_CCB_FWALLOC_ALIGN(sizeof(RGXFWIF_CCB_CMD_HEADER) + sizeof(RGXFWIF_CMD_PRIORITY));
-
-	eError = RGXAcquireCCB(psClientCCB,
-						   ui32CmdSize,
-						   (void **) &pui8CmdPtr,
-						   PDUMP_FLAGS_CONTINUOUS);
-	if (eError != PVRSRV_OK)
-	{
-		if (eError != PVRSRV_ERROR_RETRY)
-		{
-			PVR_DPF((PVR_DBG_ERROR, "%s: Failed to acquire space for client CCB", __func__));
-		}
-		goto fail_ccbacquire;
-	}
-
-	/*
-		Write the command header and command
-	*/
-	psCmdHeader = (RGXFWIF_CCB_CMD_HEADER *) pui8CmdPtr;
-	psCmdHeader->eCmdType = RGXFWIF_CCB_CMD_TYPE_PRIORITY;
-	psCmdHeader->ui32CmdSize = RGX_CCB_FWALLOC_ALIGN(sizeof(RGXFWIF_CMD_PRIORITY));
-	pui8CmdPtr += sizeof(*psCmdHeader);
-
-	psCmd = (RGXFWIF_CMD_PRIORITY *) pui8CmdPtr;
-	psCmd->i32Priority = i32Priority;
-	pui8CmdPtr += sizeof(*psCmd);
-
-	/*
-		We should reserve space in the kernel CCB here and fill in the command
-		directly.
-		This is so if there isn't space in the kernel CCB we can return with
-		retry back to services client before we take any operations
-	*/
-
-	/*
-		Submit the command
-	*/
-	RGXReleaseCCB(psClientCCB,
-				  ui32CmdSize,
-				  PDUMP_FLAGS_CONTINUOUS);
-
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: Failed to release space in client CCB", __func__));
-		return eError;
-	}
-
-	/* Construct the priority command. */
-	sPriorityCmd.eCmdType = RGXFWIF_KCCB_CMD_KICK;
-	sPriorityCmd.uCmdData.sCmdKickData.psContext = FWCommonContextGetFWAddress(psContext);
-	sPriorityCmd.uCmdData.sCmdKickData.ui32CWoffUpdate = RGXGetHostWriteOffsetCCB(psClientCCB);
-	sPriorityCmd.uCmdData.sCmdKickData.ui32CWrapMaskUpdate = RGXGetWrapMaskCCB(psClientCCB);
-	sPriorityCmd.uCmdData.sCmdKickData.ui32NumCleanupCtl = 0;
-
-#if defined(SUPPORT_WORKLOAD_ESTIMATION)
-	sPriorityCmd.uCmdData.sCmdKickData.ui32WorkEstCmdHeaderOffset = 0;
-#endif
-
-	LOOP_UNTIL_TIMEOUT(MAX_HW_TIME_US)
-	{
-		eError = RGXScheduleCommand(psDevInfo,
-									eDM,
-									&sPriorityCmd,
-									PDUMP_FLAGS_CONTINUOUS);
-		if (eError != PVRSRV_ERROR_RETRY)
-		{
-			break;
-		}
-		OSWaitus(MAX_HW_TIME_US/WAIT_TRY_COUNT);
-	} END_LOOP_UNTIL_TIMEOUT();
-
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR,
-				"%s: Failed to submit set priority command with error (%u)",
-				__func__,
-				eError));
-		goto fail_cmdacquire;
-	}
-
-	psContext->i32Priority = i32Priority;
-
-	return PVRSRV_OK;
-
-fail_ccbacquire:
-fail_checkpriority:
-fail_cmdacquire:
-	PVR_ASSERT(eError != PVRSRV_OK);
 	return eError;
 }
 
@@ -5696,11 +5166,16 @@ PVRSRV_ERROR RGXFWConfigPHR(PVRSRV_RGXDEV_INFO *psDevInfo,
 	PVRSRV_ERROR eError;
 	RGXFWIF_KCCB_CMD sCfgPHRCmd = { 0 };
 
-	PVRSRV_VZ_RET_IF_MODE(GUEST, PVRSRV_ERROR_NOT_SUPPORTED);
+	PVRSRV_VZ_RET_IF_MODE(GUEST, DEVINFO, psDevInfo, PVRSRV_ERROR_NOT_SUPPORTED);
+
+	PVR_LOG_RETURN_IF_FALSE((ui32PHRMode == RGXFWIF_PHR_MODE_OFF) ||
+							(ui32PHRMode == RGXFWIF_PHR_MODE_RD_RESET),
+							"Invalid PHR Mode.", PVRSRV_ERROR_INVALID_PARAMS);
 
 	sCfgPHRCmd.eCmdType = RGXFWIF_KCCB_CMD_PHR_CFG;
 	psDevInfo->psRGXFWIfRuntimeCfg->ui32PHRMode = ui32PHRMode;
 	OSWriteMemoryBarrier(&psDevInfo->psRGXFWIfRuntimeCfg->ui32PHRMode);
+	RGXFwSharedMemCacheOpValue(psDevInfo->psRGXFWIfRuntimeCfg->ui32PHRMode, FLUSH);
 
 #if defined(PDUMP)
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
@@ -5711,7 +5186,7 @@ PVRSRV_ERROR RGXFWConfigPHR(PVRSRV_RGXDEV_INFO *psDevInfo,
 							  PDUMP_FLAGS_CONTINUOUS);
 #endif
 
-	LOOP_UNTIL_TIMEOUT(MAX_HW_TIME_US)
+	LOOP_UNTIL_TIMEOUT_US(MAX_HW_TIME_US)
 	{
 		eError = RGXScheduleCommand(psDevInfo,
 		                            RGXFWIF_DM_GP,
@@ -5722,7 +5197,7 @@ PVRSRV_ERROR RGXFWConfigPHR(PVRSRV_RGXDEV_INFO *psDevInfo,
 			break;
 		}
 		OSWaitus(MAX_HW_TIME_US/WAIT_TRY_COUNT);
-	} END_LOOP_UNTIL_TIMEOUT();
+	} END_LOOP_UNTIL_TIMEOUT_US();
 
 	return eError;
 }
@@ -5733,11 +5208,12 @@ PVRSRV_ERROR RGXFWConfigWdg(PVRSRV_RGXDEV_INFO *psDevInfo,
 	PVRSRV_ERROR eError;
 	RGXFWIF_KCCB_CMD sCfgWdgCmd = { 0 };
 
-	PVRSRV_VZ_RET_IF_MODE(GUEST, PVRSRV_ERROR_NOT_SUPPORTED);
+	PVRSRV_VZ_RET_IF_MODE(GUEST, DEVINFO, psDevInfo, PVRSRV_ERROR_NOT_SUPPORTED);
 
 	sCfgWdgCmd.eCmdType = RGXFWIF_KCCB_CMD_WDG_CFG;
 	psDevInfo->psRGXFWIfRuntimeCfg->ui32WdgPeriodUs = ui32WdgPeriodUs;
 	OSWriteMemoryBarrier(&psDevInfo->psRGXFWIfRuntimeCfg->ui32WdgPeriodUs);
+	RGXFwSharedMemCacheOpValue(psDevInfo->psRGXFWIfRuntimeCfg->ui32WdgPeriodUs, FLUSH);
 
 #if defined(PDUMP)
 	PDUMPCOMMENT(psDevInfo->psDeviceNode,
@@ -5748,7 +5224,7 @@ PVRSRV_ERROR RGXFWConfigWdg(PVRSRV_RGXDEV_INFO *psDevInfo,
 							  PDUMP_FLAGS_CONTINUOUS);
 #endif
 
-	LOOP_UNTIL_TIMEOUT(MAX_HW_TIME_US)
+	LOOP_UNTIL_TIMEOUT_US(MAX_HW_TIME_US)
 	{
 		eError = RGXScheduleCommand(psDevInfo,
 									RGXFWIF_DM_GP,
@@ -5759,7 +5235,7 @@ PVRSRV_ERROR RGXFWConfigWdg(PVRSRV_RGXDEV_INFO *psDevInfo,
 			break;
 		}
 		OSWaitus(MAX_HW_TIME_US/WAIT_TRY_COUNT);
-	} END_LOOP_UNTIL_TIMEOUT();
+	} END_LOOP_UNTIL_TIMEOUT_US();
 
 	return eError;
 }
@@ -5784,16 +5260,13 @@ void RGXCheckForStalledClientContexts(PVRSRV_RGXDEV_INFO *psDevInfo, IMG_BOOL bI
 	ui32StalledClientMask |= CheckForStalledClientTransferCtxt(psDevInfo);
 
 	ui32StalledClientMask |= CheckForStalledClientRenderCtxt(psDevInfo);
+
+	ui32StalledClientMask |= CheckForStalledClientComputeCtxt(psDevInfo);
 #if defined(SUPPORT_RGXKICKSYNC_BRIDGE)
 	ui32StalledClientMask |= CheckForStalledClientKickSyncCtxt(psDevInfo);
 #endif
-	if (psDevInfo->sDevFeatureCfg.ui64Features & RGX_FEATURE_COMPUTE_BIT_MASK)
-	{
-		ui32StalledClientMask |= CheckForStalledClientComputeCtxt(psDevInfo);
-	}
-
 	/* If at least one DM stalled bit is different than before */
-	if (bIgnorePrevious || (psDevInfo->ui32StalledClientMask != ui32StalledClientMask))//(psDevInfo->ui32StalledClientMask ^ ui32StalledClientMask))
+	if (bIgnorePrevious || (psDevInfo->ui32StalledClientMask != ui32StalledClientMask))
 	{
 		if (ui32StalledClientMask > 0)
 		{
@@ -5846,21 +5319,35 @@ PVRSRV_ERROR RGXUpdateHealthStatus(PVRSRV_DEVICE_NODE* psDevNode,
 	const RGXFWIF_SYSDATA*       psFwSysData;
 	const RGXFWIF_OSDATA*        psFwOsData;
 	const RGXFWIF_CCB_CTL*       psKCCBCtl;
+	RGXFWIF_CCB_CTL*             psKCCBCtlLocal;
 	IMG_UINT32                   ui32ThreadCount;
 	IMG_BOOL                     bKCCBCmdsWaiting;
+	PVRSRV_ERROR                 eError;
 
 	PVR_ASSERT(psDevNode != NULL);
 	psDevInfo = psDevNode->pvDevice;
 
+	PVRSRV_VZ_RET_IF_MODE(GUEST, DEVNODE, psDevNode, PVRSRV_OK);
+
 	/* If the firmware is not yet initialised or has already deinitialised, stop here */
 	if (psDevInfo  == NULL || !psDevInfo->bFirmwareInitialised || psDevInfo->pvRegsBaseKM == NULL ||
-		psDevInfo->psDeviceNode == NULL || psDevInfo->psDeviceNode->eDevState == PVRSRV_DEVICE_STATE_DEINIT)
+		psDevInfo->psDeviceNode == NULL || psDevInfo->psDeviceNode->eDevState == PVRSRV_DEVICE_STATE_DEINIT ||
+		psDevInfo->psDeviceNode->eDevState == PVRSRV_DEVICE_STATE_DESTRUCTING)
 	{
 		return PVRSRV_OK;
 	}
 
 	psRGXFWIfTraceBufCtl = psDevInfo->psRGXFWIfTraceBufCtl;
-	psFwSysData = psDevInfo->psRGXFWIfFwSysData;
+
+	if (!PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDevNode))
+	{
+		RGXFwSharedMemCacheOpPtr(psDevInfo->psRGXFWIfFwSysData,
+								 INVALIDATE);
+		psFwSysData = psDevInfo->psRGXFWIfFwSysData;
+	}
+
+	RGXFwSharedMemCacheOpPtr(psDevInfo->psRGXFWIfFwOsData,
+	                         INVALIDATE);
 	psFwOsData = psDevInfo->psRGXFWIfFwOsData;
 
 	/* If this is a quick update, then include the last current value... */
@@ -5876,6 +5363,40 @@ PVRSRV_ERROR RGXUpdateHealthStatus(PVRSRV_DEVICE_NODE* psDevNode,
 		psDevInfo->ui32SLRHoldoffCounter--;
 	}
 
+	/* Take power lock, retry if it's in use in another task. */
+	eError = PVRSRVPowerTryLockWaitForTimeout(psDevNode);
+	if (eError == PVRSRV_ERROR_TIMEOUT)
+	{
+		/* Skip health status update if timeout */
+		PVR_DPF((PVR_DBG_WARNING, "%s: Power lock timeout, increase OS_POWERLOCK_TIMEOUT_US.", __func__));
+		goto _RGXUpdateHealthStatus_Exit;
+	}
+	PVR_LOG_RETURN_IF_ERROR(eError, "PVRSRVPowerTryLockWaitForTimeout");
+
+	/* If the firmware is not yet initialised or has already deinitialised, stop here */
+	if (psDevInfo  == NULL || !psDevInfo->bFirmwareInitialised || psDevInfo->pvRegsBaseKM == NULL ||
+		psDevInfo->psDeviceNode == NULL || psDevInfo->psDeviceNode->eDevState == PVRSRV_DEVICE_STATE_DEINIT ||
+		psDevInfo->psDeviceNode->eDevState == PVRSRV_DEVICE_STATE_DESTRUCTING)
+	{
+		PVRSRVPowerUnlock(psDevNode);
+		return PVRSRV_OK;
+	}
+
+	if (!PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDevNode))
+	{
+		/* On a PCI error all reads from the PCI bar may return 0xFFFFFFFF.
+		   This value is not valid for a core ID. */
+		if (psFwSysData->ui32MemFaultCheck == RGX_PCI_ERROR_VALUE_DWORD)
+		{
+			PVR_DPF((PVR_DBG_WARNING, "%s: PCI error", __func__));
+			eNewStatus = PVRSRV_DEVICE_HEALTH_STATUS_DEAD;
+			eNewReason = PVRSRV_DEVICE_HEALTH_REASON_PCI_ERROR;
+			PVRSRVDeviceSetState(psDevNode, PVRSRV_DEVICE_STATE_PCI_ERROR);
+			PVRSRVPowerUnlock(psDevNode);
+			goto _RGXUpdateHealthStatus_Exit;
+		}
+	}
+
 	/* If Rogue is not powered on, just skip ahead and check for stalled client CCBs */
 	if (PVRSRVIsDevicePowered(psDevNode))
 	{
@@ -5886,61 +5407,74 @@ PVRSRV_ERROR RGXUpdateHealthStatus(PVRSRV_DEVICE_NODE* psDevNode,
 			 */
 			for (ui32ThreadCount = 0; ui32ThreadCount < RGXFW_THREAD_NUM; ui32ThreadCount++)
 			{
-				const IMG_CHAR* pszTraceAssertInfo = psRGXFWIfTraceBufCtl->sTraceBuf[ui32ThreadCount].sAssertBuf.szInfo;
+				const IMG_CHAR* pszTraceAssertInfo;
+
+				RGXFwSharedMemCacheOpValue(psRGXFWIfTraceBufCtl->sTraceBuf[ui32ThreadCount].sAssertBuf, INVALIDATE);
+				pszTraceAssertInfo = psRGXFWIfTraceBufCtl->sTraceBuf[ui32ThreadCount].sAssertBuf.szInfo;
 
 				/*
 				Check if the FW has hit an assert...
 				*/
 				if (*pszTraceAssertInfo != '\0')
 				{
-					PVR_DPF((PVR_DBG_WARNING, "%s: Firmware thread %d has asserted: %s (%s:%d)",
-							__func__, ui32ThreadCount, pszTraceAssertInfo,
+					PVR_DPF((PVR_DBG_WARNING, "%s: Firmware thread %d has asserted: %.*s (%.*s:%d)",
+							__func__, ui32ThreadCount, RGXFW_TRACE_BUFFER_ASSERT_SIZE,
+							pszTraceAssertInfo, RGXFW_TRACE_BUFFER_ASSERT_SIZE,
 							psRGXFWIfTraceBufCtl->sTraceBuf[ui32ThreadCount].sAssertBuf.szPath,
 							psRGXFWIfTraceBufCtl->sTraceBuf[ui32ThreadCount].sAssertBuf.ui32LineNum));
 					eNewStatus = PVRSRV_DEVICE_HEALTH_STATUS_DEAD;
 					eNewReason = PVRSRV_DEVICE_HEALTH_REASON_ASSERTED;
+					PVRSRVPowerUnlock(psDevNode);
 					goto _RGXUpdateHealthStatus_Exit;
 				}
 
-				/*
-				   Check the threads to see if they are in the same poll locations as last time...
-				*/
-				if (bCheckAfterTimePassed)
+				if (!PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDevNode))
 				{
-					if (psFwSysData->aui32CrPollAddr[ui32ThreadCount] != 0  &&
-						psFwSysData->aui32CrPollCount[ui32ThreadCount] == psDevInfo->aui32CrLastPollCount[ui32ThreadCount])
+					/*
+					   Check the threads to see if they are in the same poll locations as last time...
+					*/
+					if (bCheckAfterTimePassed)
 					{
-						PVR_DPF((PVR_DBG_WARNING, "%s: Firmware stuck on CR poll: T%u polling %s (reg:0x%08X mask:0x%08X)",
-								__func__, ui32ThreadCount,
-								((psFwSysData->aui32CrPollAddr[ui32ThreadCount] & RGXFW_POLL_TYPE_SET)?("set"):("unset")),
-								psFwSysData->aui32CrPollAddr[ui32ThreadCount] & ~RGXFW_POLL_TYPE_SET,
-								psFwSysData->aui32CrPollMask[ui32ThreadCount]));
-						eNewStatus = PVRSRV_DEVICE_HEALTH_STATUS_NOT_RESPONDING;
-						eNewReason = PVRSRV_DEVICE_HEALTH_REASON_POLL_FAILING;
-						goto _RGXUpdateHealthStatus_Exit;
+						if (psFwSysData->aui32CrPollAddr[ui32ThreadCount] != 0  &&
+							psFwSysData->aui32CrPollCount[ui32ThreadCount] == psDevInfo->aui32CrLastPollCount[ui32ThreadCount])
+						{
+							PVR_DPF((PVR_DBG_WARNING, "%s: Firmware stuck on CR poll: T%u polling %s (reg:0x%08X mask:0x%08X)",
+									__func__, ui32ThreadCount,
+									((psFwSysData->aui32CrPollAddr[ui32ThreadCount] & RGXFW_POLL_TYPE_SET)?("set"):("unset")),
+									psFwSysData->aui32CrPollAddr[ui32ThreadCount] & ~RGXFW_POLL_TYPE_SET,
+									psFwSysData->aui32CrPollMask[ui32ThreadCount]));
+							eNewStatus = PVRSRV_DEVICE_HEALTH_STATUS_NOT_RESPONDING;
+							eNewReason = PVRSRV_DEVICE_HEALTH_REASON_POLL_FAILING;
+							PVRSRVPowerUnlock(psDevNode);
+							goto _RGXUpdateHealthStatus_Exit;
+						}
+						psDevInfo->aui32CrLastPollCount[ui32ThreadCount] = psFwSysData->aui32CrPollCount[ui32ThreadCount];
 					}
-					psDevInfo->aui32CrLastPollCount[ui32ThreadCount] = psFwSysData->aui32CrPollCount[ui32ThreadCount];
 				}
 			}
 
-			/*
-			Check if the FW has faulted...
-			*/
-			if (psFwSysData->ui32HWRStateFlags & RGXFWIF_HWR_FW_FAULT)
+			if (!PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDevNode))
 			{
-				PVR_DPF((PVR_DBG_WARNING,
-						"%s: Firmware has faulted and needs to restart",
-						__func__));
-				eNewStatus = PVRSRV_DEVICE_HEALTH_STATUS_FAULT;
-				if (psFwSysData->ui32HWRStateFlags & RGXFWIF_HWR_RESTART_REQUESTED)
+				/*
+				Check if the FW has faulted...
+				*/
+				if (psFwSysData->ui32HWRStateFlags & RGXFWIF_HWR_FW_FAULT)
 				{
-					eNewReason = PVRSRV_DEVICE_HEALTH_REASON_RESTARTING;
+					PVR_DPF((PVR_DBG_WARNING,
+							"%s: Firmware has faulted and needs to restart",
+							__func__));
+					eNewStatus = PVRSRV_DEVICE_HEALTH_STATUS_FAULT;
+					if (psFwSysData->ui32HWRStateFlags & RGXFWIF_HWR_RESTART_REQUESTED)
+					{
+						eNewReason = PVRSRV_DEVICE_HEALTH_REASON_RESTARTING;
+					}
+					else
+					{
+						eNewReason = PVRSRV_DEVICE_HEALTH_REASON_IDLING;
+					}
+					PVRSRVPowerUnlock(psDevNode);
+					goto _RGXUpdateHealthStatus_Exit;
 				}
-				else
-				{
-					eNewReason = PVRSRV_DEVICE_HEALTH_REASON_IDLING;
-				}
-				goto _RGXUpdateHealthStatus_Exit;
 			}
 		}
 
@@ -5965,20 +5499,27 @@ PVRSRV_ERROR RGXUpdateHealthStatus(PVRSRV_DEVICE_NODE* psDevNode,
 		   that some have executed since then.
 		*/
 		bKCCBCmdsWaiting = IMG_FALSE;
-		psKCCBCtl = psDevInfo->psKernelCCBCtl;
 
-		if (psKCCBCtl != NULL)
+		RGXFwSharedMemCacheOpPtr(psDevInfo->psKernelCCBCtl, INVALIDATE);
+		psKCCBCtl = psDevInfo->psKernelCCBCtl;
+		psKCCBCtlLocal = psDevInfo->psKernelCCBCtlLocal;
+
+		if (psKCCBCtl != NULL && psKCCBCtlLocal != NULL)
 		{
-			if (psKCCBCtl->ui32ReadOffset > psKCCBCtl->ui32WrapMask  ||
-				psKCCBCtl->ui32WriteOffset > psKCCBCtl->ui32WrapMask)
+			/* update KCCB read offset */
+			RGXFwSharedMemCacheOpValue(psKCCBCtl->ui32ReadOffset, INVALIDATE);
+			psKCCBCtlLocal->ui32ReadOffset = psKCCBCtl->ui32ReadOffset;
+
+			if (psKCCBCtlLocal->ui32ReadOffset > psKCCBCtlLocal->ui32WrapMask  ||
+				psKCCBCtlLocal->ui32WriteOffset > psKCCBCtlLocal->ui32WrapMask)
 			{
 				PVR_DPF((PVR_DBG_WARNING, "%s: KCCB has invalid offset (ROFF=%d WOFF=%d)",
-						__func__, psKCCBCtl->ui32ReadOffset, psKCCBCtl->ui32WriteOffset));
+						__func__, psKCCBCtlLocal->ui32ReadOffset, psKCCBCtlLocal->ui32WriteOffset));
 				eNewStatus = PVRSRV_DEVICE_HEALTH_STATUS_DEAD;
 				eNewReason = PVRSRV_DEVICE_HEALTH_REASON_QUEUE_CORRUPT;
 			}
 
-			if (psKCCBCtl->ui32ReadOffset != psKCCBCtl->ui32WriteOffset)
+			if (psKCCBCtlLocal->ui32ReadOffset != psKCCBCtlLocal->ui32WriteOffset)
 			{
 				bKCCBCmdsWaiting = IMG_TRUE;
 			}
@@ -6005,13 +5546,15 @@ PVRSRV_ERROR RGXUpdateHealthStatus(PVRSRV_DEVICE_NODE* psDevNode,
 				   If no commands are currently pending and nothing happened since the last poll, then
 				   schedule a dummy command to ping the firmware so we know it is alive and processing.
 				*/
-				if (!bKCCBCmdsWaiting)
+				if ((!bKCCBCmdsWaiting) &&
+					(eNewStatus != PVRSRV_DEVICE_HEALTH_STATUS_DEAD) &&
+					(eNewStatus != PVRSRV_DEVICE_HEALTH_STATUS_FAULT))
 				{
 					/* Protect the PDumpLoadMem. RGXScheduleCommand() cannot take the
 					 * PMR lock itself, because some bridge functions will take the PMR lock
 					 * before calling RGXScheduleCommand
 					 */
-					PVRSRV_ERROR eError = RGXFWHealthCheckCmd(psDevNode->pvDevice);
+					PVRSRV_ERROR eError = RGXFWHealthCheckCmdWithoutPowerLock(psDevNode->pvDevice);
 
 					if (eError != PVRSRV_OK)
 					{
@@ -6079,6 +5622,9 @@ PVRSRV_ERROR RGXUpdateHealthStatus(PVRSRV_DEVICE_NODE* psDevNode,
 		psDevInfo->ui32MissingInterruptsLastTime = ui32MissingInts;
 	}
 
+	/* Release power lock before RGXCheckForStalledClientContexts */
+	PVRSRVPowerUnlock(psDevNode);
+
 	/*
 	   Stalled CCB check...
 	*/
@@ -6107,7 +5653,7 @@ PVRSRV_ERROR RGXUpdateHealthStatus(PVRSRV_DEVICE_NODE* psDevNode,
 				sErrorData.uErrData.sHostWdgData.ui32Status = (IMG_UINT32)eNewStatus;
 				sErrorData.uErrData.sHostWdgData.ui32Reason = (IMG_UINT32)eNewReason;
 
-				psDevConfig->pfnSysDevErrorNotify(psDevConfig,
+				psDevConfig->pfnSysDevErrorNotify(psDevConfig->hSysData,
 				                                  &sErrorData);
 			}
 		}
@@ -6145,11 +5691,15 @@ _RGXUpdateHealthStatus_Exit:
 #if defined(SUPPORT_AUTOVZ)
 void RGXUpdateAutoVzWdgToken(PVRSRV_RGXDEV_INFO *psDevInfo)
 {
-	if (likely(KM_FW_CONNECTION_IS(ACTIVE, psDevInfo) && KM_OS_CONNECTION_IS(ACTIVE, psDevInfo)))
+	KM_CONNECTION_CACHEOP(Fw, INVALIDATE);
+	KM_CONNECTION_CACHEOP(Os, INVALIDATE);
+	if (likely(KM_FW_CONNECTION_IS(ACTIVE, psDevInfo) &&
+		(KM_OS_CONNECTION_IS(ACTIVE, psDevInfo) || KM_OS_CONNECTION_IS(READY, psDevInfo))))
 	{
 		/* read and write back the alive token value to confirm to the
 		 * virtualisation watchdog that this connection is healthy */
 		KM_SET_OS_ALIVE_TOKEN(KM_GET_FW_ALIVE_TOKEN(psDevInfo), psDevInfo);
+		KM_ALIVE_TOKEN_CACHEOP(Os, FLUSH);
 	}
 }
 
@@ -6163,7 +5713,8 @@ void RGXUpdateAutoVzWatchdog(PVRSRV_DEVICE_NODE* psDevNode)
 		PVRSRV_RGXDEV_INFO *psDevInfo = psDevNode->pvDevice;
 
 		if (unlikely((psDevInfo  == NULL || !psDevInfo->bFirmwareInitialised || !psDevInfo->bRGXPowered ||
-			psDevInfo->pvRegsBaseKM == NULL || psDevNode->eDevState == PVRSRV_DEVICE_STATE_DEINIT)))
+					  psDevInfo->pvRegsBaseKM == NULL || psDevNode->eDevState == PVRSRV_DEVICE_STATE_DEINIT ||
+					  psDevNode->eDevState == PVRSRV_DEVICE_STATE_DESTRUCTING)))
 		{
 			/* If the firmware is not initialised, stop here */
 			return;
@@ -6182,6 +5733,9 @@ void RGXUpdateAutoVzWatchdog(PVRSRV_DEVICE_NODE* psDevNode)
 PVRSRV_ERROR RGXDisconnectAllGuests(PVRSRV_DEVICE_NODE *psDeviceNode)
 {
 	IMG_UINT32 ui32DriverID;
+
+	RGXFwSharedMemCacheOpValue(psDevInfo->psRGXFWIfFwSysData->asOsRuntimeFlagsMirror,
+	                           INVALIDATE);
 
 	for (ui32DriverID = RGXFW_GUEST_DRIVER_ID_START;
 	     ui32DriverID < RGX_NUM_DRIVERS_SUPPORTED;
@@ -6202,49 +5756,6 @@ PVRSRV_ERROR RGXDisconnectAllGuests(PVRSRV_DEVICE_NODE *psDeviceNode)
 	return PVRSRV_OK;
 }
 #endif /* SUPPORT_AUTOVZ */
-
-PVRSRV_ERROR CheckStalledClientCommonContext(RGX_SERVER_COMMON_CONTEXT *psCurrentServerCommonContext, RGX_KICK_TYPE_DM eKickTypeDM)
-{
-	if (psCurrentServerCommonContext == NULL)
-	{
-		/* the context has already been freed so there is nothing to do here */
-		return PVRSRV_OK;
-	}
-
-	return CheckForStalledCCB(psCurrentServerCommonContext->psDevInfo->psDeviceNode,
-	                          psCurrentServerCommonContext->psClientCCB,
-	                          eKickTypeDM);
-}
-
-void DumpFWCommonContextInfo(RGX_SERVER_COMMON_CONTEXT *psCurrentServerCommonContext,
-                             DUMPDEBUG_PRINTF_FUNC *pfnDumpDebugPrintf,
-                             void *pvDumpDebugFile,
-                             IMG_UINT32 ui32VerbLevel)
-{
-	if (psCurrentServerCommonContext == NULL)
-	{
-		/* the context has already been freed so there is nothing to do here */
-		return;
-	}
-
-	if (DD_VERB_LVL_ENABLED(ui32VerbLevel, DEBUG_REQUEST_VERBOSITY_HIGH))
-	{
-		/* If high verbosity requested, dump whole CCB */
-		DumpCCB(psCurrentServerCommonContext->psDevInfo,
-		        psCurrentServerCommonContext->sFWCommonContextFWAddr,
-		        psCurrentServerCommonContext->psClientCCB,
-		        pfnDumpDebugPrintf,
-		        pvDumpDebugFile);
-	}
-	else
-	{
-		/* Otherwise, only dump first command in the CCB */
-		DumpFirstCCBCmd(psCurrentServerCommonContext->sFWCommonContextFWAddr,
-		                      psCurrentServerCommonContext->psClientCCB,
-		                      pfnDumpDebugPrintf,
-		                      pvDumpDebugFile);
-	}
-}
 
 PVRSRV_ERROR AttachKickResourcesCleanupCtls(PRGXFWIF_CLEANUP_CTL *apsCleanupCtl,
 									IMG_UINT32 *pui32NumCleanupCtl,
@@ -6370,7 +5881,8 @@ PVRSRV_ERROR RGXGetPhyAddr(PMR *psPMR,
 								 ui32NumOfPages,
 								 ui32LogicalOffset,
 								 psPhyAddr,
-								 bValid);
+								 bValid,
+								 DEVICE_USE);
 
 	if (eError != PVRSRV_OK)
 	{
@@ -6399,6 +5911,7 @@ PVRSRV_ERROR RGXGetPhyAddr(PMR *psPMR,
 PVRSRV_ERROR RGXPdumpDrainKCCB(PVRSRV_RGXDEV_INFO *psDevInfo, IMG_UINT32 ui32WriteOffset)
 {
 	PVRSRV_ERROR eError = PVRSRV_OK;
+	PVRSRV_VZ_RET_IF_MODE(GUEST, DEVINFO, psDevInfo, PVRSRV_OK);
 
 	if (psDevInfo->bDumpedKCCBCtlAlready)
 	{
@@ -6448,16 +5961,13 @@ PVRSRV_ERROR RGXPdumpDrainKCCB(PVRSRV_RGXDEV_INFO *psDevInfo, IMG_UINT32 ui32Wri
 ******************************************************************************/
 PVRSRV_ERROR RGXClientConnectCompatCheck_ClientAgainstFW(PVRSRV_DEVICE_NODE *psDeviceNode, IMG_UINT32 ui32ClientBuildOptions)
 {
-#if !defined(NO_HARDWARE) || defined(PDUMP)
-#if !defined(NO_HARDWARE)
 	IMG_UINT32		ui32BuildOptionsMismatch;
 	IMG_UINT32		ui32BuildOptionsFW;
-#endif
 	PVRSRV_RGXDEV_INFO *psDevInfo = psDeviceNode->pvDevice;
-#endif
-	PVRSRV_VZ_RET_IF_MODE(GUEST, PVRSRV_OK);
+	RGX_FW_INFO_HEADER *psFWInfoHeader;
 
-#if !defined(NO_HARDWARE)
+	PVRSRV_VZ_RET_IF_MODE(GUEST, DEVNODE, psDeviceNode, PVRSRV_OK);
+
 	if (psDevInfo == NULL || psDevInfo->psRGXFWIfOsInitMemDesc == NULL)
 	{
 		PVR_DPF((PVR_DBG_ERROR,
@@ -6466,42 +5976,26 @@ PVRSRV_ERROR RGXClientConnectCompatCheck_ClientAgainstFW(PVRSRV_DEVICE_NODE *psD
 		return PVRSRV_ERROR_NOT_INITIALISED;
 	}
 
-	LOOP_UNTIL_TIMEOUT(MAX_HW_TIME_US)
-	{
-		if (*((volatile IMG_BOOL *) &psDevInfo->psRGXFWIfOsInit->sRGXCompChecks.bUpdated))
-		{
-			/* No need to wait if the FW has already updated the values */
-			break;
-		}
-		OSWaitus(MAX_HW_TIME_US/WAIT_TRY_COUNT);
-	} END_LOOP_UNTIL_TIMEOUT();
-#endif
+	psFWInfoHeader = &psDevInfo->sFWInfoHeader;
 
-#if defined(PDUMP)
+#if !defined(NO_HARDWARE)
+	if (PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))
 	{
-		PVRSRV_ERROR eError;
-
-		PDUMPCOMMENT(psDeviceNode, "Compatibility check: client and FW build options");
-		eError = DevmemPDumpDevmemPol32(psDevInfo->psRGXFWIfOsInitMemDesc,
-				offsetof(RGXFWIF_OSINIT, sRGXCompChecks) +
-				offsetof(RGXFWIF_COMPCHECKS, ui32BuildOptions),
-				ui32ClientBuildOptions,
-				0xffffffff,
-				PDUMP_POLL_OPERATOR_EQUAL,
-				PDUMP_FLAGS_CONTINUOUS);
-		if (eError != PVRSRV_OK)
+		LOOP_UNTIL_TIMEOUT_US(MAX_HW_TIME_US)
 		{
-			PVR_DPF((PVR_DBG_ERROR,
-					"%s: problem pdumping POL for psRGXFWIfOsInitMemDesc (%d)",
-					__func__,
-					eError));
-			return eError;
-		}
+			RGXFwSharedMemCacheOpValue(psDevInfo->psRGXFWIfOsInit->sRGXCompChecks.bUpdated,
+		                               INVALIDATE);
+			if (*((volatile IMG_BOOL *) &psDevInfo->psRGXFWIfOsInit->sRGXCompChecks.bUpdated))
+			{
+				/* No need to wait if the FW has already updated the values */
+				break;
+			}
+			OSWaitus(MAX_HW_TIME_US/WAIT_TRY_COUNT);
+		} END_LOOP_UNTIL_TIMEOUT_US();
 	}
 #endif
 
-#if !defined(NO_HARDWARE)
-	ui32BuildOptionsFW = psDevInfo->psRGXFWIfOsInit->sRGXCompChecks.ui32BuildOptions;
+	ui32BuildOptionsFW = psFWInfoHeader->ui32Flags;
 	ui32BuildOptionsMismatch = ui32ClientBuildOptions ^ ui32BuildOptionsFW;
 
 	if (ui32BuildOptionsMismatch != 0)
@@ -6509,15 +6003,15 @@ PVRSRV_ERROR RGXClientConnectCompatCheck_ClientAgainstFW(PVRSRV_DEVICE_NODE *psD
 		if ((ui32ClientBuildOptions & ui32BuildOptionsMismatch) != 0)
 		{
 			PVR_LOG(("(FAIL) RGXDevInitCompatCheck: Mismatch in Firmware and client build options; "
-					"extra options present in client: (0x%x). Please check rgx_options.h",
-					ui32ClientBuildOptions & ui32BuildOptionsMismatch ));
+					 "extra options present in client: (0x%x). Please check rgx_options.h",
+					 ui32ClientBuildOptions & ui32BuildOptionsMismatch ));
 		}
 
 		if ((ui32BuildOptionsFW & ui32BuildOptionsMismatch) != 0)
 		{
 			PVR_LOG(("(FAIL) RGXDevInitCompatCheck: Mismatch in Firmware and client build options; "
-					"extra options present in Firmware: (0x%x). Please check rgx_options.h",
-					ui32BuildOptionsFW & ui32BuildOptionsMismatch ));
+					 "extra options present in Firmware: (0x%x). Please check rgx_options.h",
+					 ui32BuildOptionsFW & ui32BuildOptionsMismatch ));
 		}
 
 		return PVRSRV_ERROR_BUILD_OPTIONS_MISMATCH;
@@ -6526,7 +6020,6 @@ PVRSRV_ERROR RGXClientConnectCompatCheck_ClientAgainstFW(PVRSRV_DEVICE_NODE *psD
 	{
 		PVR_DPF((PVR_DBG_MESSAGE, "%s: Firmware and client build options match. [ OK ]", __func__));
 	}
-#endif
 
 	return PVRSRV_OK;
 }
@@ -6560,7 +6053,7 @@ PVRSRV_ERROR RGXFwRawHeapAllocMap(PVRSRV_DEVICE_NODE *psDeviceNode,
 																PHYS_HEAP_USAGE_FW_SHARED);
 	PHYS_HEAP_CONFIG sFwHeapConfig;
 
-	PVRSRV_VZ_RET_IF_MODE(GUEST, PVRSRV_OK);
+	PVRSRV_VZ_RET_IF_MODE(GUEST, DEVNODE, psDeviceNode, PVRSRV_OK);
 
 	if (psFwHeapConfig == NULL)
 	{
@@ -6580,14 +6073,14 @@ PVRSRV_ERROR RGXFwRawHeapAllocMap(PVRSRV_DEVICE_NODE *psDeviceNode,
 	}
 
 	sFwHeapConfig = *psFwHeapConfig;
-	sFwHeapConfig.sStartAddr.uiAddr = 0;
-	sFwHeapConfig.sCardBase.uiAddr = sDevPAddr.uiAddr;
-	sFwHeapConfig.uiSize = RGX_FIRMWARE_RAW_HEAP_SIZE;
 	sFwHeapConfig.eType = PHYS_HEAP_TYPE_LMA;
 	sFwHeapConfig.ui32UsageFlags = PHYS_HEAP_USAGE_FW_PREMAP;
+	sFwHeapConfig.uConfig.sLMA.sStartAddr.uiAddr = 0;
+	sFwHeapConfig.uConfig.sLMA.sCardBase.uiAddr = sDevPAddr.uiAddr;
+	sFwHeapConfig.uConfig.sLMA.uiSize = RGX_FIRMWARE_RAW_HEAP_SIZE;
 
 	eError = PhysmemCreateHeapLMA(psDeviceNode,
-	                              RGXPhysHeapGetLMAPolicy(sFwHeapConfig.ui32UsageFlags),
+	                              RGXPhysHeapGetLMAPolicy(sFwHeapConfig.ui32UsageFlags, psDeviceNode),
 	                              &sFwHeapConfig,
 	                              szRegionRAName,
 	                              &psDeviceNode->apsFWPremapPhysHeap[ui32DriverID]);
@@ -6612,12 +6105,16 @@ PVRSRV_ERROR RGXFwRawHeapAllocMap(PVRSRV_DEVICE_NODE *psDeviceNode,
 		DevmemHeapSetPremapStatus(psDevInfo->psPremappedFwRawHeap[ui32DriverID], IMG_TRUE);
 	}
 
+#if defined(SUPPORT_TRUSTED_DEVICE) && defined(RGX_PREMAP_FW_HEAPS)
+	PVR_DPF((PVR_DBG_MESSAGE, "%s: Allocation and mapping for Firmware heaps done by TEE.", __func__));
+#else
 	eError = DevmemFwAllocate(psDevInfo,
 							  RGX_FIRMWARE_RAW_HEAP_SIZE,
 							  uiRawFwHeapAllocFlags,
 							  psDevInfo->psPremappedFwRawHeap[ui32DriverID]->pszName,
 							  &psDevInfo->psPremappedFwRawMemDesc[ui32DriverID]);
 	PVR_LOG_RETURN_IF_ERROR(eError, "DevmemFwAllocate");
+#endif
 
 	/* Mark this devmem heap as premapped so allocations will not require device mapping. */
 	DevmemHeapSetPremapStatus(psDevInfo->psPremappedFwRawHeap[ui32DriverID], IMG_TRUE);
@@ -6663,1057 +6160,95 @@ void RGXFwRawHeapUnmapFree(PVRSRV_DEVICE_NODE *psDeviceNode,
 	}
 }
 
-/*!
-*******************************************************************************
-@Function       RGXRiscvHalt
-
-@Description    Halt the RISC-V FW core (required for certain operations
-                done through Debug Module)
-
-@Input          psDevInfo       Pointer to device info
-
-@Return         PVRSRV_ERROR
-******************************************************************************/
-PVRSRV_ERROR RGXRiscvHalt(PVRSRV_RGXDEV_INFO *psDevInfo)
-{
-#if defined(NO_HARDWARE) && defined(PDUMP)
-	PDUMPCOMMENTWITHFLAGS(psDevInfo->psDeviceNode,
-	                      PDUMP_FLAGS_CONTINUOUS, "Halt RISC-V FW");
-
-	/* Send halt request (no need to select one or more harts on this RISC-V core) */
-	PDUMPREG32(psDevInfo->psDeviceNode,
-	           RGX_PDUMPREG_NAME, RGX_CR_FWCORE_DMI_DMCONTROL,
-	           RGX_CR_FWCORE_DMI_DMCONTROL_HALTREQ_EN |
-	           RGX_CR_FWCORE_DMI_DMCONTROL_DMACTIVE_EN,
-	           PDUMP_FLAGS_CONTINUOUS);
-
-	/* Wait until hart is halted */
-	PDUMPREGPOL(psDevInfo->psDeviceNode,
-	            RGX_PDUMPREG_NAME,
-	            RGX_CR_FWCORE_DMI_DMSTATUS,
-	            RGX_CR_FWCORE_DMI_DMSTATUS_ALLHALTED_EN,
-	            RGX_CR_FWCORE_DMI_DMSTATUS_ALLHALTED_EN,
-	            PDUMP_FLAGS_CONTINUOUS,
-	            PDUMP_POLL_OPERATOR_EQUAL);
-
-	/* Clear halt request */
-	PDUMPREG32(psDevInfo->psDeviceNode,
-	           RGX_PDUMPREG_NAME, RGX_CR_FWCORE_DMI_DMCONTROL,
-	           RGX_CR_FWCORE_DMI_DMCONTROL_DMACTIVE_EN,
-	           PDUMP_FLAGS_CONTINUOUS);
-#else
-	IMG_UINT32 __iomem *pui32RegsBase = psDevInfo->pvRegsBaseKM;
-
-	/* Send halt request (no need to select one or more harts on this RISC-V core) */
-	OSWriteHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FWCORE_DMI_DMCONTROL,
-	               RGX_CR_FWCORE_DMI_DMCONTROL_HALTREQ_EN |
-	               RGX_CR_FWCORE_DMI_DMCONTROL_DMACTIVE_EN);
-
-	/* Wait until hart is halted */
-	if (PVRSRVPollForValueKM(psDevInfo->psDeviceNode,
-	                         pui32RegsBase + RGX_CR_FWCORE_DMI_DMSTATUS/sizeof(IMG_UINT32),
-	                         RGX_CR_FWCORE_DMI_DMSTATUS_ALLHALTED_EN,
-	                         RGX_CR_FWCORE_DMI_DMSTATUS_ALLHALTED_EN,
-	                         POLL_FLAG_LOG_ERROR) != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: Hart not halted (0x%x)",
-		         __func__, OSReadHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FWCORE_DMI_DMSTATUS)));
-		return PVRSRV_ERROR_TIMEOUT;
-	}
-
-	/* Clear halt request */
-	OSWriteHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FWCORE_DMI_DMCONTROL,
-	               RGX_CR_FWCORE_DMI_DMCONTROL_DMACTIVE_EN);
-#endif
-
-	return PVRSRV_OK;
-}
-
-/*!
-*******************************************************************************
-@Function       RGXRiscvIsHalted
-
-@Description    Check if the RISC-V FW is halted
-
-@Input          psDevInfo       Pointer to device info
-
-@Return         IMG_BOOL
-******************************************************************************/
-IMG_BOOL RGXRiscvIsHalted(PVRSRV_RGXDEV_INFO *psDevInfo)
-{
-#if defined(NO_HARDWARE)
-	PVR_UNREFERENCED_PARAMETER(psDevInfo);
-	/* Assume the core is always halted in nohw */
-	return IMG_TRUE;
-#else
-
-	return (OSReadHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FWCORE_DMI_DMSTATUS) &
-	        RGX_CR_FWCORE_DMI_DMSTATUS_ALLHALTED_EN) != 0U;
-#endif
-}
-
-/*!
-*******************************************************************************
-@Function       RGXRiscvResume
-
-@Description    Resume the RISC-V FW core
-
-@Input          psDevInfo       Pointer to device info
-
-@Return         PVRSRV_ERROR
-******************************************************************************/
-PVRSRV_ERROR RGXRiscvResume(PVRSRV_RGXDEV_INFO *psDevInfo)
-{
-#if defined(NO_HARDWARE) && defined(PDUMP)
-	PDUMPCOMMENTWITHFLAGS(psDevInfo->psDeviceNode,
-	                      PDUMP_FLAGS_CONTINUOUS, "Resume RISC-V FW");
-
-	/* Send resume request (no need to select one or more harts on this RISC-V core) */
-	PDUMPREG32(psDevInfo->psDeviceNode,
-	           RGX_PDUMPREG_NAME, RGX_CR_FWCORE_DMI_DMCONTROL,
-	           RGX_CR_FWCORE_DMI_DMCONTROL_RESUMEREQ_EN |
-	           RGX_CR_FWCORE_DMI_DMCONTROL_DMACTIVE_EN,
-	           PDUMP_FLAGS_CONTINUOUS);
-
-	/* Wait until hart is resumed */
-	PDUMPREGPOL(psDevInfo->psDeviceNode,
-	            RGX_PDUMPREG_NAME,
-	            RGX_CR_FWCORE_DMI_DMSTATUS,
-	            RGX_CR_FWCORE_DMI_DMSTATUS_ALLRESUMEACK_EN,
-	            RGX_CR_FWCORE_DMI_DMSTATUS_ALLRESUMEACK_EN,
-	            PDUMP_FLAGS_CONTINUOUS,
-	            PDUMP_POLL_OPERATOR_EQUAL);
-
-	/* Clear resume request */
-	PDUMPREG32(psDevInfo->psDeviceNode,
-	           RGX_PDUMPREG_NAME, RGX_CR_FWCORE_DMI_DMCONTROL,
-	           RGX_CR_FWCORE_DMI_DMCONTROL_DMACTIVE_EN,
-	           PDUMP_FLAGS_CONTINUOUS);
-#else
-	IMG_UINT32 __iomem *pui32RegsBase = psDevInfo->pvRegsBaseKM;
-
-	/* Send resume request (no need to select one or more harts on this RISC-V core) */
-	OSWriteHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FWCORE_DMI_DMCONTROL,
-	               RGX_CR_FWCORE_DMI_DMCONTROL_RESUMEREQ_EN |
-	               RGX_CR_FWCORE_DMI_DMCONTROL_DMACTIVE_EN);
-
-	/* Wait until hart is resumed */
-	if (PVRSRVPollForValueKM(psDevInfo->psDeviceNode,
-	                         pui32RegsBase + RGX_CR_FWCORE_DMI_DMSTATUS/sizeof(IMG_UINT32),
-	                         RGX_CR_FWCORE_DMI_DMSTATUS_ALLRESUMEACK_EN,
-	                         RGX_CR_FWCORE_DMI_DMSTATUS_ALLRESUMEACK_EN,
-	                         POLL_FLAG_LOG_ERROR) != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: Hart not resumed (0x%x)",
-		         __func__, OSReadHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FWCORE_DMI_DMSTATUS)));
-		return PVRSRV_ERROR_TIMEOUT;
-	}
-
-	/* Clear resume request */
-	OSWriteHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FWCORE_DMI_DMCONTROL,
-	               RGX_CR_FWCORE_DMI_DMCONTROL_DMACTIVE_EN);
-#endif
-
-	return PVRSRV_OK;
-}
-
-/*!
-*******************************************************************************
-@Function       RGXRiscvCheckAbstractCmdError
-
-@Description    Check for RISC-V abstract command errors and clear them
-
-@Input          psDevInfo    Pointer to GPU device info
-
-@Return         RGXRISCVFW_ABSTRACT_CMD_ERR
-******************************************************************************/
-static RGXRISCVFW_ABSTRACT_CMD_ERR RGXRiscvCheckAbstractCmdError(PVRSRV_RGXDEV_INFO *psDevInfo)
-{
-	RGXRISCVFW_ABSTRACT_CMD_ERR eCmdErr;
-
-#if defined(NO_HARDWARE) && defined(PDUMP)
-	eCmdErr = RISCV_ABSTRACT_CMD_NO_ERROR;
-
-	/* Check error status */
-	PDUMPREGPOL(psDevInfo->psDeviceNode,
-	            RGX_PDUMPREG_NAME,
-	            RGX_CR_FWCORE_DMI_ABSTRACTCS,
-	            RISCV_ABSTRACT_CMD_NO_ERROR << RGX_CR_FWCORE_DMI_ABSTRACTCS_CMDERR_SHIFT,
-	            ~RGX_CR_FWCORE_DMI_ABSTRACTCS_CMDERR_CLRMSK,
-	            PDUMP_FLAGS_CONTINUOUS,
-	            PDUMP_POLL_OPERATOR_EQUAL);
-#else
-	void __iomem *pvRegsBaseKM = psDevInfo->pvRegsBaseKM;
-
-	/* Check error status */
-	eCmdErr = (OSReadHWReg32(pvRegsBaseKM, RGX_CR_FWCORE_DMI_ABSTRACTCS)
-	          & ~RGX_CR_FWCORE_DMI_ABSTRACTCS_CMDERR_CLRMSK)
-	          >> RGX_CR_FWCORE_DMI_ABSTRACTCS_CMDERR_SHIFT;
-
-	if (eCmdErr != RISCV_ABSTRACT_CMD_NO_ERROR)
-	{
-		PVR_DPF((PVR_DBG_WARNING, "RISC-V FW abstract command error %u", eCmdErr));
-
-		/* Clear the error (note CMDERR field is write-1-to-clear) */
-		OSWriteHWReg32(pvRegsBaseKM, RGX_CR_FWCORE_DMI_ABSTRACTCS,
-		               ~RGX_CR_FWCORE_DMI_ABSTRACTCS_CMDERR_CLRMSK);
-	}
-#endif
-
-	return eCmdErr;
-}
-
-/*!
-*******************************************************************************
-@Function       RGXRiscvReadReg
-
-@Description    Read a value from the given RISC-V register (GPR or CSR)
-
-@Input          psDevInfo       Pointer to device info
-@Input          ui32RegAddr     RISC-V register address
-
-@Output         pui32Value      Read value
-
-@Return         PVRSRV_ERROR
-******************************************************************************/
-PVRSRV_ERROR RGXRiscvReadReg(PVRSRV_RGXDEV_INFO *psDevInfo,
-                             IMG_UINT32 ui32RegAddr,
-                             IMG_UINT32 *pui32Value)
-{
-#if defined(NO_HARDWARE) && defined(PDUMP)
-	PVR_UNREFERENCED_PARAMETER(psDevInfo);
-	PVR_UNREFERENCED_PARAMETER(ui32RegAddr);
-	PVR_UNREFERENCED_PARAMETER(pui32Value);
-
-	/* Reading HW registers is not supported in nohw/pdump */
-	return PVRSRV_ERROR_NOT_SUPPORTED;
-#else
-	IMG_UINT32 __iomem *pui32RegsBase = psDevInfo->pvRegsBaseKM;
-
-	/* Send abstract register read command */
-	OSWriteHWReg32(psDevInfo->pvRegsBaseKM,
-	               RGX_CR_FWCORE_DMI_COMMAND,
-	               (RGXRISCVFW_DMI_COMMAND_ACCESS_REGISTER << RGX_CR_FWCORE_DMI_COMMAND_CMDTYPE_SHIFT) |
-	               RGXRISCVFW_DMI_COMMAND_READ |
-	               RGXRISCVFW_DMI_COMMAND_AAxSIZE_32BIT |
-	               ui32RegAddr);
-
-	/* Wait until abstract command is completed */
-	if (PVRSRVPollForValueKM(psDevInfo->psDeviceNode,
-	                         pui32RegsBase + RGX_CR_FWCORE_DMI_ABSTRACTCS/sizeof(IMG_UINT32),
-	                         0U,
-	                         RGX_CR_FWCORE_DMI_ABSTRACTCS_BUSY_EN,
-	                         POLL_FLAG_LOG_ERROR) != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: Abstract command did not complete in time (abstractcs = 0x%x)",
-		         __func__, OSReadHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FWCORE_DMI_ABSTRACTCS)));
-		return PVRSRV_ERROR_TIMEOUT;
-	}
-
-	if (RGXRiscvCheckAbstractCmdError(psDevInfo) == RISCV_ABSTRACT_CMD_NO_ERROR)
-	{
-		/* Read register value */
-		*pui32Value = OSReadHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FWCORE_DMI_DATA0);
-	}
-	else
-	{
-		*pui32Value = 0U;
-	}
-
-	return PVRSRV_OK;
-#endif
-}
-
-/*!
-*******************************************************************************
-@Function       RGXRiscvPollReg
-
-@Description    Poll for a value from the given RISC-V register (GPR or CSR)
-
-@Input          psDevInfo       Pointer to device info
-@Input          ui32RegAddr     RISC-V register address
-@Input          ui32Value       Expected value
-
-@Return         PVRSRV_ERROR
-******************************************************************************/
-PVRSRV_ERROR RGXRiscvPollReg(PVRSRV_RGXDEV_INFO *psDevInfo,
-                             IMG_UINT32 ui32RegAddr,
-                             IMG_UINT32 ui32Value)
-{
-#if defined(NO_HARDWARE) && defined(PDUMP)
-	PDUMPCOMMENTWITHFLAGS(psDevInfo->psDeviceNode, PDUMP_FLAGS_CONTINUOUS,
-	                      "Poll RISC-V register 0x%x (expected 0x%08x)",
-	                      ui32RegAddr, ui32Value);
-
-	/* Send abstract register read command */
-	PDUMPREG32(psDevInfo->psDeviceNode, RGX_PDUMPREG_NAME, RGX_CR_FWCORE_DMI_COMMAND,
-	           (RGXRISCVFW_DMI_COMMAND_ACCESS_REGISTER << RGX_CR_FWCORE_DMI_COMMAND_CMDTYPE_SHIFT) |
-	           RGXRISCVFW_DMI_COMMAND_READ |
-	           RGXRISCVFW_DMI_COMMAND_AAxSIZE_32BIT |
-	           ui32RegAddr,
-	           PDUMP_FLAGS_CONTINUOUS);
-
-	/* Wait until abstract command is completed */
-	PDUMPREGPOL(psDevInfo->psDeviceNode,
-	            RGX_PDUMPREG_NAME,
-	            RGX_CR_FWCORE_DMI_ABSTRACTCS,
-	            0U,
-	            RGX_CR_FWCORE_DMI_ABSTRACTCS_BUSY_EN,
-	            PDUMP_FLAGS_CONTINUOUS,
-	            PDUMP_POLL_OPERATOR_EQUAL);
-
-	RGXRiscvCheckAbstractCmdError(psDevInfo);
-
-	/* Check read value */
-	PDUMPREGPOL(psDevInfo->psDeviceNode,
-	            RGX_PDUMPREG_NAME,
-	            RGX_CR_FWCORE_DMI_DATA0,
-	            ui32Value,
-	            0xFFFFFFFF,
-	            PDUMP_FLAGS_CONTINUOUS,
-	            PDUMP_POLL_OPERATOR_EQUAL);
-
-	return PVRSRV_OK;
-#else
-	PVR_UNREFERENCED_PARAMETER(psDevInfo);
-	PVR_UNREFERENCED_PARAMETER(ui32RegAddr);
-	PVR_UNREFERENCED_PARAMETER(ui32Value);
-
-	/* Polling HW registers is currently not required driverlive */
-	return PVRSRV_ERROR_NOT_SUPPORTED;
-#endif
-}
-
-/*!
-*******************************************************************************
-@Function       RGXRiscvWriteReg
-
-@Description    Write a value to the given RISC-V register (GPR or CSR)
-
-@Input          psDevInfo       Pointer to device info
-@Input          ui32RegAddr     RISC-V register address
-@Input          ui32Value       Write value
-
-@Return         PVRSRV_ERROR
-******************************************************************************/
-PVRSRV_ERROR RGXRiscvWriteReg(PVRSRV_RGXDEV_INFO *psDevInfo,
-                              IMG_UINT32 ui32RegAddr,
-                              IMG_UINT32 ui32Value)
-{
-#if defined(NO_HARDWARE) && defined(PDUMP)
-	PDUMPCOMMENTWITHFLAGS(psDevInfo->psDeviceNode, PDUMP_FLAGS_CONTINUOUS,
-	                      "Write RISC-V register 0x%x (value 0x%08x)",
-	                      ui32RegAddr, ui32Value);
-
-	/* Prepare data to be written to register */
-	PDUMPREG32(psDevInfo->psDeviceNode, RGX_PDUMPREG_NAME, RGX_CR_FWCORE_DMI_DATA0,
-	           ui32Value, PDUMP_FLAGS_CONTINUOUS);
-
-	/* Send abstract register write command */
-	PDUMPREG32(psDevInfo->psDeviceNode, RGX_PDUMPREG_NAME, RGX_CR_FWCORE_DMI_COMMAND,
-	           (RGXRISCVFW_DMI_COMMAND_ACCESS_REGISTER << RGX_CR_FWCORE_DMI_COMMAND_CMDTYPE_SHIFT) |
-	           RGXRISCVFW_DMI_COMMAND_WRITE |
-	           RGXRISCVFW_DMI_COMMAND_AAxSIZE_32BIT |
-	           ui32RegAddr,
-	           PDUMP_FLAGS_CONTINUOUS);
-
-	/* Wait until abstract command is completed */
-	PDUMPREGPOL(psDevInfo->psDeviceNode,
-	            RGX_PDUMPREG_NAME,
-	            RGX_CR_FWCORE_DMI_ABSTRACTCS,
-	            0U,
-	            RGX_CR_FWCORE_DMI_ABSTRACTCS_BUSY_EN,
-	            PDUMP_FLAGS_CONTINUOUS,
-	            PDUMP_POLL_OPERATOR_EQUAL);
-#else
-	IMG_UINT32 __iomem *pui32RegsBase = psDevInfo->pvRegsBaseKM;
-
-	/* Prepare data to be written to register */
-	OSWriteHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FWCORE_DMI_DATA0, ui32Value);
-
-	/* Send abstract register write command */
-	OSWriteHWReg32(psDevInfo->pvRegsBaseKM,
-	               RGX_CR_FWCORE_DMI_COMMAND,
-	               (RGXRISCVFW_DMI_COMMAND_ACCESS_REGISTER << RGX_CR_FWCORE_DMI_COMMAND_CMDTYPE_SHIFT) |
-	               RGXRISCVFW_DMI_COMMAND_WRITE |
-	               RGXRISCVFW_DMI_COMMAND_AAxSIZE_32BIT |
-	               ui32RegAddr);
-
-	/* Wait until abstract command is completed */
-	if (PVRSRVPollForValueKM(psDevInfo->psDeviceNode,
-	                         pui32RegsBase + RGX_CR_FWCORE_DMI_ABSTRACTCS/sizeof(IMG_UINT32),
-	                         0U,
-	                         RGX_CR_FWCORE_DMI_ABSTRACTCS_BUSY_EN,
-	                         POLL_FLAG_LOG_ERROR) != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: Abstract command did not complete in time (abstractcs = 0x%x)",
-		         __func__, OSReadHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FWCORE_DMI_ABSTRACTCS)));
-		return PVRSRV_ERROR_TIMEOUT;
-	}
-#endif
-
-	return PVRSRV_OK;
-}
-
-/*!
-*******************************************************************************
-@Function       RGXRiscvCheckSysBusError
-
-@Description    Check for RISC-V system bus errors and clear them
-
-@Input          psDevInfo    Pointer to GPU device info
-
-@Return         RGXRISCVFW_SYSBUS_ERR
-******************************************************************************/
-static __maybe_unused RGXRISCVFW_SYSBUS_ERR RGXRiscvCheckSysBusError(PVRSRV_RGXDEV_INFO *psDevInfo)
-{
-	RGXRISCVFW_SYSBUS_ERR eSBError;
-
-#if defined(NO_HARDWARE) && defined(PDUMP)
-	eSBError = RISCV_SYSBUS_NO_ERROR;
-
-	PDUMPREGPOL(psDevInfo->psDeviceNode,
-	            RGX_PDUMPREG_NAME,
-	            RGX_CR_FWCORE_DMI_SBCS,
-	            RISCV_SYSBUS_NO_ERROR << RGX_CR_FWCORE_DMI_SBCS_SBERROR_SHIFT,
-	            ~RGX_CR_FWCORE_DMI_SBCS_SBERROR_CLRMSK,
-	            PDUMP_FLAGS_CONTINUOUS,
-	            PDUMP_POLL_OPERATOR_EQUAL);
-#else
-	void __iomem *pvRegsBaseKM = psDevInfo->pvRegsBaseKM;
-
-	eSBError = (OSReadHWReg32(pvRegsBaseKM, RGX_CR_FWCORE_DMI_SBCS)
-	         & ~RGX_CR_FWCORE_DMI_SBCS_SBERROR_CLRMSK)
-	         >> RGX_CR_FWCORE_DMI_SBCS_SBERROR_SHIFT;
-
-	if (eSBError != RISCV_SYSBUS_NO_ERROR)
-	{
-		PVR_DPF((PVR_DBG_WARNING, "RISC-V FW system bus error %u", eSBError));
-
-		/* Clear the error (note SBERROR field is write-1-to-clear) */
-		OSWriteHWReg32(pvRegsBaseKM, RGX_CR_FWCORE_DMI_SBCS,
-		               ~RGX_CR_FWCORE_DMI_SBCS_SBERROR_CLRMSK);
-	}
-#endif
-
-	return eSBError;
-}
-
-#if !defined(EMULATOR)
-/*!
-*******************************************************************************
-@Function       RGXRiscvReadAbstractMem
-
-@Description    Read a value at the given address in RISC-V memory space
-                using RISC-V abstract memory commands
-
-@Input          psDevInfo       Pointer to device info
-@Input          ui32Addr        Address in RISC-V memory space
-
-@Output         pui32Value      Read value
-
-@Return         PVRSRV_ERROR
-******************************************************************************/
-static PVRSRV_ERROR
-RGXRiscvReadAbstractMem(PVRSRV_RGXDEV_INFO *psDevInfo, IMG_UINT32 ui32Addr, IMG_UINT32 *pui32Value)
-{
-#if defined(NO_HARDWARE) && defined(PDUMP)
-	PVR_UNREFERENCED_PARAMETER(psDevInfo);
-	PVR_UNREFERENCED_PARAMETER(ui32Addr);
-	PVR_UNREFERENCED_PARAMETER(pui32Value);
-
-	/* Reading memory is not supported in nohw/pdump */
-	return PVRSRV_ERROR_NOT_SUPPORTED;
-#else
-	IMG_UINT32 __iomem *pui32RegsBase = psDevInfo->pvRegsBaseKM;
-
-	/* Prepare read address  */
-	OSWriteHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FWCORE_DMI_DATA1, ui32Addr);
-
-	/* Send abstract memory read command */
-	OSWriteHWReg32(psDevInfo->pvRegsBaseKM,
-	               RGX_CR_FWCORE_DMI_COMMAND,
-	               (RGXRISCVFW_DMI_COMMAND_ACCESS_MEMORY << RGX_CR_FWCORE_DMI_COMMAND_CMDTYPE_SHIFT) |
-	               RGXRISCVFW_DMI_COMMAND_READ |
-	               RGXRISCVFW_DMI_COMMAND_AAxSIZE_32BIT);
-
-	/* Wait until abstract command is completed */
-	if (PVRSRVPollForValueKM(psDevInfo->psDeviceNode,
-	                         pui32RegsBase + RGX_CR_FWCORE_DMI_ABSTRACTCS/sizeof(IMG_UINT32),
-	                         0U,
-	                         RGX_CR_FWCORE_DMI_ABSTRACTCS_BUSY_EN,
-	                         POLL_FLAG_LOG_ERROR) != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: Abstract command did not complete in time (abstractcs = 0x%x)",
-		         __func__, OSReadHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FWCORE_DMI_ABSTRACTCS)));
-		return PVRSRV_ERROR_TIMEOUT;
-	}
-
-	if (RGXRiscvCheckAbstractCmdError(psDevInfo) == RISCV_ABSTRACT_CMD_NO_ERROR)
-	{
-		/* Read memory value */
-		*pui32Value = OSReadHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FWCORE_DMI_DATA0);
-	}
-	else
-	{
-		*pui32Value = 0U;
-	}
-
-	return PVRSRV_OK;
-#endif
-}
-#endif /* !defined(EMULATOR) */
-
-/*!
-*******************************************************************************
-@Function       RGXRiscvPollAbstractMem
-
-@Description    Poll for a value at the given address in RISC-V memory space
-                using RISC-V abstract memory commands
-
-@Input          psDevInfo       Pointer to device info
-@Input          ui32Addr        Address in RISC-V memory space
-@Input          ui32Value       Expected value
-
-@Return         PVRSRV_ERROR
-******************************************************************************/
-static PVRSRV_ERROR
-RGXRiscvPollAbstractMem(PVRSRV_RGXDEV_INFO *psDevInfo, IMG_UINT32 ui32Addr, IMG_UINT32 ui32Value)
-{
-#if defined(NO_HARDWARE) && defined(PDUMP)
-	PDUMPCOMMENTWITHFLAGS(psDevInfo->psDeviceNode, PDUMP_FLAGS_CONTINUOUS,
-	                      "Poll RISC-V address 0x%x (expected 0x%08x)",
-	                      ui32Addr, ui32Value);
-
-	/* Prepare read address  */
-	PDUMPREG32(psDevInfo->psDeviceNode, RGX_PDUMPREG_NAME, RGX_CR_FWCORE_DMI_DATA1,
-	           ui32Addr, PDUMP_FLAGS_CONTINUOUS);
-
-	/* Send abstract memory read command */
-	PDUMPREG32(psDevInfo->psDeviceNode, RGX_PDUMPREG_NAME, RGX_CR_FWCORE_DMI_COMMAND,
-	           (RGXRISCVFW_DMI_COMMAND_ACCESS_MEMORY << RGX_CR_FWCORE_DMI_COMMAND_CMDTYPE_SHIFT) |
-	           RGXRISCVFW_DMI_COMMAND_READ |
-	           RGXRISCVFW_DMI_COMMAND_AAxSIZE_32BIT,
-	           PDUMP_FLAGS_CONTINUOUS);
-
-	/* Wait until abstract command is completed */
-	PDUMPREGPOL(psDevInfo->psDeviceNode,
-	            RGX_PDUMPREG_NAME,
-	            RGX_CR_FWCORE_DMI_ABSTRACTCS,
-	            0U,
-	            RGX_CR_FWCORE_DMI_ABSTRACTCS_BUSY_EN,
-	            PDUMP_FLAGS_CONTINUOUS,
-	            PDUMP_POLL_OPERATOR_EQUAL);
-
-	RGXRiscvCheckAbstractCmdError(psDevInfo);
-
-	/* Check read value */
-	PDUMPREGPOL(psDevInfo->psDeviceNode,
-	            RGX_PDUMPREG_NAME,
-	            RGX_CR_FWCORE_DMI_DATA0,
-	            ui32Value,
-	            0xFFFFFFFF,
-	            PDUMP_FLAGS_CONTINUOUS,
-	            PDUMP_POLL_OPERATOR_EQUAL);
-
-	return PVRSRV_OK;
-#else
-	PVR_UNREFERENCED_PARAMETER(psDevInfo);
-	PVR_UNREFERENCED_PARAMETER(ui32Addr);
-	PVR_UNREFERENCED_PARAMETER(ui32Value);
-
-	/* Polling memory is currently not required driverlive */
-	return PVRSRV_ERROR_NOT_SUPPORTED;
-#endif
-}
-
-#if !defined(EMULATOR)
-/*!
-*******************************************************************************
-@Function       RGXRiscvReadSysBusMem
-
-@Description    Read a value at the given address in RISC-V memory space
-                using the RISC-V system bus
-
-@Input          psDevInfo       Pointer to device info
-@Input          ui32Addr        Address in RISC-V memory space
-
-@Output         pui32Value      Read value
-
-@Return         PVRSRV_ERROR
-******************************************************************************/
-static PVRSRV_ERROR
-RGXRiscvReadSysBusMem(PVRSRV_RGXDEV_INFO *psDevInfo, IMG_UINT32 ui32Addr, IMG_UINT32 *pui32Value)
-{
-#if defined(NO_HARDWARE) && defined(PDUMP)
-	PVR_UNREFERENCED_PARAMETER(psDevInfo);
-	PVR_UNREFERENCED_PARAMETER(ui32Addr);
-	PVR_UNREFERENCED_PARAMETER(pui32Value);
-
-	/* Reading memory is not supported in nohw/pdump */
-	return PVRSRV_ERROR_NOT_SUPPORTED;
-#else
-	IMG_UINT32 __iomem *pui32RegsBase = psDevInfo->pvRegsBaseKM;
-
-	/* Configure system bus to read 32 bit every time a new address is provided */
-	OSWriteHWReg32(psDevInfo->pvRegsBaseKM,
-	               RGX_CR_FWCORE_DMI_SBCS,
-	               (RGXRISCVFW_DMI_SBCS_SBACCESS_32BIT << RGX_CR_FWCORE_DMI_SBCS_SBACCESS_SHIFT) |
-	               RGX_CR_FWCORE_DMI_SBCS_SBREADONADDR_EN);
-
-	/* Perform read */
-	OSWriteHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FWCORE_DMI_SBADDRESS0, ui32Addr);
-
-	/* Wait until system bus is idle */
-	if (PVRSRVPollForValueKM(psDevInfo->psDeviceNode,
-	                         pui32RegsBase + RGX_CR_FWCORE_DMI_SBCS/sizeof(IMG_UINT32),
-	                         0U,
-	                         RGX_CR_FWCORE_DMI_SBCS_SBBUSY_EN,
-	                         POLL_FLAG_LOG_ERROR) != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: System Bus did not go idle in time (sbcs = 0x%x)",
-		         __func__, OSReadHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FWCORE_DMI_SBCS)));
-		return PVRSRV_ERROR_TIMEOUT;
-	}
-
-	if (RGXRiscvCheckSysBusError(psDevInfo) == RISCV_SYSBUS_NO_ERROR)
-	{
-		/* Read value from debug system bus */
-		*pui32Value = OSReadHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FWCORE_DMI_SBDATA0);
-	}
-	else
-	{
-		*pui32Value = 0U;
-	}
-
-	return PVRSRV_OK;
-#endif
-}
-#endif /* !defined(EMULATOR) */
-
-/*!
-*******************************************************************************
-@Function       RGXRiscvPollSysBusMem
-
-@Description    Poll for a value at the given address in RISC-V memory space
-                using the RISC-V system bus
-
-@Input          psDevInfo       Pointer to device info
-@Input          ui32Addr        Address in RISC-V memory space
-@Input          ui32Value       Expected value
-
-@Return         PVRSRV_ERROR
-******************************************************************************/
-static PVRSRV_ERROR
-RGXRiscvPollSysBusMem(PVRSRV_RGXDEV_INFO *psDevInfo, IMG_UINT32 ui32Addr, IMG_UINT32 ui32Value)
-{
-#if defined(NO_HARDWARE) && defined(PDUMP)
-	PDUMPCOMMENTWITHFLAGS(psDevInfo->psDeviceNode, PDUMP_FLAGS_CONTINUOUS,
-	                      "Poll RISC-V address 0x%x (expected 0x%08x)",
-	                      ui32Addr, ui32Value);
-
-	/* Configure system bus to read 32 bit every time a new address is provided */
-	PDUMPREG32(psDevInfo->psDeviceNode, RGX_PDUMPREG_NAME, RGX_CR_FWCORE_DMI_SBCS,
-	           (RGXRISCVFW_DMI_SBCS_SBACCESS_32BIT << RGX_CR_FWCORE_DMI_SBCS_SBACCESS_SHIFT) |
-	           RGX_CR_FWCORE_DMI_SBCS_SBREADONADDR_EN,
-	           PDUMP_FLAGS_CONTINUOUS);
-
-	/* Perform read */
-	PDUMPREG32(psDevInfo->psDeviceNode,
-	           RGX_PDUMPREG_NAME, RGX_CR_FWCORE_DMI_SBADDRESS0,
-	           ui32Addr,
-	           PDUMP_FLAGS_CONTINUOUS);
-
-	/* Wait until system bus is idle */
-	PDUMPREGPOL(psDevInfo->psDeviceNode,
-	            RGX_PDUMPREG_NAME,
-	            RGX_CR_FWCORE_DMI_SBCS,
-	            0U,
-	            RGX_CR_FWCORE_DMI_SBCS_SBBUSY_EN,
-	            PDUMP_FLAGS_CONTINUOUS,
-	            PDUMP_POLL_OPERATOR_EQUAL);
-
-	RGXRiscvCheckSysBusError(psDevInfo);
-
-	/* Check read value */
-	PDUMPREGPOL(psDevInfo->psDeviceNode,
-	            RGX_PDUMPREG_NAME,
-	            RGX_CR_FWCORE_DMI_SBDATA0,
-	            ui32Value,
-	            0xFFFFFFFF,
-	            PDUMP_FLAGS_CONTINUOUS,
-	            PDUMP_POLL_OPERATOR_EQUAL);
-
-	return PVRSRV_OK;
-#else
-	PVR_UNREFERENCED_PARAMETER(psDevInfo);
-	PVR_UNREFERENCED_PARAMETER(ui32Addr);
-	PVR_UNREFERENCED_PARAMETER(ui32Value);
-
-	/* Polling memory is currently not required driverlive */
-	return PVRSRV_ERROR_NOT_SUPPORTED;
-#endif
-}
-
-#if !defined(EMULATOR)
-/*!
-*******************************************************************************
-@Function       RGXRiscvReadMem
-
-@Description    Read a value at the given address in RISC-V memory space
-
-@Input          psDevInfo       Pointer to device info
-@Input          ui32Addr        Address in RISC-V memory space
-
-@Output         pui32Value      Read value
-
-@Return         PVRSRV_ERROR
-******************************************************************************/
-static PVRSRV_ERROR RGXRiscvReadMem(PVRSRV_RGXDEV_INFO *psDevInfo,
-                             IMG_UINT32 ui32Addr,
-                             IMG_UINT32 *pui32Value)
-{
-	if (ui32Addr >= RGXRISCVFW_COREMEM_BASE && ui32Addr <= RGXRISCVFW_COREMEM_END)
-	{
-		return RGXRiscvReadAbstractMem(psDevInfo, ui32Addr, pui32Value);
-	}
-
-	return RGXRiscvReadSysBusMem(psDevInfo, ui32Addr, pui32Value);
-}
-#endif /* !defined(EMULATOR) */
-
-/*!
-*******************************************************************************
-@Function       RGXRiscvPollMem
-
-@Description    Poll a value at the given address in RISC-V memory space
-
-@Input          psDevInfo       Pointer to device info
-@Input          ui32Addr        Address in RISC-V memory space
-@Input          ui32Value       Expected value
-
-@Return         PVRSRV_ERROR
-******************************************************************************/
-PVRSRV_ERROR RGXRiscvPollMem(PVRSRV_RGXDEV_INFO *psDevInfo,
-                             IMG_UINT32 ui32Addr,
-                             IMG_UINT32 ui32Value)
-{
-	if (ui32Addr >= RGXRISCVFW_COREMEM_BASE && ui32Addr <= RGXRISCVFW_COREMEM_END)
-	{
-		return RGXRiscvPollAbstractMem(psDevInfo, ui32Addr, ui32Value);
-	}
-
-	return RGXRiscvPollSysBusMem(psDevInfo, ui32Addr, ui32Value);
-}
-
-#if !defined(EMULATOR)
-/*!
-*******************************************************************************
-@Function       RGXRiscvWriteAbstractMem
-
-@Description    Write a value at the given address in RISC-V memory space
-                using RISC-V abstract memory commands
-
-@Input          psDevInfo       Pointer to device info
-@Input          ui32Addr        Address in RISC-V memory space
-@Input          ui32Value       Write value
-
-@Return         PVRSRV_ERROR
-******************************************************************************/
-static PVRSRV_ERROR
-RGXRiscvWriteAbstractMem(PVRSRV_RGXDEV_INFO *psDevInfo, IMG_UINT32 ui32Addr, IMG_UINT32 ui32Value)
-{
-#if defined(NO_HARDWARE) && defined(PDUMP)
-	PDUMPCOMMENTWITHFLAGS(psDevInfo->psDeviceNode, PDUMP_FLAGS_CONTINUOUS,
-	                      "Write RISC-V address 0x%x (value 0x%08x)",
-	                      ui32Addr, ui32Value);
-
-	/* Prepare write address */
-	PDUMPREG32(psDevInfo->psDeviceNode, RGX_PDUMPREG_NAME, RGX_CR_FWCORE_DMI_DATA1,
-	           ui32Addr, PDUMP_FLAGS_CONTINUOUS);
-
-	/* Prepare write data */
-	PDUMPREG32(psDevInfo->psDeviceNode, RGX_PDUMPREG_NAME, RGX_CR_FWCORE_DMI_DATA0,
-	           ui32Value, PDUMP_FLAGS_CONTINUOUS);
-
-	/* Send abstract register write command */
-	PDUMPREG32(psDevInfo->psDeviceNode, RGX_PDUMPREG_NAME, RGX_CR_FWCORE_DMI_COMMAND,
-	           (RGXRISCVFW_DMI_COMMAND_ACCESS_MEMORY << RGX_CR_FWCORE_DMI_COMMAND_CMDTYPE_SHIFT) |
-	           RGXRISCVFW_DMI_COMMAND_WRITE |
-	           RGXRISCVFW_DMI_COMMAND_AAxSIZE_32BIT,
-	           PDUMP_FLAGS_CONTINUOUS);
-
-	/* Wait until abstract command is completed */
-	PDUMPREGPOL(psDevInfo->psDeviceNode,
-	            RGX_PDUMPREG_NAME,
-	            RGX_CR_FWCORE_DMI_ABSTRACTCS,
-	            0U,
-	            RGX_CR_FWCORE_DMI_ABSTRACTCS_BUSY_EN,
-	            PDUMP_FLAGS_CONTINUOUS,
-	            PDUMP_POLL_OPERATOR_EQUAL);
-#else
-	IMG_UINT32 __iomem *pui32RegsBase = psDevInfo->pvRegsBaseKM;
-
-	/* Prepare write address */
-	OSWriteHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FWCORE_DMI_DATA1, ui32Addr);
-
-	/* Prepare write data */
-	OSWriteHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FWCORE_DMI_DATA0, ui32Value);
-
-	/* Send abstract memory write command */
-	OSWriteHWReg32(psDevInfo->pvRegsBaseKM,
-	               RGX_CR_FWCORE_DMI_COMMAND,
-	               (RGXRISCVFW_DMI_COMMAND_ACCESS_MEMORY << RGX_CR_FWCORE_DMI_COMMAND_CMDTYPE_SHIFT) |
-	               RGXRISCVFW_DMI_COMMAND_WRITE |
-	               RGXRISCVFW_DMI_COMMAND_AAxSIZE_32BIT);
-
-	/* Wait until abstract command is completed */
-	if (PVRSRVPollForValueKM(psDevInfo->psDeviceNode,
-	                         pui32RegsBase + RGX_CR_FWCORE_DMI_ABSTRACTCS/sizeof(IMG_UINT32),
-	                         0U,
-	                         RGX_CR_FWCORE_DMI_ABSTRACTCS_BUSY_EN,
-	                         POLL_FLAG_LOG_ERROR) != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: Abstract command did not complete in time (abstractcs = 0x%x)",
-		         __func__, OSReadHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FWCORE_DMI_ABSTRACTCS)));
-		return PVRSRV_ERROR_TIMEOUT;
-	}
-#endif
-
-	return PVRSRV_OK;
-}
-
-/*!
-*******************************************************************************
-@Function       RGXRiscvWriteSysBusMem
-
-@Description    Write a value at the given address in RISC-V memory space
-                using the RISC-V system bus
-
-@Input          psDevInfo       Pointer to device info
-@Input          ui32Addr        Address in RISC-V memory space
-@Input          ui32Value       Write value
-
-@Return         PVRSRV_ERROR
-******************************************************************************/
-static PVRSRV_ERROR
-RGXRiscvWriteSysBusMem(PVRSRV_RGXDEV_INFO *psDevInfo, IMG_UINT32 ui32Addr, IMG_UINT32 ui32Value)
-{
-#if defined(NO_HARDWARE) && defined(PDUMP)
-	PDUMPCOMMENTWITHFLAGS(psDevInfo->psDeviceNode, PDUMP_FLAGS_CONTINUOUS,
-	                      "Write RISC-V address 0x%x (value 0x%08x)",
-	                      ui32Addr, ui32Value);
-
-	/* Configure system bus to read 32 bit every time a new address is provided */
-	PDUMPREG32(psDevInfo->psDeviceNode, RGX_PDUMPREG_NAME, RGX_CR_FWCORE_DMI_SBCS,
-	           RGXRISCVFW_DMI_SBCS_SBACCESS_32BIT << RGX_CR_FWCORE_DMI_SBCS_SBACCESS_SHIFT,
-	           PDUMP_FLAGS_CONTINUOUS);
-
-	/* Prepare write address */
-	PDUMPREG32(psDevInfo->psDeviceNode, RGX_PDUMPREG_NAME, RGX_CR_FWCORE_DMI_SBADDRESS0,
-	           ui32Addr, PDUMP_FLAGS_CONTINUOUS);
-
-	/* Prepare write data and initiate write */
-	PDUMPREG32(psDevInfo->psDeviceNode, RGX_PDUMPREG_NAME, RGX_CR_FWCORE_DMI_SBDATA0,
-	           ui32Value, PDUMP_FLAGS_CONTINUOUS);
-
-	/* Wait until system bus is idle */
-	PDUMPREGPOL(psDevInfo->psDeviceNode,
-	            RGX_PDUMPREG_NAME,
-	            RGX_CR_FWCORE_DMI_SBCS,
-	            0U,
-	            RGX_CR_FWCORE_DMI_SBCS_SBBUSY_EN,
-	            PDUMP_FLAGS_CONTINUOUS,
-	            PDUMP_POLL_OPERATOR_EQUAL);
-#else
-	IMG_UINT32 __iomem *pui32RegsBase = psDevInfo->pvRegsBaseKM;
-
-	/* Configure system bus for 32 bit accesses */
-	OSWriteHWReg32(psDevInfo->pvRegsBaseKM,
-	               RGX_CR_FWCORE_DMI_SBCS,
-	               RGXRISCVFW_DMI_SBCS_SBACCESS_32BIT << RGX_CR_FWCORE_DMI_SBCS_SBACCESS_SHIFT);
-
-	/* Prepare write address */
-	OSWriteHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FWCORE_DMI_SBADDRESS0, ui32Addr);
-
-	/* Prepare write data and initiate write */
-	OSWriteHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FWCORE_DMI_SBDATA0, ui32Value);
-
-	/* Wait until system bus is idle */
-	if (PVRSRVPollForValueKM(psDevInfo->psDeviceNode,
-	                         pui32RegsBase + RGX_CR_FWCORE_DMI_SBCS/sizeof(IMG_UINT32),
-	                         0U,
-	                         RGX_CR_FWCORE_DMI_SBCS_SBBUSY_EN,
-	                         POLL_FLAG_LOG_ERROR) != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: System Bus did not go idle in time (sbcs = 0x%x)",
-		         __func__, OSReadHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FWCORE_DMI_SBCS)));
-		return PVRSRV_ERROR_TIMEOUT;
-	}
-#endif
-
-	return PVRSRV_OK;
-}
-
-/*!
-*******************************************************************************
-@Function       RGXRiscvWriteMem
-
-@Description    Write a value to the given address in RISC-V memory space
-
-@Input          psDevInfo       Pointer to device info
-@Input          ui32Addr        Address in RISC-V memory space
-@Input          ui32Value       Write value
-
-@Return         PVRSRV_ERROR
-******************************************************************************/
-static PVRSRV_ERROR RGXRiscvWriteMem(PVRSRV_RGXDEV_INFO *psDevInfo,
-                              IMG_UINT32 ui32Addr,
-                              IMG_UINT32 ui32Value)
-{
-	if (ui32Addr >= RGXRISCVFW_COREMEM_BASE && ui32Addr <= RGXRISCVFW_COREMEM_END)
-	{
-		return RGXRiscvWriteAbstractMem(psDevInfo, ui32Addr, ui32Value);
-	}
-
-	return RGXRiscvWriteSysBusMem(psDevInfo, ui32Addr, ui32Value);
-}
-#endif /* !defined(EMULATOR) */
-
-/*!
-*******************************************************************************
-@Function       RGXRiscvDmiOp
-
-@Description    Acquire the powerlock and perform an operation on the RISC-V
-                Debug Module Interface, but only if the GPU is powered on.
-
-@Input          psDevInfo       Pointer to device info
-@InOut          pui64DMI        Encoding of a request for the RISC-V Debug
-                                Module with same format as the 'dmi' register
-                                from the RISC-V debug specification (v0.13+).
-                                On return, this is updated with the result of
-                                the request, encoded the same way.
-
-@Return         PVRSRV_ERROR
-******************************************************************************/
-PVRSRV_ERROR RGXRiscvDmiOp(PVRSRV_RGXDEV_INFO *psDevInfo,
-                           IMG_UINT64 *pui64DMI)
-{
-#if defined(NO_HARDWARE) && defined(PDUMP)
-	PVR_UNREFERENCED_PARAMETER(psDevInfo);
-	PVR_UNREFERENCED_PARAMETER(pui64DMI);
-
-	/* Accessing DM registers is not supported in nohw/pdump */
-	return PVRSRV_ERROR_NOT_SUPPORTED;
-#else
-#define DMI_BASE     RGX_CR_FWCORE_DMI_RESERVED00
-#define DMI_STRIDE  (RGX_CR_FWCORE_DMI_RESERVED01 - RGX_CR_FWCORE_DMI_RESERVED00)
-#define DMI_REG(r)  ((DMI_BASE) + (DMI_STRIDE) * (r))
-
-#define DMI_OP_SHIFT            0U
-#define DMI_OP_MASK             0x3ULL
-#define DMI_DATA_SHIFT          2U
-#define DMI_DATA_MASK           0x3FFFFFFFCULL
-#define DMI_ADDRESS_SHIFT       34U
-#define DMI_ADDRESS_MASK        0xFC00000000ULL
-
-#define DMI_OP_NOP	            0U
-#define DMI_OP_READ	            1U
-#define DMI_OP_WRITE	        2U
-#define DMI_OP_RESERVED	        3U
-
-#define DMI_OP_STATUS_SUCCESS	0U
-#define DMI_OP_STATUS_RESERVED	1U
-#define DMI_OP_STATUS_FAILED	2U
-#define DMI_OP_STATUS_BUSY	    3U
-
-	PVRSRV_DEVICE_NODE *psDeviceNode = psDevInfo->psDeviceNode;
-	PVRSRV_DEV_POWER_STATE ePowerState;
-	PVRSRV_ERROR eError;
-	IMG_UINT64 ui64Op, ui64Address, ui64Data;
-
-	ui64Op      = (*pui64DMI & DMI_OP_MASK) >> DMI_OP_SHIFT;
-	ui64Address = (*pui64DMI & DMI_ADDRESS_MASK) >> DMI_ADDRESS_SHIFT;
-	ui64Data    = (*pui64DMI & DMI_DATA_MASK) >> DMI_DATA_SHIFT;
-
-	eError = PVRSRVPowerLock(psDeviceNode);
-
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: failed to acquire powerlock (%s)",
-				__func__, PVRSRVGetErrorString(eError)));
-		ui64Op = DMI_OP_STATUS_FAILED;
-		goto dmiop_update;
-	}
-
-	eError = PVRSRVGetDevicePowerState(psDeviceNode, &ePowerState);
-
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: failed to retrieve RGX power state (%s)",
-				__func__, PVRSRVGetErrorString(eError)));
-		ui64Op = DMI_OP_STATUS_FAILED;
-		goto dmiop_release_lock;
-	}
-
-	if (ePowerState == PVRSRV_DEV_POWER_STATE_ON)
-	{
-		switch (ui64Op)
-		{
-			case DMI_OP_NOP:
-				ui64Op = DMI_OP_STATUS_SUCCESS;
-				break;
-			case DMI_OP_WRITE:
-				OSWriteHWReg32(psDevInfo->pvRegsBaseKM,
-						DMI_REG(ui64Address),
-						(IMG_UINT32)ui64Data);
-				ui64Op = DMI_OP_STATUS_SUCCESS;
-				break;
-			case DMI_OP_READ:
-				ui64Data = (IMG_UINT64)OSReadHWReg32(psDevInfo->pvRegsBaseKM,
-						DMI_REG(ui64Address));
-				ui64Op = DMI_OP_STATUS_SUCCESS;
-				break;
-			default:
-				PVR_DPF((PVR_DBG_ERROR, "%s: unknown op %u", __func__, (IMG_UINT32)ui64Op));
-				ui64Op = DMI_OP_STATUS_FAILED;
-				break;
-		}
-	}
-	else
-	{
-		PVR_DPF((PVR_DBG_WARNING, "%s: Accessing RISC-V Debug Module is not "
-					"possible while the GPU is powered off", __func__));
-
-		ui64Op = DMI_OP_STATUS_FAILED;
-	}
-
-dmiop_release_lock:
-	PVRSRVPowerUnlock(psDeviceNode);
-
-dmiop_update:
-	*pui64DMI = (ui64Op << DMI_OP_SHIFT) |
-		(ui64Address << DMI_ADDRESS_SHIFT) |
-		(ui64Data << DMI_DATA_SHIFT);
-
-	return eError;
-#endif
-}
-
 /*
 	RGXReadMETAAddr
 */
 static PVRSRV_ERROR RGXReadMETAAddr(PVRSRV_RGXDEV_INFO	*psDevInfo, IMG_UINT32 ui32METAAddr, IMG_UINT32 *pui32Value)
 {
+#if defined(RGX_FEATURE_HOST_SECURITY_VERSION_MAX_VALUE_IDX)
+	void __iomem  *pvRegBase = psDevInfo->pvSecureRegsBaseKM;
+	IMG_UINT8 __iomem  *pui8RegBase = pvRegBase;
+	IMG_UINT32 ui32PollValue;
+	IMG_UINT32 ui32PollMask;
+	IMG_UINT32 ui32PollRegOffset;
+	IMG_UINT32 ui32ReadOffset;
+	IMG_UINT32 ui32WriteOffset;
+	IMG_UINT32 ui32WriteValue;
+
+	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, META_REGISTER_UNPACKED_ACCESSES))
+	{
+		if (RGX_GET_FEATURE_VALUE(psDevInfo, HOST_SECURITY_VERSION) > 1)
+		{
+			ui32PollValue = RGX_CR_META_SP_MSLVCTRL1__HOST_SECURITY_GT1_AND_MRUA__READY_EN
+							| RGX_CR_META_SP_MSLVCTRL1__HOST_SECURITY_GT1_AND_MRUA__GBLPORT_IDLE_EN;
+			ui32PollMask = RGX_CR_META_SP_MSLVCTRL1__HOST_SECURITY_GT1_AND_MRUA__READY_EN
+							| RGX_CR_META_SP_MSLVCTRL1__HOST_SECURITY_GT1_AND_MRUA__GBLPORT_IDLE_EN;
+			ui32PollRegOffset = RGX_CR_META_SP_MSLVCTRL1__HOST_SECURITY_GT1_AND_MRUA;
+			ui32WriteOffset = RGX_CR_META_SP_MSLVCTRL0__HOST_SECURITY_GT1_AND_MRUA;
+			ui32WriteValue = ui32METAAddr | RGX_CR_META_SP_MSLVCTRL0__HOST_SECURITY_GT1_AND_MRUA__RD_EN;
+			CHECK_HWBRN_68777(ui32WriteValue);
+			ui32ReadOffset = RGX_CR_META_SP_MSLVDATAX__HOST_SECURITY_GT1_AND_MRUA;
+		}
+		else
+		{
+			ui32PollValue = RGX_CR_META_SP_MSLVCTRL1__HOST_SECURITY_EQ1_AND_MRUA__READY_EN
+							| RGX_CR_META_SP_MSLVCTRL1__HOST_SECURITY_EQ1_AND_MRUA__GBLPORT_IDLE_EN;
+			ui32PollMask = RGX_CR_META_SP_MSLVCTRL1__HOST_SECURITY_EQ1_AND_MRUA__READY_EN
+							| RGX_CR_META_SP_MSLVCTRL1__HOST_SECURITY_EQ1_AND_MRUA__GBLPORT_IDLE_EN;
+			ui32PollRegOffset = RGX_CR_META_SP_MSLVCTRL1__HOST_SECURITY_EQ1_AND_MRUA;
+			ui32WriteOffset = RGX_CR_META_SP_MSLVCTRL0__HOST_SECURITY_EQ1_AND_MRUA;
+			ui32WriteValue = ui32METAAddr | RGX_CR_META_SP_MSLVCTRL0__HOST_SECURITY_EQ1_AND_MRUA__RD_EN;
+			CHECK_HWBRN_68777(ui32WriteValue);
+			ui32ReadOffset = RGX_CR_META_SP_MSLVDATAX__HOST_SECURITY_EQ1_AND_MRUA;
+		}
+	}
+	else
+	{
+		ui32PollValue = RGX_CR_META_SP_MSLVCTRL1_READY_EN | RGX_CR_META_SP_MSLVCTRL1_GBLPORT_IDLE_EN;
+		ui32PollMask = RGX_CR_META_SP_MSLVCTRL1_READY_EN | RGX_CR_META_SP_MSLVCTRL1_GBLPORT_IDLE_EN;
+		ui32PollRegOffset = RGX_CR_META_SP_MSLVCTRL1;
+		ui32WriteOffset = RGX_CR_META_SP_MSLVCTRL0;
+		ui32WriteValue = ui32METAAddr | RGX_CR_META_SP_MSLVCTRL0_RD_EN;
+		ui32ReadOffset = RGX_CR_META_SP_MSLVDATAX;
+	}
+
+	/* Wait for Slave Port to be Ready */
+	if (PVRSRVPollForValueKM(psDevInfo->psDeviceNode,
+			(IMG_UINT32 __iomem *) (pui8RegBase + ui32PollRegOffset),
+	        ui32PollValue,
+	        ui32PollMask,
+	        POLL_FLAG_LOG_ERROR,
+	        NULL) != PVRSRV_OK)
+	{
+		return PVRSRV_ERROR_TIMEOUT;
+	}
+
+	/* Issue the Read */
+	OSWriteUncheckedHWReg32(pvRegBase, ui32WriteOffset, ui32WriteValue);
+	(void)OSReadUncheckedHWReg32(pvRegBase, ui32WriteOffset);
+
+	/* Wait for Slave Port to be Ready: read complete */
+	if (PVRSRVPollForValueKM(psDevInfo->psDeviceNode,
+			(IMG_UINT32 __iomem *) (pui8RegBase + ui32PollRegOffset),
+	        ui32PollValue,
+	        ui32PollMask,
+	        POLL_FLAG_LOG_ERROR,
+	        NULL) != PVRSRV_OK)
+	{
+		return PVRSRV_ERROR_TIMEOUT;
+	}
+
+	/* Read the value */
+	*pui32Value = OSReadUncheckedHWReg32(pvRegBase, ui32ReadOffset);
+#else
 	IMG_UINT8 __iomem  *pui8RegBase = psDevInfo->pvRegsBaseKM;
-	IMG_UINT32 ui32Value;
 
 	/* Wait for Slave Port to be Ready */
 	if (PVRSRVPollForValueKM(psDevInfo->psDeviceNode,
 			(IMG_UINT32 __iomem *) (pui8RegBase + RGX_CR_META_SP_MSLVCTRL1),
 			RGX_CR_META_SP_MSLVCTRL1_READY_EN|RGX_CR_META_SP_MSLVCTRL1_GBLPORT_IDLE_EN,
 			RGX_CR_META_SP_MSLVCTRL1_READY_EN|RGX_CR_META_SP_MSLVCTRL1_GBLPORT_IDLE_EN,
-			POLL_FLAG_LOG_ERROR) != PVRSRV_OK)
+			POLL_FLAG_LOG_ERROR, NULL) != PVRSRV_OK)
 	{
 		return PVRSRV_ERROR_TIMEOUT;
 	}
@@ -7730,15 +6265,14 @@ static PVRSRV_ERROR RGXReadMETAAddr(PVRSRV_RGXDEV_INFO	*psDevInfo, IMG_UINT32 ui
 			(IMG_UINT32 __iomem *) (pui8RegBase + RGX_CR_META_SP_MSLVCTRL1),
 			RGX_CR_META_SP_MSLVCTRL1_READY_EN|RGX_CR_META_SP_MSLVCTRL1_GBLPORT_IDLE_EN,
 			RGX_CR_META_SP_MSLVCTRL1_READY_EN|RGX_CR_META_SP_MSLVCTRL1_GBLPORT_IDLE_EN,
-			POLL_FLAG_LOG_ERROR) != PVRSRV_OK)
+			POLL_FLAG_LOG_ERROR, NULL) != PVRSRV_OK)
 	{
 		return PVRSRV_ERROR_TIMEOUT;
 	}
 
 	/* Read the value */
-	ui32Value = OSReadHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_META_SP_MSLVDATAX);
-
-	*pui32Value = ui32Value;
+	*pui32Value = OSReadHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_META_SP_MSLVDATAX);
+#endif
 
 	return PVRSRV_OK;
 }
@@ -7748,6 +6282,70 @@ static PVRSRV_ERROR RGXReadMETAAddr(PVRSRV_RGXDEV_INFO	*psDevInfo, IMG_UINT32 ui
 */
 static PVRSRV_ERROR RGXWriteMETAAddr(PVRSRV_RGXDEV_INFO *psDevInfo, IMG_UINT32 ui32METAAddr, IMG_UINT32 ui32Value)
 {
+#if defined(RGX_FEATURE_HOST_SECURITY_VERSION_MAX_VALUE_IDX)
+	void __iomem *pvRegBase = psDevInfo->pvSecureRegsBaseKM;
+	IMG_UINT8 __iomem *pui8RegBase = pvRegBase;
+
+	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, META_REGISTER_UNPACKED_ACCESSES))
+	{
+		if (RGX_GET_FEATURE_VALUE(psDevInfo, HOST_SECURITY_VERSION) > 1)
+		{
+			/* Wait for Slave Port to be Ready */
+			if (PVRSRVPollForValueKM(psDevInfo->psDeviceNode,
+					(IMG_UINT32 __iomem *)(pui8RegBase + RGX_CR_META_SP_MSLVCTRL1__HOST_SECURITY_GT1_AND_MRUA),
+					RGX_CR_META_SP_MSLVCTRL1__HOST_SECURITY_GT1_AND_MRUA__READY_EN
+					| RGX_CR_META_SP_MSLVCTRL1__HOST_SECURITY_GT1_AND_MRUA__GBLPORT_IDLE_EN,
+					RGX_CR_META_SP_MSLVCTRL1__HOST_SECURITY_GT1_AND_MRUA__READY_EN
+					| RGX_CR_META_SP_MSLVCTRL1__HOST_SECURITY_GT1_AND_MRUA__GBLPORT_IDLE_EN,
+					POLL_FLAG_LOG_ERROR, NULL) != PVRSRV_OK)
+			{
+				return PVRSRV_ERROR_TIMEOUT;
+			}
+
+			/* Issue the Write */
+			CHECK_HWBRN_68777(ui32METAAddr);
+			OSWriteUncheckedHWReg32(pvRegBase, RGX_CR_META_SP_MSLVCTRL0__HOST_SECURITY_GT1_AND_MRUA, ui32METAAddr);
+			OSWriteUncheckedHWReg32(pvRegBase, RGX_CR_META_SP_MSLVDATAT__HOST_SECURITY_GT1_AND_MRUA, ui32Value);
+		}
+		else
+		{
+			/* Wait for Slave Port to be Ready */
+			if (PVRSRVPollForValueKM(psDevInfo->psDeviceNode,
+					(IMG_UINT32 __iomem *)(pui8RegBase + RGX_CR_META_SP_MSLVCTRL1__HOST_SECURITY_EQ1_AND_MRUA),
+					RGX_CR_META_SP_MSLVCTRL1__HOST_SECURITY_EQ1_AND_MRUA__READY_EN
+					| RGX_CR_META_SP_MSLVCTRL1__HOST_SECURITY_EQ1_AND_MRUA__GBLPORT_IDLE_EN,
+					RGX_CR_META_SP_MSLVCTRL1__HOST_SECURITY_EQ1_AND_MRUA__READY_EN
+					| RGX_CR_META_SP_MSLVCTRL1__HOST_SECURITY_EQ1_AND_MRUA__GBLPORT_IDLE_EN,
+					POLL_FLAG_LOG_ERROR, NULL) != PVRSRV_OK)
+			{
+				return PVRSRV_ERROR_TIMEOUT;
+			}
+
+			/* Issue the Write */
+			CHECK_HWBRN_68777(ui32METAAddr);
+			OSWriteUncheckedHWReg32(pvRegBase, RGX_CR_META_SP_MSLVCTRL0__HOST_SECURITY_EQ1_AND_MRUA, ui32METAAddr);
+			OSWriteUncheckedHWReg32(pvRegBase, RGX_CR_META_SP_MSLVDATAT__HOST_SECURITY_EQ1_AND_MRUA, ui32Value);
+		}
+	}
+	else
+	{
+		/* Wait for Slave Port to be Ready */
+		if (PVRSRVPollForValueKM(psDevInfo->psDeviceNode,
+				(IMG_UINT32 __iomem *)(pui8RegBase + RGX_CR_META_SP_MSLVCTRL1),
+				RGX_CR_META_SP_MSLVCTRL1_READY_EN|RGX_CR_META_SP_MSLVCTRL1_GBLPORT_IDLE_EN,
+				RGX_CR_META_SP_MSLVCTRL1_READY_EN|RGX_CR_META_SP_MSLVCTRL1_GBLPORT_IDLE_EN,
+				POLL_FLAG_LOG_ERROR, NULL) != PVRSRV_OK)
+		{
+			return PVRSRV_ERROR_TIMEOUT;
+		}
+
+		/* Issue the Write */
+		OSWriteUncheckedHWReg32(pvRegBase, RGX_CR_META_SP_MSLVCTRL0, ui32METAAddr);
+		(void) OSReadUncheckedHWReg32(pvRegBase, RGX_CR_META_SP_MSLVCTRL0); /* Fence write */
+		OSWriteUncheckedHWReg32(pvRegBase, RGX_CR_META_SP_MSLVDATAT, ui32Value);
+		(void) OSReadUncheckedHWReg32(pvRegBase, RGX_CR_META_SP_MSLVDATAT); /* Fence write */
+	}
+#else
 	IMG_UINT8 __iomem *pui8RegBase = psDevInfo->pvRegsBaseKM;
 
 	/* Wait for Slave Port to be Ready */
@@ -7755,7 +6353,7 @@ static PVRSRV_ERROR RGXWriteMETAAddr(PVRSRV_RGXDEV_INFO *psDevInfo, IMG_UINT32 u
 			(IMG_UINT32 __iomem *)(pui8RegBase + RGX_CR_META_SP_MSLVCTRL1),
 			RGX_CR_META_SP_MSLVCTRL1_READY_EN|RGX_CR_META_SP_MSLVCTRL1_GBLPORT_IDLE_EN,
 			RGX_CR_META_SP_MSLVCTRL1_READY_EN|RGX_CR_META_SP_MSLVCTRL1_GBLPORT_IDLE_EN,
-			POLL_FLAG_LOG_ERROR) != PVRSRV_OK)
+			POLL_FLAG_LOG_ERROR, NULL) != PVRSRV_OK)
 	{
 		return PVRSRV_ERROR_TIMEOUT;
 	}
@@ -7763,6 +6361,7 @@ static PVRSRV_ERROR RGXWriteMETAAddr(PVRSRV_RGXDEV_INFO *psDevInfo, IMG_UINT32 u
 	/* Issue the Write */
 	OSWriteHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_META_SP_MSLVCTRL0, ui32METAAddr);
 	OSWriteHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_META_SP_MSLVDATAT, ui32Value);
+#endif
 
 	return PVRSRV_OK;
 }
@@ -7818,10 +6417,15 @@ PVRSRV_ERROR RGXGetFwMapping(PVRSRV_RGXDEV_INFO *psDevInfo,
 	IMG_UINT32 ui32DriverID   = (ui32FwVA - ui32FwHeapBase) / RGX_FIRMWARE_RAW_HEAP_SIZE;
 	IMG_UINT32 ui32HeapId;
 	PHYS_HEAP *psPhysHeap;
-
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 	/* MIPS uses the same page size as the OS, while others default to 4K pages */
 	IMG_UINT32 ui32FwPageSize = RGX_IS_FEATURE_SUPPORTED(psDevInfo, MIPS) ?
 	                             OSGetPageSize() : BIT(RGX_MMUCTRL_PAGE_4KB_RANGE_SHIFT);
+#else
+	/* default to 4K pages */
+	IMG_UINT32 ui32FwPageSize = BIT(RGX_MMUCTRL_PAGE_4KB_RANGE_SHIFT);
+#endif
+
 	IMG_UINT32 ui32PageOffset = (ui32FwVA & (ui32FwPageSize - 1));
 
 	PVR_LOG_GOTO_IF_INVALID_PARAM((ui32DriverID < RGX_NUM_DRIVERS_SUPPORTED),
@@ -7840,12 +6444,14 @@ PVRSRV_ERROR RGXGetFwMapping(PVRSRV_RGXDEV_INFO *psDevInfo,
 	              PVRSRV_PHYS_HEAP_FW_MAIN : (PVRSRV_PHYS_HEAP_FW_PREMAP0 + ui32DriverID);
 	psPhysHeap = psDevInfo->psDeviceNode->apsPhysHeap[ui32HeapId];
 
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, MIPS))
 	{
-		/* MIPS is equipped with a dedicated MMU  */
+		/* MIPS is equipped with a dedicated MMU */
 		RGXMipsCheckFaultAddress(psFwMMUCtx, ui32FwVA, &sFaultData);
 	}
 	else
+#endif
 	{
 		IMG_UINT64 ui64FwDataBaseMask;
 		IMG_DEV_VIRTADDR sDevVAddr;
@@ -7859,7 +6465,7 @@ PVRSRV_ERROR RGXGetFwMapping(PVRSRV_RGXDEV_INFO *psDevInfo,
 #if !defined(EMULATOR)
 		else if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, RISCV_FW_PROCESSOR))
 		{
-			ui64FwDataBaseMask = ~(RGXRISCVFW_GET_REGION_BASE(0xF));
+			ui64FwDataBaseMask = ~RGXRISCVFW_REGION_MASK;
 		}
 #endif
 		else
@@ -7877,9 +6483,14 @@ PVRSRV_ERROR RGXGetFwMapping(PVRSRV_RGXDEV_INFO *psDevInfo,
 
 	if (eError == PVRSRV_OK)
 	{
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 		IMG_BOOL bValidPage = (RGX_IS_FEATURE_SUPPORTED(psDevInfo, MIPS)) ?
 		                       BITMASK_HAS(ui64RawPTE, RGXMIPSFW_TLB_VALID) :
 		                       BITMASK_HAS(ui64RawPTE, RGX_MMUCTRL_PT_DATA_VALID_EN);
+#else
+		IMG_BOOL bValidPage = BITMASK_HAS(ui64RawPTE, RGX_MMUCTRL_PT_DATA_VALID_EN);
+#endif
+
 		if (!bValidPage)
 		{
 			/* don't report invalid pages */
@@ -7887,9 +6498,13 @@ PVRSRV_ERROR RGXGetFwMapping(PVRSRV_RGXDEV_INFO *psDevInfo,
 		}
 		else
 		{
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 			sDevPA.uiAddr = ui32PageOffset + ((RGX_IS_FEATURE_SUPPORTED(psDevInfo, MIPS)) ?
 			                RGXMIPSFW_TLB_GET_PA(ui64RawPTE) :
 			                (ui64RawPTE & ~RGX_MMUCTRL_PT_DATA_PAGE_CLRMSK));
+#else
+			sDevPA.uiAddr = ui32PageOffset + (ui64RawPTE & ~RGX_MMUCTRL_PT_DATA_PAGE_CLRMSK);
+#endif
 
 			/* Only the Host's Firmware heap is present in the Host's CPU IPA space */
 			if (ui32DriverID == RGXFW_HOST_DRIVER_ID)
@@ -7922,33 +6537,26 @@ ErrorExit:
 	return eError;
 }
 
-#if defined(SUPPORT_WORKLOAD_ESTIMATION)
-/*!
-*******************************************************************************
-@Function       RGXIsValidWorkloadEstCCBCommand
-
-@Description    Checks if command type can be used for workload estimation
-
-@Input          eType       Command type to check
-
-
-@Return        IMG_BOOL
-******************************************************************************/
-INLINE IMG_BOOL RGXIsValidWorkloadEstCCBCommand(RGXFWIF_CCB_CMD_TYPE eType)
+PVRSRV_ERROR
+RGXFWSetVzConnectionCooldownPeriod(PVRSRV_RGXDEV_INFO *psDevInfo,
+				   IMG_UINT32 ui32VzConnectionCooldownPeriodInSec)
 {
-	switch (eType)
-	{
-			case RGXFWIF_CCB_CMD_TYPE_GEOM:
-			case RGXFWIF_CCB_CMD_TYPE_3D:
-			case RGXFWIF_CCB_CMD_TYPE_CDM:
-			case RGXFWIF_CCB_CMD_TYPE_TQ_TDM:
-				return IMG_TRUE;
-			default:
-				PVR_ASSERT(IMG_FALSE);
-				return IMG_FALSE;
-	}
-}
+	PVRSRV_VZ_RET_IF_MODE(GUEST, DEVINFO, psDevInfo, PVRSRV_ERROR_NOT_SUPPORTED);
+
+	psDevInfo->psRGXFWIfRuntimeCfg->ui32VzConnectionCooldownPeriodInSec = ui32VzConnectionCooldownPeriodInSec;
+	OSWriteMemoryBarrier(&psDevInfo->psRGXFWIfRuntimeCfg->ui32VzConnectionCooldownPeriodInSec);
+
+#if defined(PDUMP)
+	PDUMPCOMMENT(psDevInfo->psDeviceNode,
+				 "Updating the Vz reconnect request cooldown period inside RGXFWIfRuntimeCfg");
+	DevmemPDumpLoadMemValue32(psDevInfo->psRGXFWIfRuntimeCfgMemDesc,
+							  offsetof(RGXFWIF_RUNTIME_CFG, ui32VzConnectionCooldownPeriodInSec),
+							  ui32VzConnectionCooldownPeriodInSec,
+							  PDUMP_FLAGS_CONTINUOUS);
 #endif
+
+	return PVRSRV_OK;
+}
 
 /******************************************************************************
  End of file (rgxfwutils.c)

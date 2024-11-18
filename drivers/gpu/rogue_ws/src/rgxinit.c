@@ -53,12 +53,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "pvrsrv_bridge_init.h"
 #include "rgx_bridge_init.h"
 #include "syscommon.h"
-#include "rgx_heaps.h"
+#include "rgx_heaps_server.h"
 #include "rgxheapconfig.h"
 #include "rgxpower.h"
 #include "tlstream.h"
 #include "pvrsrv_tlstreams.h"
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 #include "pvr_ricommon.h"
+#endif
 
 #include "rgxinit.h"
 #include "rgxbvnc.h"
@@ -72,18 +74,22 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "rgxmem.h"
 #include "sync_internal.h"
 #include "pvrsrv_apphint.h"
-#include "oskm_apphint.h"
+#include "os_apphint.h"
 #include "rgxfwdbg.h"
 #include "info_page.h"
 
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 #include "rgxfwimageutils.h"
+#endif
 #include "rgxutils.h"
 #include "rgxfwutils.h"
 #include "rgx_fwif_km.h"
 
 #include "rgxmmuinit.h"
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 #include "rgxmipsmmuinit.h"
 #include "physmem.h"
+#endif
 #include "devicemem_utils.h"
 #include "devicemem_server.h"
 #include "physmem_osmem.h"
@@ -98,13 +104,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 #include "rgx_compat_bvnc.h"
 
-#include "rgx_heaps.h"
-
 #include "rgxta3d.h"
 #include "rgxtimecorr.h"
 #include "rgxshader.h"
 
-#include "rgx_bvnc_defs_km.h"
 #if defined(PDUMP)
 #include "rgxstartstop.h"
 #endif
@@ -120,9 +123,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "rgxpdvfs.h"
 #endif
 
-#if defined(SUPPORT_VALIDATION) && defined(SUPPORT_SOC_TIMER)
-#include "rgxsoctimer.h"
-#endif
 
 #if defined(PDUMP) && defined(SUPPORT_SECURITY_VALIDATION)
 #include "pdump_physmem.h"
@@ -155,7 +155,7 @@ static void RGXDeInitFwRawHeap(DEVMEM_HEAP_BLUEPRINT *psDevMemHeap);
 
 #define VAR(x) #x
 
-static void RGXDeInitHeaps(DEVICE_MEMORY_INFO *psDevMemoryInfo);
+static void RGXDeInitHeaps(DEVICE_MEMORY_INFO *psDevMemoryInfo, PVRSRV_DEVICE_NODE *psDeviceNode);
 
 #if !defined(NO_HARDWARE)
 /*************************************************************************/ /*!
@@ -169,11 +169,11 @@ static void RGXDeInitHeaps(DEVICE_MEMORY_INFO *psDevMemoryInfo);
 static INLINE IMG_BOOL SampleIRQCount(PVRSRV_RGXDEV_INFO *psDevInfo)
 {
 	IMG_BOOL bReturnVal = IMG_FALSE;
-	volatile IMG_UINT32 *aui32SampleIrqCount = psDevInfo->aui32SampleIRQCount;
+	volatile IMG_UINT32 *pui32SampleIrqCount = psDevInfo->aui32SampleIRQCount;
 	IMG_UINT32 ui32IrqCnt;
 
 #if defined(RGX_FW_IRQ_OS_COUNTERS)
-	if (PVRSRV_VZ_MODE_IS(GUEST))
+	if (PVRSRV_VZ_MODE_IS(GUEST, DEVINFO, psDevInfo))
 	{
 		bReturnVal = IMG_TRUE;
 	}
@@ -181,9 +181,9 @@ static INLINE IMG_BOOL SampleIRQCount(PVRSRV_RGXDEV_INFO *psDevInfo)
 	{
 		get_irq_cnt_val(ui32IrqCnt, RGXFW_HOST_DRIVER_ID, psDevInfo);
 
-		if (ui32IrqCnt != aui32SampleIrqCount[RGXFW_THREAD_0])
+		if (ui32IrqCnt != pui32SampleIrqCount[RGXFW_THREAD_0])
 		{
-			aui32SampleIrqCount[RGXFW_THREAD_0] = ui32IrqCnt;
+			pui32SampleIrqCount[RGXFW_THREAD_0] = ui32IrqCnt;
 			bReturnVal = IMG_TRUE;
 		}
 	}
@@ -195,9 +195,9 @@ static INLINE IMG_BOOL SampleIRQCount(PVRSRV_RGXDEV_INFO *psDevInfo)
 		get_irq_cnt_val(ui32IrqCnt, ui32TID, psDevInfo);
 
 		/* treat unhandled interrupts here to align host count with fw count */
-		if (aui32SampleIrqCount[ui32TID] != ui32IrqCnt)
+		if (pui32SampleIrqCount[ui32TID] != ui32IrqCnt)
 		{
-			aui32SampleIrqCount[ui32TID] = ui32IrqCnt;
+			pui32SampleIrqCount[ui32TID] = ui32IrqCnt;
 			bReturnVal = IMG_TRUE;
 		}
 	}
@@ -215,7 +215,7 @@ static INLINE IMG_BOOL SampleIRQCount(PVRSRV_RGXDEV_INFO *psDevInfo)
  */ /**************************************************************************/
 static INLINE IMG_UINT32 RGXHostSafetyEvents(PVRSRV_RGXDEV_INFO *psDevInfo)
 {
-	if (PVRSRV_VZ_MODE_IS(GUEST) || (psDevInfo->ui32HostSafetyEventMask == 0))
+	if (PVRSRV_VZ_MODE_IS(GUEST, DEVINFO, psDevInfo) || (psDevInfo->ui32HostSafetyEventMask == 0))
 	{
 		return 0;
 	}
@@ -241,10 +241,10 @@ static INLINE IMG_BOOL RGXSafetyEventCheck(PVRSRV_RGXDEV_INFO *psDevInfo)
 	{
 		IMG_UINT32 ui32EventStatus = OSReadHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_EVENT_STATUS);
 
-		if (BIT_ISSET(ui32EventStatus, RGX_CR_EVENT_STATUS_SAFETY_SHIFT))
+		if (BIT_ISSET(ui32EventStatus, RGX_CR_EVENT_STATUS__ROGUEXE__SAFETY_SHIFT))
 		{
 			/* clear the safety event */
-			OSWriteHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_EVENT_CLEAR, RGX_CR_EVENT_CLEAR_SAFETY_EN);
+			OSWriteHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_EVENT_CLEAR, RGX_CR_EVENT_CLEAR__ROGUEXE__SAFETY_EN);
 
 			/* report if there is anything for the Host to handle */
 			bSafetyEvent = (RGXHostSafetyEvents(psDevInfo) != 0);
@@ -261,85 +261,106 @@ static INLINE IMG_BOOL RGXSafetyEventCheck(PVRSRV_RGXDEV_INFO *psDevInfo)
  */ /**************************************************************************/
 static void RGXSafetyEventHandler(PVRSRV_RGXDEV_INFO *psDevInfo)
 {
-	IMG_UINT32 ui32HostSafetyStatus = RGXHostSafetyEvents(psDevInfo);
-	RGX_CONTEXT_RESET_REASON eResetReason = RGX_CONTEXT_RESET_REASON_NONE;
+	PVRSRV_DEVICE_NODE *psDeviceNode = psDevInfo->psDeviceNode;
+	PVRSRV_ERROR eError;
 
-	if (ui32HostSafetyStatus != 0)
+	eError = PVRSRVPowerLock(psDeviceNode);
+	if (eError != PVRSRV_OK)
 	{
-		/* clear the safety bus events handled by the Host */
-		OSWriteHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_SAFETY_EVENT_CLEAR__ROGUEXE, ui32HostSafetyStatus);
+		PVR_DPF((PVR_DBG_ERROR,
+				 "%s: Failed to acquire PowerLock (device: %p, error: %s)",
+				 __func__, psDeviceNode, PVRSRVGetErrorString(eError)));
+		return;
+	}
 
-		if (BIT_ISSET(ui32HostSafetyStatus, RGX_CR_SAFETY_EVENT_STATUS__ROGUEXE__FAULT_FW_SHIFT))
+	if (psDevInfo->bRGXPowered)
+	{
+		RGX_CONTEXT_RESET_REASON eResetReason = RGX_CONTEXT_RESET_REASON_NONE;
+		IMG_UINT32 ui32HostSafetyStatus = RGXHostSafetyEvents(psDevInfo);
+
+		if (ui32HostSafetyStatus != 0)
 		{
-			IMG_UINT32 ui32FaultFlag;
-			IMG_UINT32 ui32FaultFW = OSReadHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FAULT_FW_STATUS);
-			IMG_UINT32 ui32CorrectedBitOffset = RGX_CR_FAULT_FW_STATUS_CPU_CORRECT_SHIFT -
-												RGX_CR_FAULT_FW_STATUS_CPU_DETECT_SHIFT;
+			/* clear the safety bus events handled by the Host */
+			OSWriteHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_SAFETY_EVENT_CLEAR__ROGUEXE, ui32HostSafetyStatus);
 
-			PVR_DPF((PVR_DBG_ERROR, "%s: Firmware safety fault status: 0x%X", __func__, ui32FaultFW));
-
-			for (ui32FaultFlag = 0; ui32FaultFlag < ui32CorrectedBitOffset; ui32FaultFlag++)
+			if (BIT_ISSET(ui32HostSafetyStatus, RGX_CR_SAFETY_EVENT_STATUS__ROGUEXE__FAULT_FW_SHIFT))
 			{
-				if (BIT_ISSET(ui32FaultFW, ui32FaultFlag))
+				IMG_UINT32 ui32FaultFlag;
+				IMG_UINT32 ui32FaultFW = OSReadHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FAULT_FW_STATUS);
+				IMG_UINT32 ui32CorrectedBitOffset = RGX_CR_FAULT_FW_STATUS_CPU_CORRECT_SHIFT -
+													RGX_CR_FAULT_FW_STATUS_CPU_DETECT_SHIFT;
+
+				PVR_DPF((PVR_DBG_ERROR, "%s: Firmware safety fault status: 0x%X", __func__, ui32FaultFW));
+
+				for (ui32FaultFlag = 0; ui32FaultFlag < ui32CorrectedBitOffset; ui32FaultFlag++)
 				{
-					PVR_DPF((PVR_DBG_ERROR, "%s: Firmware safety hardware fault detected (0x%lX).",
-						 __func__, BIT(ui32FaultFlag)));
-					eResetReason = RGX_CONTEXT_RESET_REASON_FW_ECC_ERR;
+					if (BIT_ISSET(ui32FaultFW, ui32FaultFlag))
+					{
+						PVR_DPF((PVR_DBG_ERROR, "%s: Firmware safety hardware fault detected (0x%lX).",
+							 __func__, BIT(ui32FaultFlag)));
+						eResetReason = RGX_CONTEXT_RESET_REASON_FW_ECC_ERR;
+					}
+					else if BIT_ISSET(ui32FaultFW, ui32FaultFlag + ui32CorrectedBitOffset)
+					{
+						PVR_DPF((PVR_DBG_WARNING, "%s: Firmware safety hardware fault corrected.(0x%lX).",
+							 __func__, BIT(ui32FaultFlag)));
+
+						/* Only report this if we haven't detected a more serious error */
+						if (eResetReason != RGX_CONTEXT_RESET_REASON_FW_ECC_ERR)
+						{
+							eResetReason = RGX_CONTEXT_RESET_REASON_FW_ECC_OK;
+						}
+					}
 				}
-				else if BIT_ISSET(ui32FaultFW, ui32FaultFlag + ui32CorrectedBitOffset)
+
+				OSWriteHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FAULT_FW_CLEAR, ui32FaultFW);
+			}
+
+			if (BIT_ISSET(ui32HostSafetyStatus, RGX_CR_SAFETY_EVENT_STATUS__ROGUEXE__WATCHDOG_TIMEOUT_SHIFT))
+			{
+				volatile RGXFWIF_POW_STATE ePowState;
+
+				RGXFwSharedMemCacheOpValue(psDevInfo->psRGXFWIfFwSysData->ePowState,
+										   INVALIDATE);
+				ePowState = psDevInfo->psRGXFWIfFwSysData->ePowState;
+
+				if (ePowState != RGXFWIF_POW_OFF)
 				{
-					PVR_DPF((PVR_DBG_WARNING, "%s: Firmware safety hardware fault corrected.(0x%lX).",
-						 __func__, BIT(ui32FaultFlag)));
+					PVR_DPF((PVR_DBG_ERROR, "%s: Safety Watchdog Trigger !", __func__));
 
 					/* Only report this if we haven't detected a more serious error */
 					if (eResetReason != RGX_CONTEXT_RESET_REASON_FW_ECC_ERR)
 					{
-						eResetReason = RGX_CONTEXT_RESET_REASON_FW_ECC_OK;
+						eResetReason = RGX_CONTEXT_RESET_REASON_FW_WATCHDOG;
 					}
 				}
 			}
 
-			OSWriteHWReg32(psDevInfo->pvRegsBaseKM, RGX_CR_FAULT_FW_CLEAR, ui32FaultFW);
-		}
-
-		if (BIT_ISSET(ui32HostSafetyStatus, RGX_CR_SAFETY_EVENT_STATUS__ROGUEXE__WATCHDOG_TIMEOUT_SHIFT))
-		{
-			volatile RGXFWIF_POW_STATE ePowState = psDevInfo->psRGXFWIfFwSysData->ePowState;
-
-			if (ePowState != RGXFWIF_POW_OFF)
+			/* Notify client and system layer of any error */
+			if (eResetReason != RGX_CONTEXT_RESET_REASON_NONE)
 			{
-				PVR_DPF((PVR_DBG_ERROR, "%s: Safety Watchdog Trigger !", __func__));
+				PVRSRV_DEVICE_NODE *psDevNode = psDevInfo->psDeviceNode;
+				PVRSRV_DEVICE_CONFIG *psDevConfig = psDevNode->psDevConfig;
 
-				/* Only report this if we haven't detected a more serious error */
-				if (eResetReason != RGX_CONTEXT_RESET_REASON_FW_ECC_ERR)
+				/* Client notification of device error will be achieved by
+				 * clients calling UM function RGXGetLastDeviceError() */
+				psDevInfo->eLastDeviceError = eResetReason;
+
+				/* Notify system layer of any error */
+				if (psDevConfig->pfnSysDevErrorNotify)
 				{
-					eResetReason = RGX_CONTEXT_RESET_REASON_FW_WATCHDOG;
+					PVRSRV_ROBUSTNESS_NOTIFY_DATA sErrorData = {0};
+
+					sErrorData.eResetReason = eResetReason;
+
+					psDevConfig->pfnSysDevErrorNotify(psDevConfig->hSysData,
+													  &sErrorData);
 				}
 			}
 		}
-
-		/* Notify client and system layer of any error */
-		if (eResetReason != RGX_CONTEXT_RESET_REASON_NONE)
-		{
-			PVRSRV_DEVICE_NODE *psDevNode = psDevInfo->psDeviceNode;
-			PVRSRV_DEVICE_CONFIG *psDevConfig = psDevNode->psDevConfig;
-
-			/* Client notification of device error will be achieved by
-			 * clients calling UM function RGXGetLastDeviceError() */
-			psDevInfo->eLastDeviceError = eResetReason;
-
-			/* Notify system layer of any error */
-			if (psDevConfig->pfnSysDevErrorNotify)
-			{
-				PVRSRV_ROBUSTNESS_NOTIFY_DATA sErrorData = {0};
-
-				sErrorData.eResetReason = eResetReason;
-
-				psDevConfig->pfnSysDevErrorNotify(psDevConfig,
-				                                  &sErrorData);
-			}
-		}
 	}
+
+	PVRSRVPowerUnlock(psDeviceNode);
 }
 
 static IMG_BOOL _WaitForInterruptsTimeoutCheck(PVRSRV_RGXDEV_INFO *psDevInfo)
@@ -353,7 +374,7 @@ static IMG_BOOL _WaitForInterruptsTimeoutCheck(PVRSRV_RGXDEV_INFO *psDevInfo)
 
 #if defined(PVRSRV_DEBUG_LISR_EXECUTION)
 	PVR_DPF((PVR_DBG_ERROR,
-	        "Last RGX_LISRHandler State (DevID %u): 0x%08X Clock: %llu",
+	        "Last RGX_LISRHandler State (DevID %u): 0x%08X Clock: %" IMG_UINT64_FMTSPEC,
 			 psDeviceNode->sDevId.ui32InternalID,
 			 psDeviceNode->sLISRExecutionInfo.ui32Status,
 			 psDeviceNode->sLISRExecutionInfo.ui64Clockns));
@@ -375,7 +396,7 @@ void RGX_WaitForInterruptsTimeout(PVRSRV_RGXDEV_INFO *psDevInfo)
 {
 	IMG_BOOL bScheduleMISR;
 
-	if (PVRSRV_VZ_MODE_IS(GUEST))
+	if (PVRSRV_VZ_MODE_IS(GUEST, DEVINFO, psDevInfo))
 	{
 		bScheduleMISR = IMG_TRUE;
 	}
@@ -403,6 +424,9 @@ static inline IMG_BOOL RGXAckHwIrq(PVRSRV_RGXDEV_INFO *psDevInfo,
 {
 	IMG_UINT32 ui32IRQStatus = OSReadHWReg32(psDevInfo->pvRegsBaseKM, ui32IRQStatusReg);
 
+	/* clear only the pending bit of the thread that triggered this interrupt */
+	ui32IRQClearMask &= ui32IRQStatus;
+
 	if (ui32IRQStatus & ui32IRQStatusEventMsk)
 	{
 		/* acknowledge and clear the interrupt */
@@ -416,7 +440,7 @@ static inline IMG_BOOL RGXAckHwIrq(PVRSRV_RGXDEV_INFO *psDevInfo,
 	}
 }
 
-static IMG_BOOL RGXAckIrqMETA(PVRSRV_RGXDEV_INFO *psDevInfo)
+static __maybe_unused IMG_BOOL RGXAckIrqMETA(PVRSRV_RGXDEV_INFO *psDevInfo)
 {
 	return RGXAckHwIrq(psDevInfo,
 					   RGX_CR_META_SP_MSLVIRQSTATUS,
@@ -425,6 +449,7 @@ static IMG_BOOL RGXAckIrqMETA(PVRSRV_RGXDEV_INFO *psDevInfo)
 					   RGX_CR_META_SP_MSLVIRQSTATUS_TRIGVECT2_CLRMSK);
 }
 
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 static IMG_BOOL RGXAckIrqMIPS(PVRSRV_RGXDEV_INFO *psDevInfo)
 {
 	return RGXAckHwIrq(psDevInfo,
@@ -433,6 +458,7 @@ static IMG_BOOL RGXAckIrqMIPS(PVRSRV_RGXDEV_INFO *psDevInfo)
 					   RGX_CR_MIPS_WRAPPER_IRQ_CLEAR,
 					   RGX_CR_MIPS_WRAPPER_IRQ_CLEAR_EVENT_EN);
 }
+#endif
 
 static IMG_BOOL RGXAckIrqDedicated(PVRSRV_RGXDEV_INFO *psDevInfo)
 {
@@ -442,9 +468,51 @@ static IMG_BOOL RGXAckIrqDedicated(PVRSRV_RGXDEV_INFO *psDevInfo)
 		 * register bank 0 */
 	return RGXAckHwIrq(psDevInfo,
 					   RGX_CR_IRQ_OS0_EVENT_STATUS,
-					   RGX_CR_IRQ_OS0_EVENT_STATUS_SOURCE_EN,
+					   ~RGX_CR_IRQ_OS0_EVENT_STATUS_SOURCE_CLRMSK,
 					   RGX_CR_IRQ_OS0_EVENT_CLEAR,
-					   RGX_CR_IRQ_OS0_EVENT_CLEAR_SOURCE_EN);
+					   ~RGX_CR_IRQ_OS0_EVENT_CLEAR_SOURCE_CLRMSK);
+}
+
+static PVRSRV_ERROR RGXSetAckIrq(PVRSRV_RGXDEV_INFO *psDevInfo)
+{
+	if ((RGX_IS_FEATURE_SUPPORTED(psDevInfo, IRQ_PER_OS)) && (!PVRSRV_VZ_MODE_IS(NATIVE, DEVINFO, psDevInfo)))
+	{
+		psDevInfo->pfnRGXAckIrq = RGXAckIrqDedicated;
+	}
+	else if (PVRSRV_VZ_MODE_IS(GUEST, DEVINFO, psDevInfo))
+	{
+		psDevInfo->pfnRGXAckIrq = NULL;
+	}
+	else
+	{
+		/* native and host drivers must clear the unique GPU physical interrupt */
+		if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, MIPS))
+		{
+			psDevInfo->pfnRGXAckIrq = RGXAckIrqMIPS;
+		}
+		else if (RGX_IS_FEATURE_VALUE_SUPPORTED(psDevInfo, META))
+		{
+			psDevInfo->pfnRGXAckIrq = RGXAckIrqMETA;
+		}
+		else if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, RISCV_FW_PROCESSOR))
+		{
+			psDevInfo->pfnRGXAckIrq = RGXAckIrqDedicated;
+		}
+		else
+		{
+			PVR_DPF((PVR_DBG_ERROR, "%s: GPU IRQ clearing mechanism not implemented "
+									"for this architecture.", __func__));
+			return PVRSRV_ERROR_NOT_IMPLEMENTED;
+		}
+	}
+
+#if defined(RGX_IRQ_HYPERV_HANDLER)
+	/* The hypervisor receives and acknowledges the GPU irq, then it injects an
+	 * irq only in the recipient OS. The KM driver doesn't handle the GPU irq line */
+	psDevInfo->pfnRGXAckIrq = NULL;
+#endif
+
+	return PVRSRV_OK;
 }
 
 static IMG_BOOL RGX_LISRHandler(void *pvData)
@@ -461,6 +529,7 @@ static IMG_BOOL RGX_LISRHandler(void *pvData)
 		get_irq_cnt_val(ui32IrqCnt, ui32idx, psDevInfo);
 		UPDATE_LISR_DBG_SNAPSHOT(ui32idx, ui32IrqCnt);
 	}
+
 	UPDATE_LISR_DBG_STATUS(RGX_LISR_INIT);
 	UPDATE_LISR_DBG_TIMESTAMP();
 #endif
@@ -502,11 +571,16 @@ static IMG_BOOL RGX_LISRHandler(void *pvData)
 	}
 	else
 	{
+#if defined(SUPPORT_AUTOVZ)
 		/* AutoVz drivers rebooting while the firmware is active must acknowledge
 		 * and clear the hw IRQ line before the RGXInit() has finished. */
-		if (!(psDevInfo->psDeviceNode->bAutoVzFwIsUp &&
-			  (psDevInfo->pfnRGXAckIrq != NULL) &&
-			  psDevInfo->pfnRGXAckIrq(psDevInfo)))
+		if ((psDevInfo->pfnRGXAckIrq != NULL) &&
+			 psDevInfo->pfnRGXAckIrq(psDevInfo))
+		{
+			bIrqAcknowledged = IMG_TRUE;
+		}
+		else
+#endif
 		{
 			UPDATE_LISR_DBG_STATUS(RGX_LISR_DEVICE_NOT_POWERED);
 		}
@@ -558,8 +632,12 @@ static void RGX_MISRHandler_CheckFWActivePowerState(void *psDevice)
 {
 	PVRSRV_DEVICE_NODE *psDeviceNode = psDevice;
 	PVRSRV_RGXDEV_INFO *psDevInfo = psDeviceNode->pvDevice;
-	const RGXFWIF_SYSDATA *psFwSysData = psDevInfo->psRGXFWIfFwSysData;
+	const RGXFWIF_SYSDATA *psFwSysData;
 	PVRSRV_ERROR eError = PVRSRV_OK;
+
+	RGXFwSharedMemCacheOpValue(psDevInfo->psRGXFWIfFwSysData->ePowState,
+	                           INVALIDATE);
+	psFwSysData = psDevInfo->psRGXFWIfFwSysData;
 
 	if (psFwSysData->ePowState == RGXFWIF_POW_ON || psFwSysData->ePowState == RGXFWIF_POW_IDLE)
 	{
@@ -594,40 +672,34 @@ static void RGX_MISRHandler_CheckFWActivePowerState(void *psDevice)
 #define GPU_IDLE       RGXFWIF_GPU_UTIL_STATE_IDLE
 #define GPU_ACTIVE     RGXFWIF_GPU_UTIL_STATE_ACTIVE
 #define GPU_BLOCKED    RGXFWIF_GPU_UTIL_STATE_BLOCKED
+#define GPU_INACTIVE   RGXFWIF_GPU_UTIL_STATE_INACTIVE
 #define MAX_ITERATIONS 64
+#define MAX_DIFF_TIME_NS (300000ULL)
+#define MAX_DIFF_DM_TIME_NS (MAX_DIFF_TIME_NS >> RGXFWIF_DM_OS_TIMESTAMP_SHIFT)
 
 static PVRSRV_ERROR RGXGetGpuUtilStats(PVRSRV_DEVICE_NODE *psDeviceNode,
                                        IMG_HANDLE hGpuUtilUser,
                                        RGXFWIF_GPU_UTIL_STATS *psReturnStats)
 {
 	PVRSRV_RGXDEV_INFO *psDevInfo = psDeviceNode->pvDevice;
-	const volatile RGXFWIF_GPU_UTIL_FWCB *psUtilFWCb = psDevInfo->psRGXFWIfGpuUtilFWCb;
+	RGXFWIF_GPU_STATS sStats;
 	RGXFWIF_GPU_UTIL_STATS *psAggregateStats;
-	IMG_UINT64 (*paaui64DMOSTmpCounters)[RGX_NUM_DRIVERS_SUPPORTED][RGXFWIF_GPU_UTIL_STATE_NUM];
+	IMG_UINT64 (*paaui64DMOSTmpCounters)[RGX_NUM_DRIVERS_SUPPORTED][RGXFWIF_GPU_UTIL_REDUCED_STATES_NUM];
 	IMG_UINT64 (*paui64DMOSTmpLastWord)[RGX_NUM_DRIVERS_SUPPORTED];
 	IMG_UINT64 (*paui64DMOSTmpLastState)[RGX_NUM_DRIVERS_SUPPORTED];
 	IMG_UINT64 (*paui64DMOSTmpLastPeriod)[RGX_NUM_DRIVERS_SUPPORTED];
 	IMG_UINT64 (*paui64DMOSTmpLastTime)[RGX_NUM_DRIVERS_SUPPORTED];
 	IMG_UINT64 ui64TimeNow;
+	IMG_UINT64 ui64TimeNowShifted;
 	IMG_UINT32 ui32Attempts;
 	IMG_UINT32 ui32Remainder;
 	IMG_UINT32 ui32DriverID;
 	IMG_UINT32 ui32MaxDMCount;
 	RGXFWIF_DM eDM;
 
-
 	/***** (1) Initialise return stats *****/
 
 	psReturnStats->bValid = IMG_FALSE;
-	psReturnStats->ui64GpuStatIdle       = 0;
-	psReturnStats->ui64GpuStatActive     = 0;
-	psReturnStats->ui64GpuStatBlocked    = 0;
-	psReturnStats->ui64GpuStatCumulative = 0;
-
-	memset(psReturnStats->aaui64DMOSStatIdle, 0, sizeof(psReturnStats->aaui64DMOSStatIdle));
-	memset(psReturnStats->aaui64DMOSStatActive, 0, sizeof(psReturnStats->aaui64DMOSStatActive));
-	memset(psReturnStats->aaui64DMOSStatBlocked, 0, sizeof(psReturnStats->aaui64DMOSStatBlocked));
-	memset(psReturnStats->aaui64DMOSStatCumulative, 0, sizeof(psReturnStats->aaui64DMOSStatCumulative));
 
 	if (hGpuUtilUser == NULL)
 	{
@@ -635,81 +707,152 @@ static PVRSRV_ERROR RGXGetGpuUtilStats(PVRSRV_DEVICE_NODE *psDeviceNode,
 	}
 	psAggregateStats = hGpuUtilUser;
 
-	ui32MaxDMCount = psDevInfo->sDevFeatureCfg.ui32MAXDMCount;
+	/* decrease by 1 to account for excluding GP DM from the statics */;
+	ui32MaxDMCount =  psDevInfo->sDevFeatureCfg.ui32MAXDMCount-1;
 
-	/* Allocate temporary counters used in the attempts loop */
-	paaui64DMOSTmpCounters  = OSAllocMem(sizeof(*paaui64DMOSTmpCounters) * ui32MaxDMCount);
-	PVR_LOG_GOTO_IF_FALSE(paaui64DMOSTmpCounters != NULL, "OSAllocMem:1", failTmpCountersAlloc);
-	paui64DMOSTmpLastWord   = OSAllocMem(sizeof(*paui64DMOSTmpLastWord) * ui32MaxDMCount);
-	PVR_LOG_GOTO_IF_FALSE(paui64DMOSTmpLastWord != NULL, "OSAllocMem:2", failTmpLastWordAlloc);
-	paui64DMOSTmpLastState  = OSAllocMem(sizeof(*paui64DMOSTmpLastState) * ui32MaxDMCount);
-	PVR_LOG_GOTO_IF_FALSE(paui64DMOSTmpLastState != NULL, "OSAllocMem:3", failTmpLastStateAlloc);
-	paui64DMOSTmpLastPeriod = OSAllocMem(sizeof(*paui64DMOSTmpLastPeriod) * ui32MaxDMCount);
-	PVR_LOG_GOTO_IF_FALSE(paui64DMOSTmpLastPeriod != NULL, "OSAllocMem:4", failTmpLastPeriodAlloc);
-	paui64DMOSTmpLastTime   = OSAllocMem(sizeof(*paui64DMOSTmpLastTime) * ui32MaxDMCount);
-	PVR_LOG_GOTO_IF_FALSE(paui64DMOSTmpLastTime != NULL, "OSAllocMem:5", failTmpLastTimeAlloc);
+	/* Reset temporary counters used in the attempts loop */
+	paaui64DMOSTmpCounters  = &psAggregateStats->sTempGpuStats.aaaui64DMOSTmpCounters[0];
+	paui64DMOSTmpLastWord   = &psAggregateStats->sTempGpuStats.aaui64DMOSTmpLastWord[0];
+	paui64DMOSTmpLastState  = &psAggregateStats->sTempGpuStats.aaui64DMOSTmpLastState[0];
+	paui64DMOSTmpLastPeriod = &psAggregateStats->sTempGpuStats.aaui64DMOSTmpLastPeriod[0];
+	paui64DMOSTmpLastTime   = &psAggregateStats->sTempGpuStats.aaui64DMOSTmpLastTime[0];
+
+	RGXFwSharedMemCacheOpPtr(psDevInfo->psRGXFWIfGpuUtilFW, INVALIDATE);
 
 	/* Try to acquire GPU utilisation counters and repeat if the FW is in the middle of an update */
 	for (ui32Attempts = 0; ui32Attempts < 4; ui32Attempts++)
 	{
-		const volatile IMG_UINT64 *pui64GpuStatsCounters = &psUtilFWCb->aui64GpuStatsCounters[0];
-		const volatile IMG_UINT64 (*paui64DMOSLastWord)[RGXFW_MAX_NUM_OSIDS] = &psUtilFWCb->aaui64DMOSLastWord[0];
-		const volatile IMG_UINT64 (*paaui64DMOSStatsCounters)[RGXFW_MAX_NUM_OSIDS][RGXFWIF_GPU_UTIL_STATE_NUM] = &psUtilFWCb->aaaui64DMOSStatsCounters[0];
-
 		IMG_UINT64 aui64GpuTmpCounters[RGXFWIF_GPU_UTIL_STATE_NUM] = {0};
 		IMG_UINT64 ui64GpuLastPeriod = 0, ui64GpuLastWord = 0, ui64GpuLastState = 0, ui64GpuLastTime = 0;
-		IMG_UINT32 i = 0;
-
 
 		/***** (2) Get latest data from shared area *****/
 
-		OSLockAcquire(psDevInfo->hGPUUtilLock);
-
-		/*
-		 * First attempt at detecting if the FW is in the middle of an update.
-		 * This should also help if the FW is in the middle of a 64 bit variable update.
-		 */
-		while (((ui64GpuLastWord != psUtilFWCb->ui64GpuLastWord) ||
-				(aui64GpuTmpCounters[ui64GpuLastState] !=
-				 pui64GpuStatsCounters[ui64GpuLastState])) &&
-			   (i < MAX_ITERATIONS))
+		FOREACH_SUPPORTED_DRIVER(ui32DriverID)
 		{
-			ui64GpuLastWord  = psUtilFWCb->ui64GpuLastWord;
-			ui64GpuLastState = RGXFWIF_GPU_UTIL_GET_STATE(ui64GpuLastWord);
-			aui64GpuTmpCounters[GPU_IDLE]    = pui64GpuStatsCounters[GPU_IDLE];
-			aui64GpuTmpCounters[GPU_ACTIVE]  = pui64GpuStatsCounters[GPU_ACTIVE];
-			aui64GpuTmpCounters[GPU_BLOCKED] = pui64GpuStatsCounters[GPU_BLOCKED];
+			IMG_UINT64 aui64StatsCountersNew[RGXFWIF_GPU_UTIL_STATE_NUM];
+			IMG_UINT64 ui64GpuLastWordNew;
+			RGXFWIF_GPU_STATS sStatsNew;
+			IMG_UINT32 i = 0;
 
-			for (eDM = 0; eDM < ui32MaxDMCount; eDM++)
+			ui64GpuLastWord = 0;
+			ui64GpuLastState = 0;
+
+			OSLockAcquire(psDevInfo->hGPUUtilLock);
+
+			/* Copy data from device memory */
+			memcpy(&sStatsNew, &psDevInfo->psRGXFWIfGpuUtilFW->sStats[ui32DriverID], sizeof(sStats));
+			memcpy(&ui64GpuLastWordNew, &psDevInfo->psRGXFWIfGpuUtilFW->ui64GpuLastWord, sizeof(ui64GpuLastWord));
+			memcpy(aui64StatsCountersNew, psDevInfo->psRGXFWIfGpuUtilFW->aui64GpuStatsCounters, sizeof(aui64StatsCountersNew));
+
+			/*
+			 * First attempt at detecting if the FW is in the middle of an update.
+			 * This should also help if the FW is in the middle of a 64 bit variable update.
+			 * This loop must be fast. Faster than FW updates the stats.
+			 */
+			for (i = 0; i < MAX_ITERATIONS; i++)
 			{
-				FOREACH_SUPPORTED_DRIVER(ui32DriverID)
+				IMG_UINT32 j,k;
+				IMG_BOOL bRetry = IMG_FALSE;
+
+				if (i > 0)
 				{
-					paui64DMOSTmpLastWord[eDM][ui32DriverID]  = paui64DMOSLastWord[eDM][ui32DriverID];
-					paui64DMOSTmpLastState[eDM][ui32DriverID] = RGXFWIF_GPU_UTIL_GET_STATE(paui64DMOSTmpLastWord[eDM][ui32DriverID]);
-					paaui64DMOSTmpCounters[eDM][ui32DriverID][GPU_IDLE]    = paaui64DMOSStatsCounters[eDM][ui32DriverID][GPU_IDLE];
-					paaui64DMOSTmpCounters[eDM][ui32DriverID][GPU_ACTIVE]  = paaui64DMOSStatsCounters[eDM][ui32DriverID][GPU_ACTIVE];
-					paaui64DMOSTmpCounters[eDM][ui32DriverID][GPU_BLOCKED] = paaui64DMOSStatsCounters[eDM][ui32DriverID][GPU_BLOCKED];
+					/* On retry keep previous data */
+					ui64GpuLastWordNew = ui64GpuLastWord;
+					memcpy(aui64StatsCountersNew, aui64GpuTmpCounters, sizeof(aui64StatsCountersNew));
+					memcpy(&sStatsNew, &sStats, sizeof(sStatsNew));
+				}
+
+				/* Copy data from device memory */
+				memcpy(&sStats, &psDevInfo->psRGXFWIfGpuUtilFW->sStats[ui32DriverID], sizeof(sStats));
+				memcpy(&ui64GpuLastWord, &psDevInfo->psRGXFWIfGpuUtilFW->ui64GpuLastWord, sizeof(ui64GpuLastWord));
+				memcpy(aui64GpuTmpCounters, psDevInfo->psRGXFWIfGpuUtilFW->aui64GpuStatsCounters, sizeof(aui64GpuTmpCounters));
+
+				/* Check for abnormal time difference between reads */
+				if (RGXFWIF_GPU_UTIL_GET_TIME(ui64GpuLastWord) - RGXFWIF_GPU_UTIL_GET_TIME(ui64GpuLastWordNew) > MAX_DIFF_TIME_NS)
+				{
+					bRetry = IMG_TRUE;
+					continue;
+				}
+
+				for (j = 0; j < RGXFWIF_GPU_UTIL_STATE_NUM; j++)
+				{
+					/* Check for abnormal time difference between reads */
+					if (aui64GpuTmpCounters[j] - aui64StatsCountersNew[j] > MAX_DIFF_TIME_NS)
+					{
+						bRetry = IMG_TRUE;
+						break;
+					}
+				}
+
+				if (bRetry)
+				{
+					continue;
+				}
+
+				/* Check for DM counters wrapped or
+				   abnormal time difference between reads.
+				   The DM time is shifted by RGXFWIF_DM_OS_TIMESTAMP_SHIFT */
+				for (j = 0; j < RGXFWIF_GPU_UTIL_DM_MAX; j++)
+				{
+					if (sStats.aui32DMOSLastWordWrap[j] != sStatsNew.aui32DMOSLastWordWrap[j] ||
+						RGXFWIF_GPU_UTIL_GET_TIME32(sStats.aui32DMOSLastWord[j]) - RGXFWIF_GPU_UTIL_GET_TIME32(sStatsNew.aui32DMOSLastWord[j]) > MAX_DIFF_DM_TIME_NS)
+					{
+						bRetry = IMG_TRUE;
+						break;
+					}
+
+					for (k = 0; k < RGXFWIF_GPU_UTIL_REDUCED_STATES_NUM; k++)
+					{
+						if (sStats.aaui32DMOSCountersWrap[j][k] != sStatsNew.aaui32DMOSCountersWrap[j][k] ||
+							sStats.aaui32DMOSStatsCounters[j][k] - sStatsNew.aaui32DMOSStatsCounters[j][k] > MAX_DIFF_DM_TIME_NS)
+						{
+							bRetry = IMG_TRUE;
+							break;
+						}
+
+					}
+
+					if (bRetry)
+					{
+						break;
+					}
+				}
+
+				if (!bRetry)
+				{
+					/* Stats are good*/
+					break;
 				}
 			}
 
-			i++;
-		}
+			OSLockRelease(psDevInfo->hGPUUtilLock);
 
-		OSLockRelease(psDevInfo->hGPUUtilLock);
+			ui64GpuLastState = RGXFWIF_GPU_UTIL_GET_STATE(ui64GpuLastWord);
 
-		if (i == MAX_ITERATIONS)
-		{
-			PVR_DPF((PVR_DBG_WARNING,
-			         "RGXGetGpuUtilStats could not get reliable data after trying %u times", i));
+			if (i == MAX_ITERATIONS)
+			{
+				PVR_DPF((PVR_DBG_WARNING,
+						 "RGXGetGpuUtilStats could not get reliable data after trying %u times", i));
 
-			OSFreeMem(paaui64DMOSTmpCounters);
-			OSFreeMem(paui64DMOSTmpLastWord);
-			OSFreeMem(paui64DMOSTmpLastState);
-			OSFreeMem(paui64DMOSTmpLastPeriod);
-			OSFreeMem(paui64DMOSTmpLastTime);
+				return PVRSRV_ERROR_TIMEOUT;
+			}
 
-			return PVRSRV_ERROR_TIMEOUT;
-		}
+			for (eDM = 0; eDM < ui32MaxDMCount; eDM++)
+			{
+				paui64DMOSTmpLastWord[eDM][ui32DriverID]  =
+					((IMG_UINT64)sStats.aui32DMOSLastWordWrap[eDM] << 32) + sStats.aui32DMOSLastWord[eDM];
+				paui64DMOSTmpLastState[eDM][ui32DriverID] = RGXFWIF_GPU_UTIL_GET_STATE(paui64DMOSTmpLastWord[eDM][ui32DriverID]);
+				if (paui64DMOSTmpLastState[eDM][ui32DriverID] != GPU_ACTIVE)
+				{
+					paui64DMOSTmpLastState[eDM][ui32DriverID] = GPU_INACTIVE;
+				}
+				paaui64DMOSTmpCounters[eDM][ui32DriverID][GPU_INACTIVE] = (IMG_UINT64)sStats.aaui32DMOSStatsCounters[eDM][GPU_INACTIVE] +
+					((IMG_UINT64)sStats.aaui32DMOSCountersWrap[eDM][GPU_INACTIVE] << 32);
+				paaui64DMOSTmpCounters[eDM][ui32DriverID][GPU_ACTIVE]  = (IMG_UINT64)sStats.aaui32DMOSStatsCounters[eDM][GPU_ACTIVE] +
+					((IMG_UINT64)sStats.aaui32DMOSCountersWrap[eDM][GPU_ACTIVE] << 32);
+			}
+
+		} /* FOREACH_SUPPORTED_DRIVER(ui32DriverID) */
 
 
 		/***** (3) Compute return stats *****/
@@ -733,24 +876,22 @@ static PVRSRV_ERROR RGXGetGpuUtilStats(PVRSRV_DEVICE_NODE *psDeviceNode,
 		                                       psReturnStats->ui64GpuStatActive +
 		                                       psReturnStats->ui64GpuStatBlocked;
 
+		/* convert time into the same units as used by fw */
+		ui64TimeNowShifted  = ui64TimeNow >> RGXFWIF_DM_OS_TIMESTAMP_SHIFT;
 		for (eDM = 0; eDM < ui32MaxDMCount; eDM++)
 		{
 			FOREACH_SUPPORTED_DRIVER(ui32DriverID)
 			{
 				paui64DMOSTmpLastTime[eDM][ui32DriverID]   = RGXFWIF_GPU_UTIL_GET_TIME(paui64DMOSTmpLastWord[eDM][ui32DriverID]);
-				paui64DMOSTmpLastPeriod[eDM][ui32DriverID] = RGXFWIF_GPU_UTIL_GET_PERIOD(ui64TimeNow, paui64DMOSTmpLastTime[eDM][ui32DriverID]);
+				paui64DMOSTmpLastPeriod[eDM][ui32DriverID] = RGXFWIF_GPU_UTIL_GET_PERIOD(ui64TimeNowShifted , paui64DMOSTmpLastTime[eDM][ui32DriverID]);
 				paaui64DMOSTmpCounters[eDM][ui32DriverID][paui64DMOSTmpLastState[eDM][ui32DriverID]] += paui64DMOSTmpLastPeriod[eDM][ui32DriverID];
-
 				/* Get statistics for a user since its last request */
-				psReturnStats->aaui64DMOSStatIdle[eDM][ui32DriverID] = RGXFWIF_GPU_UTIL_GET_PERIOD(paaui64DMOSTmpCounters[eDM][ui32DriverID][GPU_IDLE],
-				                                                             psAggregateStats->aaui64DMOSStatIdle[eDM][ui32DriverID]);
+				psReturnStats->aaui64DMOSStatInactive[eDM][ui32DriverID] = RGXFWIF_GPU_UTIL_GET_PERIOD(paaui64DMOSTmpCounters[eDM][ui32DriverID][GPU_INACTIVE],
+				                                                             psAggregateStats->aaui64DMOSStatInactive[eDM][ui32DriverID]);
 				psReturnStats->aaui64DMOSStatActive[eDM][ui32DriverID] = RGXFWIF_GPU_UTIL_GET_PERIOD(paaui64DMOSTmpCounters[eDM][ui32DriverID][GPU_ACTIVE],
 				                                                               psAggregateStats->aaui64DMOSStatActive[eDM][ui32DriverID]);
-				psReturnStats->aaui64DMOSStatBlocked[eDM][ui32DriverID] = RGXFWIF_GPU_UTIL_GET_PERIOD(paaui64DMOSTmpCounters[eDM][ui32DriverID][GPU_BLOCKED],
-				                                                                psAggregateStats->aaui64DMOSStatBlocked[eDM][ui32DriverID]);
-				psReturnStats->aaui64DMOSStatCumulative[eDM][ui32DriverID] = psReturnStats->aaui64DMOSStatIdle[eDM][ui32DriverID] +
-				                                       psReturnStats->aaui64DMOSStatActive[eDM][ui32DriverID] +
-				                                       psReturnStats->aaui64DMOSStatBlocked[eDM][ui32DriverID];
+				psReturnStats->aaui64DMOSStatCumulative[eDM][ui32DriverID] = psReturnStats->aaui64DMOSStatInactive[eDM][ui32DriverID] +
+				                                       psReturnStats->aaui64DMOSStatActive[eDM][ui32DriverID];
 			}
 		}
 
@@ -791,9 +932,8 @@ static PVRSRV_ERROR RGXGetGpuUtilStats(PVRSRV_DEVICE_NODE *psDeviceNode,
 	{
 		FOREACH_SUPPORTED_DRIVER(ui32DriverID)
 		{
-			psAggregateStats->aaui64DMOSStatIdle[eDM][ui32DriverID]    += psReturnStats->aaui64DMOSStatIdle[eDM][ui32DriverID];
+			psAggregateStats->aaui64DMOSStatInactive[eDM][ui32DriverID]    += psReturnStats->aaui64DMOSStatInactive[eDM][ui32DriverID];
 			psAggregateStats->aaui64DMOSStatActive[eDM][ui32DriverID]  += psReturnStats->aaui64DMOSStatActive[eDM][ui32DriverID];
-			psAggregateStats->aaui64DMOSStatBlocked[eDM][ui32DriverID] += psReturnStats->aaui64DMOSStatBlocked[eDM][ui32DriverID];
 		}
 	}
 
@@ -804,28 +944,6 @@ static PVRSRV_ERROR RGXGetGpuUtilStats(PVRSRV_DEVICE_NODE *psDeviceNode,
 	psReturnStats->ui64GpuStatBlocked    = OSDivide64(psReturnStats->ui64GpuStatBlocked, 1000, &ui32Remainder);
 	psReturnStats->ui64GpuStatCumulative = OSDivide64(psReturnStats->ui64GpuStatCumulative, 1000, &ui32Remainder);
 
-	for (eDM = 0; eDM < ui32MaxDMCount; eDM++)
-	{
-		FOREACH_SUPPORTED_DRIVER(ui32DriverID)
-		{
-			psReturnStats->aaui64DMOSStatIdle[eDM][ui32DriverID]       = OSDivide64(psReturnStats->aaui64DMOSStatIdle[eDM][ui32DriverID], 1000, &ui32Remainder);
-			psReturnStats->aaui64DMOSStatActive[eDM][ui32DriverID]     = OSDivide64(psReturnStats->aaui64DMOSStatActive[eDM][ui32DriverID], 1000, &ui32Remainder);
-			psReturnStats->aaui64DMOSStatBlocked[eDM][ui32DriverID]    = OSDivide64(psReturnStats->aaui64DMOSStatBlocked[eDM][ui32DriverID], 1000, &ui32Remainder);
-			psReturnStats->aaui64DMOSStatCumulative[eDM][ui32DriverID] = OSDivide64(psReturnStats->aaui64DMOSStatCumulative[eDM][ui32DriverID], 1000, &ui32Remainder);
-		}
-	}
-
-	OSFreeMem(paui64DMOSTmpLastTime);
-failTmpLastTimeAlloc:
-	OSFreeMem(paui64DMOSTmpLastPeriod);
-failTmpLastPeriodAlloc:
-	OSFreeMem(paui64DMOSTmpLastState);
-failTmpLastStateAlloc:
-	OSFreeMem(paui64DMOSTmpLastWord);
-failTmpLastWordAlloc:
-	OSFreeMem(paaui64DMOSTmpCounters);
-
-failTmpCountersAlloc:
 	/* Check that the return stats make sense */
 	if (psReturnStats->ui64GpuStatCumulative == 0)
 	{
@@ -837,7 +955,23 @@ failTmpCountersAlloc:
 		 * When such an event happens frequently, timers or the aggregate
 		 * stats might not be accurate...
 		 */
+#if defined(VIRTUAL_PLATFORM)
+		/* To avoid spamming the console logging system on emulated devices,
+		 * we special-case so that we will only produce a single message per
+		 * driver invocation. This should reduce the time spent logging
+		 * information which is not relevant for very slow timers found in
+		 * VP device configurations
+		 */
+		static IMG_BOOL bFirstTime = IMG_TRUE;
+
+		if (bFirstTime)
+		{
+			bFirstTime = IMG_FALSE;
+#endif
 		PVR_DPF((PVR_DBG_WARNING, "RGXGetGpuUtilStats could not get reliable data."));
+#if defined(VIRTUAL_PLATFORM)
+		}
+#endif	/* defined(VIRTUAL_PLATFORM) */
 		return PVRSRV_ERROR_RESOURCE_UNAVAILABLE;
 	}
 
@@ -900,11 +1034,16 @@ static void RGX_MISRHandler_Main (void *pvData)
 	RGXPDVFSCheckCoreClkRateChange(psDeviceNode->pvDevice);
 #endif
 
-	/* Handle Safety events if necessary */
-	RGXSafetyEventHandler(psDeviceNode->pvDevice);
+	/* Only execute SafetyEventHandler if RGX_FEATURE_SAFETY_EVENT is on */
+	if (PVRSRV_GET_DEVICE_FEATURE_VALUE(psDeviceNode, ECC_RAMS) > 0 ||
+		PVRSRV_IS_FEATURE_SUPPORTED(psDeviceNode, WATCHDOG_TIMER))
+	{
+		/* Handle Safety events if necessary */
+		RGXSafetyEventHandler(psDeviceNode->pvDevice);
+	}
 
 	/* Signal the global event object */
-	PVRSRVSignalGlobalEO();
+	PVRSRVSignalDriverWideEO();
 
 	/* Process the Firmware CCB for pending commands */
 	RGXCheckFirmwareCCB(psDeviceNode->pvDevice);
@@ -913,7 +1052,7 @@ static void RGX_MISRHandler_Main (void *pvData)
 	RGXTimeCorrRestartPeriodic(psDeviceNode);
 
 #if defined(SUPPORT_WORKLOAD_ESTIMATION)
-	if (!PVRSRV_VZ_MODE_IS(GUEST))
+	if (!PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))
 	{
 		/* Process Workload Estimation Specific commands from the FW */
 		WorkEstCheckFirmwareCCB(psDeviceNode->pvDevice);
@@ -928,7 +1067,7 @@ static void RGX_MISRHandler_Main (void *pvData)
 #endif /* !defined(NO_HARDWARE) */
 
 
-#if defined(PDUMP)
+#if defined(RGX_FEATURE_MIPS_BIT_MASK) && defined(PDUMP)
 static PVRSRV_ERROR RGXPDumpBootldrData(PVRSRV_DEVICE_NODE *psDeviceNode,
 		PVRSRV_RGXDEV_INFO *psDevInfo)
 {
@@ -937,7 +1076,7 @@ static PVRSRV_ERROR RGXPDumpBootldrData(PVRSRV_DEVICE_NODE *psDeviceNode,
 	IMG_DEV_PHYADDR sTmpAddr;
 	IMG_UINT32 ui32BootConfOffset, ui32ParamOffset, i;
 	PVRSRV_ERROR eError;
-	PVRSRV_VZ_RET_IF_MODE(GUEST, PVRSRV_OK);
+	PVRSRV_VZ_RET_IF_MODE(GUEST, DEVNODE, psDeviceNode, PVRSRV_OK);
 
 	psFWDataPMR = (PMR *)(psDevInfo->psRGXFWDataMemDesc->psImport->hPMR);
 	ui32BootConfOffset = RGXGetFWImageSectionOffset(NULL, MIPS_BOOT_DATA);
@@ -1029,54 +1168,60 @@ static PVRSRV_ERROR RGXSetPowerParams(PVRSRV_RGXDEV_INFO   *psDevInfo,
                                       PVRSRV_DEVICE_CONFIG *psDevConfig)
 {
 	PVRSRV_ERROR eError = PVRSRV_OK;
+	IMG_DEV_PHYADDR sKernelMMUCtxPCAddr;
+	IMG_BOOL bPremappedFw;
 
-	PVRSRV_VZ_RET_IF_MODE(GUEST, PVRSRV_OK);
+	PVRSRV_VZ_RET_IF_MODE(GUEST, DEVCFG, psDevConfig, PVRSRV_OK);
 
 	/* Save information used on power transitions for later
 	 * (when RGXStart and RGXStop are executed)
 	 */
-	psDevInfo->sLayerParams.psDevInfo = psDevInfo;
-	psDevInfo->sLayerParams.psDevConfig = psDevConfig;
 #if defined(PDUMP)
 	psDevInfo->sLayerParams.ui32PdumpFlags = PDUMP_FLAGS_CONTINUOUS;
 #endif
-	if (RGX_IS_FEATURE_VALUE_SUPPORTED(psDevInfo, META) ||
+
+#if defined(SUPPORT_TRUSTED_DEVICE) && defined(RGX_PREMAP_FW_HEAPS)
+	/* Rogue drivers with security support and premapped fw heaps
+	 * always have their fw heap premapped by the TEE */
+	bPremappedFw = IMG_TRUE;
+#else
+	/* If AutoVz firmware is up at this stage, the driver initialised it
+	 * during a previous life-cycle. The firmware's memory is already pre-mapped
+	 * and the MMU page tables reside in the predetermined memory carveout.
+	 * The Kernel MMU Context created in this life-cycle is a dummy structure
+	 * that is not used for mapping.
+	 * To program the Device's BIF with the correct PC address, use the base
+	 * address of the carveout reserved for MMU mappings as Kernel MMU PC Address */
+	bPremappedFw = psDevInfo->psDeviceNode->bAutoVzFwIsUp;
+#endif
+
+	if (bPremappedFw)
+	{
+		IMG_DEV_PHYADDR sDevPAddr;
+		PHYS_HEAP *psFwPageTableHeap = psDevInfo->psDeviceNode->apsPhysHeap[PVRSRV_PHYS_HEAP_FW_PREMAP_PT];
+
+		PVR_LOG_RETURN_IF_FALSE((NULL != psFwPageTableHeap),
+								"Firmware Page Table heap not defined.",
+								PVRSRV_ERROR_INVALID_HEAP);
+
+		PhysHeapGetDevPAddr(psFwPageTableHeap, &sDevPAddr);
+		sKernelMMUCtxPCAddr.uiAddr = sDevPAddr.uiAddr;
+		psDevInfo->sLayerParams.sPCAddr = sKernelMMUCtxPCAddr;
+	}
+	else if (RGX_IS_FEATURE_VALUE_SUPPORTED(psDevInfo, META) ||
 	    RGX_IS_FEATURE_SUPPORTED(psDevInfo, RISCV_FW_PROCESSOR))
 	{
-		IMG_DEV_PHYADDR sKernelMMUCtxPCAddr;
-
-		if (psDevInfo->psDeviceNode->bAutoVzFwIsUp)
+		eError = MMU_AcquireBaseAddr(psDevInfo->psKernelMMUCtx,
+		                             &sKernelMMUCtxPCAddr);
+		if (eError != PVRSRV_OK)
 		{
-			/* If AutoVz firmware is up at this stage, the driver initialised it
-			 * during a previous life-cycle. The firmware's memory is already pre-mapped
-			 * and the MMU page tables reside in the predetermined memory carveout.
-			 * The Kernel MMU Context created in this life-cycle is a dummy structure
-			 * that is not used for mapping.
-			 * To program the Device's BIF with the correct PC address, use the base
-			 * address of the carveout reserved for MMU mappings as Kernel MMU PC Address */
-			IMG_DEV_PHYADDR sDevPAddr;
-			PHYS_HEAP *psFwPageTableHeap = psDevInfo->psDeviceNode->apsPhysHeap[PVRSRV_PHYS_HEAP_FW_PREMAP_PT];
-
-			PVR_LOG_RETURN_IF_FALSE((NULL != psFwPageTableHeap),
-									"Firmware Page Table heap not defined.",
-									PVRSRV_ERROR_INVALID_HEAP);
-
-			PhysHeapGetDevPAddr(psFwPageTableHeap, &sDevPAddr);
-			sKernelMMUCtxPCAddr.uiAddr = sDevPAddr.uiAddr;
-		}
-		else
-		{
-			eError = MMU_AcquireBaseAddr(psDevInfo->psKernelMMUCtx,
-			                             &sKernelMMUCtxPCAddr);
-			if (eError != PVRSRV_OK)
-			{
-				PVR_DPF((PVR_DBG_ERROR, "RGXSetPowerParams: Failed to acquire Kernel MMU Ctx page catalog"));
-				return eError;
-			}
+			PVR_DPF((PVR_DBG_ERROR, "RGXSetPowerParams: Failed to acquire Kernel MMU Ctx page catalog"));
+			return eError;
 		}
 
 		psDevInfo->sLayerParams.sPCAddr = sKernelMMUCtxPCAddr;
 	}
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 	else
 	{
 		PMR *psFWCodePMR = (PMR *)(psDevInfo->psRGXFWCodeMemDesc->psImport->hPMR);
@@ -1153,6 +1298,7 @@ static PVRSRV_ERROR RGXSetPowerParams(PVRSRV_RGXDEV_INFO   *psDevInfo,
 
 		psDevInfo->sLayerParams.bDevicePA0IsValid = psDevConfig->bDevicePA0IsValid;
 	}
+#endif
 
 #if defined(SUPPORT_TRUSTED_DEVICE) && !defined(NO_HARDWARE) && !defined(SUPPORT_SECURITY_VALIDATION)
 	/* Send information used on power transitions to the trusted device as
@@ -1162,14 +1308,12 @@ static PVRSRV_ERROR RGXSetPowerParams(PVRSRV_RGXDEV_INFO   *psDevInfo,
 	{
 		PVRSRV_TD_POWER_PARAMS sTDPowerParams;
 
-		if (RGX_IS_FEATURE_VALUE_SUPPORTED(psDevInfo, META))
+		if (RGX_IS_FEATURE_VALUE_SUPPORTED(psDevInfo, META) ||
+		    RGX_IS_FEATURE_SUPPORTED(psDevInfo, RISCV_FW_PROCESSOR))
 		{
 			sTDPowerParams.sPCAddr = psDevInfo->sLayerParams.sPCAddr;
 		}
-		else if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, RISCV_FW_PROCESSOR))
-		{
-			sTDPowerParams.sPCAddr = psDevInfo->sLayerParams.sPCAddr;
-		}
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 		else if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, MIPS))
 		{
 			/* Added */
@@ -1194,7 +1338,9 @@ static PVRSRV_ERROR RGXSetPowerParams(PVRSRV_RGXDEV_INFO   *psDevInfo,
 				}
 			}
 			/* end for synaptics */
+
 		}
+#endif
 
 		eError = psDevConfig->pfnTDSetPowerParams(psDevConfig->hSysData,
 												  &sTDPowerParams);
@@ -1209,40 +1355,173 @@ static PVRSRV_ERROR RGXSetPowerParams(PVRSRV_RGXDEV_INFO   *psDevInfo,
 	return eError;
 }
 
+#if defined(RGX_FEATURE_AXI_ACE_BIT_MASK)
+/*
+	RGXSystemGetFabricCoherency
+*/
+PVRSRV_ERROR RGXSystemGetFabricCoherency(PVRSRV_DEVICE_CONFIG *psDevConfig,
+										 IMG_CPU_PHYADDR sRegsCpuPBase,
+										 IMG_UINT32 ui32RegsSize,
+										 PVRSRV_DEVICE_FABRIC_TYPE *peDevFabricType,
+										 PVRSRV_DEVICE_SNOOP_MODE *peCacheSnoopingMode)
+{
+	IMG_CHAR *aszLabels[] = {"none", "acelite", "fullace", "unknown"};
+	PVRSRV_DEVICE_SNOOP_MODE eAppHintCacheSnoopingMode;
+	PVRSRV_DEVICE_SNOOP_MODE eDeviceCacheSnoopingMode;
+	IMG_UINT32 ui32AppHintFabricCoherency;
+	IMG_UINT32 ui32DeviceFabricCoherency;
+	void *pvAppHintState = NULL;
+	IMG_UINT32 ui32AppHintDefault;
+#if !defined(NO_HARDWARE)
+	void *pvRegsBaseKM;
+	IMG_BOOL bPowerDown = IMG_TRUE;
+	PVRSRV_ERROR eError;
+#endif
+
+	if (!sRegsCpuPBase.uiAddr || !ui32RegsSize)
+	{
+		PVR_DPF((PVR_DBG_ERROR,
+		         "RGXSystemGetFabricCoherency: Invalid RGX register base/size parameters"));
+		return PVRSRV_ERROR_INVALID_PARAMS;
+	}
+
+#if !defined(NO_HARDWARE)
+	pvRegsBaseKM = OSMapPhysToLin(sRegsCpuPBase, ui32RegsSize, PVRSRV_MEMALLOCFLAG_CPU_UNCACHED);
+	if (!pvRegsBaseKM)
+	{
+		PVR_DPF((PVR_DBG_ERROR,
+		         "RGXSystemGetFabricCoherency: Failed to create RGX register mapping"));
+		return PVRSRV_ERROR_BAD_MAPPING;
+	}
+
+	bPowerDown = ! PVRSRVIsSystemPowered(psDevConfig->psDevNode);
+
+	/* Power-up the device as required to read the registers */
+	if (!PVRSRV_VZ_MODE_IS(GUEST, DEVCFG, psDevConfig) && bPowerDown)
+	{
+		eError = PVRSRVSetSystemPowerState(psDevConfig, PVRSRV_SYS_POWER_STATE_ON);
+		PVR_LOG_RETURN_IF_ERROR(eError, "PVRSRVSetSystemPowerState ON");
+	}
+
+	/* AXI support within the SoC, bitfield COHERENCY_SUPPORT [1 .. 0]
+		value NO_COHERENCY        0x0 {SoC does not support any form of Coherency}
+		value ACE_LITE_COHERENCY  0x1 {SoC supports ACE-Lite or I/O Coherency}
+		value FULL_ACE_COHERENCY  0x2 {SoC supports full ACE or 2-Way Coherency} */
+	ui32DeviceFabricCoherency = OSReadHWReg32((void __iomem *)pvRegsBaseKM, RGX_CR_SOC_AXI);
+	PVR_LOG(("AXI fabric coherency (RGX_CR_SOC_AXI): 0x%x", ui32DeviceFabricCoherency));
+#if defined(DEBUG)
+	if (ui32DeviceFabricCoherency & ~((IMG_UINT32)RGX_CR_SOC_AXI_MASKFULL))
+	{
+		PVR_DPF((PVR_DBG_ERROR, "%s: Invalid RGX_CR_SOC_AXI value.", __func__));
+		return PVRSRV_ERROR_INVALID_DEVICE;
+	}
+#endif
+	ui32DeviceFabricCoherency &= ~((IMG_UINT32)RGX_CR_SOC_AXI_COHERENCY_SUPPORT_CLRMSK);
+	ui32DeviceFabricCoherency >>= RGX_CR_SOC_AXI_COHERENCY_SUPPORT_SHIFT;
+
+	if (!PVRSRV_VZ_MODE_IS(GUEST, DEVCFG, psDevConfig) && bPowerDown)
+	{
+		eError = PVRSRVSetSystemPowerState(psDevConfig, PVRSRV_SYS_POWER_STATE_OFF);
+		PVR_LOG_RETURN_IF_ERROR(eError, "PVRSRVSetSystemPowerState OFF");
+	}
+
+	/* UnMap Regs */
+	OSUnMapPhysToLin(pvRegsBaseKM, ui32RegsSize);
+
+	switch (ui32DeviceFabricCoherency)
+	{
+	case RGX_CR_SOC_AXI_COHERENCY_SUPPORT_FULL_ACE_COHERENCY:
+		eDeviceCacheSnoopingMode = PVRSRV_DEVICE_SNOOP_CROSS;
+		*peDevFabricType = PVRSRV_DEVICE_FABRIC_FULLACE;
+		break;
+
+	case RGX_CR_SOC_AXI_COHERENCY_SUPPORT_ACE_LITE_COHERENCY:
+		eDeviceCacheSnoopingMode = PVRSRV_DEVICE_SNOOP_CPU_ONLY;
+		*peDevFabricType = PVRSRV_DEVICE_FABRIC_ACELITE;
+		break;
+
+	case RGX_CR_SOC_AXI_COHERENCY_SUPPORT_NO_COHERENCY:
+	default:
+		eDeviceCacheSnoopingMode = PVRSRV_DEVICE_SNOOP_NONE;
+		*peDevFabricType = PVRSRV_DEVICE_FABRIC_NONE;
+		break;
+	}
+#else /* !defined(NO_HARDWARE) */
+    *peDevFabricType = PVRSRV_DEVICE_FABRIC_ACELITE;
+    eDeviceCacheSnoopingMode = PVRSRV_DEVICE_SNOOP_CPU_ONLY;
+    ui32DeviceFabricCoherency = RGX_CR_SOC_AXI_COHERENCY_SUPPORT_ACE_LITE_COHERENCY;
+#endif /* !defined(NO_HARDWARE) */
+
+	OSCreateAppHintState(&pvAppHintState);
+	ui32AppHintDefault = RGX_CR_SOC_AXI_COHERENCY_SUPPORT_FULL_ACE_COHERENCY;
+	OSGetAppHintUINT32(APPHINT_NO_DEVICE, pvAppHintState, FabricCoherencyOverride,
+						 &ui32AppHintDefault, &ui32AppHintFabricCoherency);
+	OSFreeAppHintState(pvAppHintState);
+
+#if defined(SUPPORT_SECURITY_VALIDATION)
+	/* Temporarily disable coherency */
+	ui32AppHintFabricCoherency = RGX_CR_SOC_AXI_COHERENCY_SUPPORT_NO_COHERENCY;
+#endif
+
+	/* Suppress invalid AppHint value */
+	switch (ui32AppHintFabricCoherency)
+	{
+	case RGX_CR_SOC_AXI_COHERENCY_SUPPORT_NO_COHERENCY:
+		eAppHintCacheSnoopingMode = PVRSRV_DEVICE_SNOOP_NONE;
+		break;
+
+	case RGX_CR_SOC_AXI_COHERENCY_SUPPORT_ACE_LITE_COHERENCY:
+		eAppHintCacheSnoopingMode = PVRSRV_DEVICE_SNOOP_CPU_ONLY;
+		break;
+
+	case RGX_CR_SOC_AXI_COHERENCY_SUPPORT_FULL_ACE_COHERENCY:
+		eAppHintCacheSnoopingMode = PVRSRV_DEVICE_SNOOP_CROSS;
+		break;
+
+	default:
+		PVR_DPF((PVR_DBG_ERROR,
+				"Invalid FabricCoherencyOverride AppHint %d, ignoring",
+				ui32AppHintFabricCoherency));
+		eAppHintCacheSnoopingMode = PVRSRV_DEVICE_SNOOP_CROSS;
+		ui32AppHintFabricCoherency = RGX_CR_SOC_AXI_COHERENCY_SUPPORT_FULL_ACE_COHERENCY;
+		break;
+	}
+
+	if (ui32AppHintFabricCoherency < ui32DeviceFabricCoherency)
+	{
+		PVR_LOG(("Downgrading device fabric coherency from %s to %s",
+				aszLabels[ui32DeviceFabricCoherency],
+				aszLabels[ui32AppHintFabricCoherency]));
+		eDeviceCacheSnoopingMode = eAppHintCacheSnoopingMode;
+	}
+	else if (ui32AppHintFabricCoherency > ui32DeviceFabricCoherency)
+	{
+		PVR_DPF((PVR_DBG_WARNING,
+				"Cannot upgrade device fabric coherency from %s to %s, not supported by device!",
+				aszLabels[ui32DeviceFabricCoherency],
+				aszLabels[ui32AppHintFabricCoherency]));
+
+		/* Override requested-for app-hint with actual app-hint value being used */
+		ui32AppHintFabricCoherency = ui32DeviceFabricCoherency;
+	}
+
+	*peCacheSnoopingMode = eDeviceCacheSnoopingMode;
+	return PVRSRV_OK;
+}
+#endif
+
 /*
 	RGXSystemHasFBCDCVersion31
 */
 static IMG_BOOL RGXSystemHasFBCDCVersion31(PVRSRV_DEVICE_NODE *psDeviceNode)
 {
-#if defined(SUPPORT_VALIDATION)
-	IMG_UINT32 ui32FBCDCVersionOverride = 0;
-#endif
 
-#if defined(FIX_HW_ERN_66622_BIT_MASK)
+#if defined(HW_ERN_66622_BIT_MASK)
 	PVRSRV_RGXDEV_INFO *psDevInfo = psDeviceNode->pvDevice;
 
 	if (RGX_IS_ERN_SUPPORTED(psDevInfo, 66622))
-	{
-#if defined(SUPPORT_VALIDATION)
-		void *pvAppHintState = NULL;
-
-		IMG_UINT32 ui32AppHintDefault;
-
-		OSCreateKMAppHintState(&pvAppHintState);
-		ui32AppHintDefault = PVRSRV_APPHINT_FBCDCVERSIONOVERRIDE;
-		OSGetKMAppHintUINT32(APPHINT_NO_DEVICE, pvAppHintState, FBCDCVersionOverride,
-		                     &ui32AppHintDefault, &ui32FBCDCVersionOverride);
-		OSFreeKMAppHintState(pvAppHintState);
-
-		if (ui32FBCDCVersionOverride > 0)
-		{
-			if (ui32FBCDCVersionOverride == 2)
-			{
-				return IMG_TRUE;
-			}
-		}
-		else
 #endif
+	{
 		{
 			if (psDeviceNode->psDevConfig->bHasFBCDCVersion31)
 			{
@@ -1250,18 +1529,9 @@ static IMG_BOOL RGXSystemHasFBCDCVersion31(PVRSRV_DEVICE_NODE *psDeviceNode)
 			}
 		}
 	}
+#if defined(HW_ERN_66622_BIT_MASK)
 	else
-#endif
 	{
-
-#if defined(SUPPORT_VALIDATION)
-		if (ui32FBCDCVersionOverride == 2)
-		{
-			PVR_DPF((PVR_DBG_WARNING,
-			         "%s: FBCDCVersionOverride forces FBC3.1 but this core doesn't support it!",
-			         __func__));
-		}
-#endif
 
 #if !defined(NO_HARDWARE)
 		if (psDeviceNode->psDevConfig->bHasFBCDCVersion31)
@@ -1272,6 +1542,7 @@ static IMG_BOOL RGXSystemHasFBCDCVersion31(PVRSRV_DEVICE_NODE *psDeviceNode)
 		}
 #endif
 	}
+#endif /* defined(HW_ERN_66622_BIT_MASK) */
 
 	return IMG_FALSE;
 }
@@ -1281,25 +1552,13 @@ static IMG_BOOL RGXSystemHasFBCDCVersion31(PVRSRV_DEVICE_NODE *psDeviceNode)
 */
 static IMG_UINT32 RGXGetTFBCLossyGroup(PVRSRV_DEVICE_NODE *psDeviceNode)
 {
+#if defined(RGX_FEATURE_TFBC_LOSSY_37_PERCENT_BIT_MASK)
 	PVRSRV_RGXDEV_INFO *psDevInfo = psDeviceNode->pvDevice;
-
-	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, TFBC_LOSSY_37_PERCENT))
-	{
-		IMG_UINT32 ui32AppHintDefault = PVRSRV_APPHINT_TFBCCOMPRESSIONCONTROLGROUP;
-		IMG_UINT32 ui32TFBCCompressionControlGroup = ui32AppHintDefault;
-
-#if defined(SUPPORT_VALIDATION)
-		void *pvAppHintState = NULL;
-		OSCreateKMAppHintState(&pvAppHintState);
-		OSGetKMAppHintUINT32(APPHINT_NO_DEVICE, pvAppHintState, TFBCCompressionControlGroup,
-		                     &ui32AppHintDefault, &ui32TFBCCompressionControlGroup);
-		OSFreeKMAppHintState(pvAppHintState);
-#endif
-
-		return ui32TFBCCompressionControlGroup;
-	}
-
+	return psDevInfo->ui32TFBCLossyGroup;
+#else
+	PVR_UNREFERENCED_PARAMETER(psDeviceNode);
 	return 0;
+#endif
 }
 
 /*
@@ -1308,43 +1567,66 @@ static IMG_UINT32 RGXGetTFBCLossyGroup(PVRSRV_DEVICE_NODE *psDeviceNode)
 static MMU_DEVICEATTRIBS *RGXDevMMUAttributes(PVRSRV_DEVICE_NODE *psDeviceNode,
                                               IMG_BOOL bKernelFWMemoryCtx)
 {
-	MMU_DEVICEATTRIBS *psMMUDevAttrs;
+	MMU_DEVICEATTRIBS *psMMUDevAttrs = NULL;
 
-	if ((psDeviceNode->pfnCheckDeviceFeature) &&
-		PVRSRV_IS_FEATURE_SUPPORTED(psDeviceNode, MIPS))
+	if (psDeviceNode->pfnCheckDeviceFeature)
 	{
-		psMMUDevAttrs = bKernelFWMemoryCtx ?
-		                psDeviceNode->psFirmwareMMUDevAttrs :
-		                psDeviceNode->psMMUDevAttrs;
-	}
-	else
-	{
-		psMMUDevAttrs = psDeviceNode->psMMUDevAttrs;
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
+		if (PVRSRV_IS_FEATURE_SUPPORTED(psDeviceNode, MIPS))
+		{
+			psMMUDevAttrs = bKernelFWMemoryCtx ?
+			                psDeviceNode->psFirmwareMMUDevAttrs :
+			                psDeviceNode->psMMUDevAttrs;
+		}
+		else
+#endif
+		{
+			PVR_UNREFERENCED_PARAMETER(bKernelFWMemoryCtx);
+			psMMUDevAttrs = psDeviceNode->psMMUDevAttrs;
+		}
 	}
 
 	return psMMUDevAttrs;
 }
 
 /*
+	RGXDevSnoopMode
+*/
+static PVRSRV_DEVICE_SNOOP_MODE RGXDevSnoopMode(PVRSRV_DEVICE_NODE *psDeviceNode)
+{
+	PVRSRV_RGXDEV_INFO *psDevInfo;
+
+	PVR_ASSERT(psDeviceNode != NULL);
+	PVR_ASSERT(psDeviceNode->pvDevice != NULL);
+
+	psDevInfo = (PVRSRV_RGXDEV_INFO *) psDeviceNode->pvDevice;
+
+	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, AXI_ACELITE))
+	{
+		return PVRSRV_DEVICE_SNOOP_CPU_ONLY;
+	}
+
+	return PVRSRV_DEVICE_SNOOP_NONE;
+}
+
+/*
  * RGXInitDevPart2
  */
 PVRSRV_ERROR RGXInitDevPart2(PVRSRV_DEVICE_NODE	*psDeviceNode,
-		IMG_UINT32			ui32DeviceFlags,
-		IMG_UINT32			ui32HWPerfHostFilter,
-		RGX_ACTIVEPM_CONF	eActivePMConf,
-		RGX_FWT_LOGTYPE		eDebugDumpFWTLogType)
+                             RGX_INIT_APPHINTS	*psApphints)
 {
 	PVRSRV_ERROR			eError;
 	PVRSRV_RGXDEV_INFO		*psDevInfo = psDeviceNode->pvDevice;
 	PVRSRV_DEV_POWER_STATE	eDefaultPowerState = PVRSRV_DEV_POWER_STATE_ON;
 	PVRSRV_DEVICE_CONFIG	*psDevConfig = psDeviceNode->psDevConfig;
-
-	/* Assume system layer has turned power on by this point, required before powering device */
-	psDeviceNode->eCurrentSysPowerState = PVRSRV_SYS_POWER_STATE_ON;
+#if defined(RGX_FEATURE_NUM_SPU_MAX_VALUE_IDX)
+	IMG_UINT32			ui32AllPowUnitsMask = (1 << psDevInfo->sDevFeatureCfg.ui32MAXPowUnitCount) - 1;
+	IMG_UINT32			ui32AllRACMask = (1 << psDevInfo->sDevFeatureCfg.ui32MAXRACCount) - 1;
+#endif
 
 	PDUMPCOMMENT(psDeviceNode, "RGX Initialisation Part 2");
 
-#if defined(PDUMP)
+#if defined(RGX_FEATURE_MIPS_BIT_MASK) && defined(PDUMP)
 	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, MIPS))
 	{
 		RGXPDumpBootldrData(psDeviceNode, psDevInfo);
@@ -1356,7 +1638,7 @@ PVRSRV_ERROR RGXInitDevPart2(PVRSRV_DEVICE_NODE	*psDeviceNode,
 
 	/* Initialise Device Flags */
 	psDevInfo->ui32DeviceFlags = 0;
-	RGXSetDeviceFlags(psDevInfo, ui32DeviceFlags, IMG_TRUE);
+	RGXSetDeviceFlags(psDevInfo, psApphints->ui32DeviceFlags, IMG_TRUE);
 
 	/* Allocate DVFS Table (needs to be allocated before GPU trace events
 	 *  component is initialised because there is a dependency between them) */
@@ -1365,7 +1647,7 @@ PVRSRV_ERROR RGXInitDevPart2(PVRSRV_DEVICE_NODE	*psDeviceNode,
 
 	if (psDevInfo->ui32HWPerfHostFilter == 0)
 	{
-		RGXHWPerfHostSetEventFilter(psDevInfo, ui32HWPerfHostFilter);
+		RGXHWPerfHostSetEventFilter(psDevInfo, psApphints->ui32HWPerfHostFilter);
 	}
 
 	/* If HWPerf enabled allocate all resources for the host side buffer. */
@@ -1379,7 +1661,7 @@ PVRSRV_ERROR RGXInitDevPart2(PVRSRV_DEVICE_NODE	*psDeviceNode,
 	}
 
 #if defined(SUPPORT_WORKLOAD_ESTIMATION)
-	if (!PVRSRV_VZ_MODE_IS(GUEST))
+	if (!PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))
 	{
 		/* Initialise work estimation lock */
 		eError = OSLockCreate(&psDevInfo->hWorkEstLock);
@@ -1408,11 +1690,13 @@ PVRSRV_ERROR RGXInitDevPart2(PVRSRV_DEVICE_NODE	*psDeviceNode,
 		PVR_LOG_GOTO_IF_ERROR(eError, "OSLockCreate(MMUCtxUnregLock)", ErrorExit);
 	}
 
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, MIPS))
 	{
 		eError = OSLockCreate(&psDevInfo->hNMILock);
 		PVR_LOG_GOTO_IF_ERROR(eError, "OSLockCreate(NMILock)", ErrorExit);
 	}
+#endif
 
 	/* Setup GPU utilisation stats update callback */
 	eError = OSLockCreate(&psDevInfo->hGPUUtilLock);
@@ -1422,19 +1706,36 @@ PVRSRV_ERROR RGXInitDevPart2(PVRSRV_DEVICE_NODE	*psDeviceNode,
 #endif
 
 	eDefaultPowerState = PVRSRV_DEV_POWER_STATE_ON;
-	psDevInfo->eActivePMConf = eActivePMConf;
+	psDevInfo->eActivePMConf = psApphints->eRGXActivePMConf;
 
-	/* set-up the Active Power Mgmt callback */
+#if defined(RGX_FEATURE_NUM_SPU_MAX_VALUE_IDX)
+	/* Validate the SPU mask and initialize to number of SPUs to power up */
+	if ((psApphints->ui32AvailablePowUnitsMask & ui32AllPowUnitsMask) == 0)
+	{
+		PVR_DPF((PVR_DBG_ERROR,
+		         "%s:Invalid SPU mask (All=0x%X, Non Fused=0x%X). At-least one SPU must to be powered up.",
+		         __func__,
+		         ui32AllPowUnitsMask,
+		         psApphints->ui32AvailablePowUnitsMask));
+		PVR_LOG_GOTO_WITH_ERROR("ui32AvailablePowUnitsMask", eError, PVRSRV_ERROR_INVALID_SPU_MASK, ErrorExit);
+	}
+
+	psDevInfo->ui32AvailablePowUnitsMask = psApphints->ui32AvailablePowUnitsMask & ui32AllPowUnitsMask;
+
+	psDevInfo->ui32AvailableRACMask = psApphints->ui32AvailableRACMask & ui32AllRACMask;
+#endif
+
 #if !defined(NO_HARDWARE)
+	/* set-up the Active Power Mgmt callback */
 	{
 		RGX_DATA *psRGXData = (RGX_DATA*) psDeviceNode->psDevConfig->hDevData;
 		IMG_BOOL bSysEnableAPM = psRGXData->psRGXTimingInfo->bEnableActivePM;
-		IMG_BOOL bEnableAPM = ((eActivePMConf == RGX_ACTIVEPM_DEFAULT) && bSysEnableAPM) ||
-							   (eActivePMConf == RGX_ACTIVEPM_FORCE_ON);
+		IMG_BOOL bEnableAPM = ((psApphints->eRGXActivePMConf == RGX_ACTIVEPM_DEFAULT) && bSysEnableAPM) ||
+							   (psApphints->eRGXActivePMConf == RGX_ACTIVEPM_FORCE_ON);
 
 #if defined(RGX_NUM_DRIVERS_SUPPORTED) && (RGX_NUM_DRIVERS_SUPPORTED > 1) && defined(SUPPORT_AUTOVZ)
 		/* The AutoVz driver enables a virtualisation watchdog not compatible with APM */
-		if (bEnableAPM && (!PVRSRV_VZ_MODE_IS(NATIVE)))
+		if (bEnableAPM && (!PVRSRV_VZ_MODE_IS(NATIVE, DEVNODE, psDeviceNode)))
 		{
 			PVR_DPF((PVR_DBG_WARNING, "%s: Active Power Management disabled in AutoVz mode", __func__));
 			bEnableAPM = IMG_FALSE;
@@ -1457,7 +1758,7 @@ PVRSRV_ERROR RGXInitDevPart2(PVRSRV_DEVICE_NODE	*psDeviceNode,
 	}
 #endif
 
-	psDevInfo->eDebugDumpFWTLogType = eDebugDumpFWTLogType;
+	psDevInfo->eDebugDumpFWTLogType = psApphints->eDebugDumpFWTLogType;
 
 	PVRSRVAppHintRegisterHandlersUINT32(APPHINT_ID_EnableAPM,
 	                                    RGXQueryAPMState,
@@ -1469,56 +1770,20 @@ PVRSRV_ERROR RGXInitDevPart2(PVRSRV_DEVICE_NODE	*psDeviceNode,
 
 	/* Register the device with the power manager */
 	eError = PVRSRVRegisterPowerDevice(psDeviceNode,
-			(PVRSRV_VZ_MODE_IS(NATIVE)) ? &RGXPrePowerState : &RGXVzPrePowerState,
-			(PVRSRV_VZ_MODE_IS(NATIVE)) ? &RGXPostPowerState : &RGXVzPostPowerState,
-			psDevConfig->pfnPrePowerState, psDevConfig->pfnPostPowerState,
-			&RGXPreClockSpeedChange, &RGXPostClockSpeedChange,
-			&RGXForcedIdleRequest, &RGXCancelForcedIdleRequest,
-			&RGXDustCountChange,
-			(IMG_HANDLE)psDeviceNode,
-			PVRSRV_DEV_POWER_STATE_OFF,
-			eDefaultPowerState);
+	                                   (PVRSRV_VZ_MODE_IS(NATIVE, DEVNODE, psDeviceNode)) ? &RGXPrePowerState : &RGXVzPrePowerState,
+	                                   (PVRSRV_VZ_MODE_IS(NATIVE, DEVNODE, psDeviceNode)) ? &RGXPostPowerState : &RGXVzPostPowerState,
+	                                   psDevConfig->pfnPrePowerState, psDevConfig->pfnPostPowerState,
+	                                   &RGXPreClockSpeedChange, &RGXPostClockSpeedChange,
+	                                   &RGXForcedIdleRequest, &RGXCancelForcedIdleRequest, &RGXCancelForcedIdleRequestAsync,
+	                                   &RGXPowUnitsChange,
+	                                   (IMG_HANDLE)psDeviceNode,
+	                                   PVRSRV_DEV_POWER_STATE_OFF,
+	                                   eDefaultPowerState);
 	PVR_LOG_GOTO_IF_ERROR(eError, "PVRSRVRegisterPowerDevice", ErrorExit);
 
 	eError = RGXSetPowerParams(psDevInfo, psDevConfig);
 	PVR_LOG_GOTO_IF_ERROR(eError, "RGXSetPowerParams", ErrorExit);
 
-#if defined(SUPPORT_VALIDATION)
-	{
-		void *pvAppHintState = NULL;
-
-		IMG_UINT32 ui32AppHintDefault;
-
-		OSCreateKMAppHintState(&pvAppHintState);
-		ui32AppHintDefault = PVRSRV_APPHINT_TESTSLRINTERVAL;
-		OSGetKMAppHintUINT32(APPHINT_NO_DEVICE, pvAppHintState, TestSLRInterval,
-		                     &ui32AppHintDefault, &psDevInfo->ui32TestSLRInterval);
-		PVR_LOG(("OSGetKMAppHintUINT32(TestSLRInterval) ui32AppHintDefault=%d, psDevInfo->ui32TestSLRInterval=%d",
-		        ui32AppHintDefault, psDevInfo->ui32TestSLRInterval));
-		OSFreeKMAppHintState(pvAppHintState);
-		psDevInfo->ui32TestSLRCount = psDevInfo->ui32TestSLRInterval;
-		psDevInfo->ui32SLRSkipFWAddr = 0;
-
-		ui32AppHintDefault = 0;
-		OSGetKMAppHintUINT32(APPHINT_NO_DEVICE, pvAppHintState, ECCRAMErrInj, &ui32AppHintDefault, &psDevInfo->ui32ECCRAMErrInjModule);
-		psDevInfo->ui32ECCRAMErrInjInterval = RGXKM_ECC_ERR_INJ_INTERVAL;
-
-#if defined(PDUMP) && defined(SUPPORT_VALIDATION)
-		/* POL on ECC RAM GPU fault events, MARS is FW fault */
-		if (psDevInfo->ui32ECCRAMErrInjModule != RGXKM_ECC_ERR_INJ_DISABLE &&
-			psDevInfo->ui32ECCRAMErrInjModule != RGXKM_ECC_ERR_INJ_MARS)
-		{
-			PDUMPCOMMENTWITHFLAGS(psDeviceNode, PDUMP_FLAGS_DEINIT, "Verify ECC fault event");
-			eError = PDUMPREGPOL(psDeviceNode, RGX_PDUMPREG_NAME,
-								 RGX_CR_SCRATCH11,
-								 1U,
-								 0xFFFFFFFF,
-								 PDUMP_FLAGS_DEINIT,
-								 PDUMP_POLL_OPERATOR_EQUAL);
-		}
-#endif
-	}
-#endif
 
 #if defined(PDUMP)
 #if defined(NO_HARDWARE)
@@ -1545,7 +1810,7 @@ PVRSRV_ERROR RGXInitDevPart2(PVRSRV_DEVICE_NODE	*psDeviceNode,
 
 	psDevInfo->sLayerParams.ui32PdumpFlags |= PDUMP_FLAGS_DEINIT | PDUMP_FLAGS_NOHW;
 
-	if (! PVRSRV_VZ_MODE_IS(GUEST))
+	if (! PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))
 	{
 		eError = RGXStop(&psDevInfo->sLayerParams);
 		PVR_LOG_GOTO_IF_ERROR(eError, "RGXStop", ErrorExit);
@@ -1569,42 +1834,8 @@ PVRSRV_ERROR RGXInitDevPart2(PVRSRV_DEVICE_NODE	*psDeviceNode,
 	PVR_LOG_GOTO_IF_ERROR(eError, "OSInstallMISR(MISR)", ErrorExit);
 
 	/* Register appropriate mechanism for clearing hw interrupts */
-	if ((RGX_IS_FEATURE_SUPPORTED(psDevInfo, IRQ_PER_OS)) && (!PVRSRV_VZ_MODE_IS(NATIVE)))
-	{
-		psDevInfo->pfnRGXAckIrq = RGXAckIrqDedicated;
-	}
-	else if (PVRSRV_VZ_MODE_IS(GUEST))
-	{
-		psDevInfo->pfnRGXAckIrq = NULL;
-	}
-	else
-	{
-		/* native and host drivers must clear the unique GPU physical interrupt */
-		if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, MIPS))
-		{
-			psDevInfo->pfnRGXAckIrq = RGXAckIrqMIPS;
-		}
-		else if (RGX_IS_FEATURE_VALUE_SUPPORTED(psDevInfo, META))
-		{
-			psDevInfo->pfnRGXAckIrq = RGXAckIrqMETA;
-		}
-		else if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, RISCV_FW_PROCESSOR))
-		{
-			psDevInfo->pfnRGXAckIrq = RGXAckIrqDedicated;
-		}
-		else
-		{
-			PVR_DPF((PVR_DBG_ERROR, "%s: GPU IRQ clearing mechanism not implemented "
-									"for the this architecture.", __func__));
-			PVR_LOG_GOTO_WITH_ERROR("pfnRGXAckIrq", eError, PVRSRV_ERROR_NOT_IMPLEMENTED, ErrorExit);
-		}
-	}
-
-#if defined(RGX_IRQ_HYPERV_HANDLER)
-		/* The hypervisor receives and acknowledges the GPU irq, then it injects an
-		 * irq only in the recipient OS. The KM driver doesn't handle the GPU irq line */
-		psDevInfo->pfnRGXAckIrq = NULL;
-#endif
+	eError = RGXSetAckIrq(psDevInfo);
+	PVR_LOG_GOTO_IF_ERROR(eError, "RGXSetAckIrq", ErrorExit);
 
 	eError = SysInstallDeviceLISR(psDevConfig->hSysData,
 								  psDevConfig->ui32IRQ,
@@ -1616,28 +1847,16 @@ PVRSRV_ERROR RGXInitDevPart2(PVRSRV_DEVICE_NODE	*psDeviceNode,
 #endif /* !defined(NO_HARDWARE) */
 
 #if defined(PDUMP)
-	if (!(RGX_IS_FEATURE_SUPPORTED(psDevInfo, S7_CACHE_HIERARCHY)))
-	{
-		if (!PVRSRVSystemSnoopingOfCPUCache(psDevConfig) &&
-				!PVRSRVSystemSnoopingOfDeviceCache(psDevConfig))
-		{
-			PDUMPCOMMENTWITHFLAGS(psDeviceNode, PDUMP_FLAGS_CONTINUOUS,
-			                      "System has NO cache snooping");
-		}
-		else
-		{
-			if (PVRSRVSystemSnoopingOfCPUCache(psDevConfig))
-			{
-				PDUMPCOMMENTWITHFLAGS(psDeviceNode, PDUMP_FLAGS_CONTINUOUS,
-				                      "System has CPU cache snooping");
-			}
-			if (PVRSRVSystemSnoopingOfDeviceCache(psDevConfig))
-			{
-				PDUMPCOMMENTWITHFLAGS(psDeviceNode, PDUMP_FLAGS_CONTINUOUS,
-				                      "System has DEVICE cache snooping");
-			}
-		}
-	}
+    if (PVRSRVSystemSnoopingOfCPUCache(psDevConfig))
+    {
+        PDUMPCOMMENTWITHFLAGS(psDeviceNode, PDUMP_FLAGS_CONTINUOUS,
+                              "System has CPU cache snooping");
+    }
+    else
+    {
+        PDUMPCOMMENTWITHFLAGS(psDeviceNode, PDUMP_FLAGS_CONTINUOUS,
+                              "System has NO cache snooping");
+    }
 #endif
 
 #if defined(RGX_FEATURE_COMPUTE_ONLY_BIT_MASK)
@@ -1664,9 +1883,14 @@ ErrorExit:
 }
 
 #define VZ_RGX_FW_FILENAME_SUFFIX ".vz"
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 #define RGX_64K_FW_FILENAME_SUFFIX ".64k"
 #define RGX_FW_FILENAME_MAX_SIZE   ((sizeof(RGX_FW_FILENAME)+ \
 			RGX_BVNC_STR_SIZE_MAX+sizeof(VZ_RGX_FW_FILENAME_SUFFIX) + sizeof(RGX_64K_FW_FILENAME_SUFFIX)))
+#else
+#define RGX_FW_FILENAME_MAX_SIZE   ((sizeof(RGX_FW_FILENAME)+ \
+			RGX_BVNC_STR_SIZE_MAX+sizeof(VZ_RGX_FW_FILENAME_SUFFIX)))
+#endif
 
 static void _GetFWFileName(PVRSRV_DEVICE_NODE *psDeviceNode,
 		IMG_CHAR *pszFWFilenameStr,
@@ -1674,31 +1898,32 @@ static void _GetFWFileName(PVRSRV_DEVICE_NODE *psDeviceNode,
 {
 	PVRSRV_RGXDEV_INFO *psDevInfo = psDeviceNode->pvDevice;
 	const IMG_CHAR * const pszFWFilenameSuffix =
-			PVRSRV_VZ_MODE_IS(NATIVE) ? "" : VZ_RGX_FW_FILENAME_SUFFIX;
+			PVRSRV_VZ_MODE_IS(NATIVE, DEVNODE, psDeviceNode) ? "" : VZ_RGX_FW_FILENAME_SUFFIX;
 
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 	const IMG_CHAR * const pszFWFilenameSuffix2 =
 			((OSGetPageSize() == RGX_MMU_PAGE_SIZE_64KB) &&
 			 RGX_IS_FEATURE_SUPPORTED(psDevInfo, MIPS))
 			? RGX_64K_FW_FILENAME_SUFFIX : "";
+#else
+	const IMG_CHAR * const pszFWFilenameSuffix2 = "";
+#endif
 
 	OSSNPrintf(pszFWFilenameStr, RGX_FW_FILENAME_MAX_SIZE,
-			"%s." RGX_BVNC_STR_FMTSPEC "%s%s",
-			RGX_FW_FILENAME,
+			RGX_FW_FILENAME "." RGX_BVNC_STR_FMTSPEC "%s%s",
 			psDevInfo->sDevFeatureCfg.ui32B, psDevInfo->sDevFeatureCfg.ui32V,
 			psDevInfo->sDevFeatureCfg.ui32N, psDevInfo->sDevFeatureCfg.ui32C,
 			pszFWFilenameSuffix, pszFWFilenameSuffix2);
 
 	OSSNPrintf(pszFWpFilenameStr, RGX_FW_FILENAME_MAX_SIZE,
-			"%s." RGX_BVNC_STRP_FMTSPEC "%s%s",
-			RGX_FW_FILENAME,
+			RGX_FW_FILENAME "." RGX_BVNC_STRP_FMTSPEC "%s%s",
 			psDevInfo->sDevFeatureCfg.ui32B, psDevInfo->sDevFeatureCfg.ui32V,
 			psDevInfo->sDevFeatureCfg.ui32N, psDevInfo->sDevFeatureCfg.ui32C,
 			pszFWFilenameSuffix, pszFWFilenameSuffix2);
 }
 
 PVRSRV_ERROR RGXLoadAndGetFWData(PVRSRV_DEVICE_NODE *psDeviceNode,
-                                 OS_FW_IMAGE **ppsRGXFW,
-                                 const IMG_BYTE **ppbFWData)
+                                 OS_FW_IMAGE **ppsRGXFW)
 {
 	IMG_CHAR aszFWFilenameStr[RGX_FW_FILENAME_MAX_SIZE];
 	IMG_CHAR aszFWpFilenameStr[RGX_FW_FILENAME_MAX_SIZE];
@@ -1730,15 +1955,9 @@ PVRSRV_ERROR RGXLoadAndGetFWData(PVRSRV_DEVICE_NODE *psDeviceNode,
 	if (eErr == PVRSRV_OK)
 	{
 		PVR_LOG(("RGX Firmware image '%s' loaded", pszLoadedFwStr));
-		*ppbFWData = (const IMG_BYTE*)OSFirmwareData(*ppsRGXFW);
-	}
-	else
-	{
-		*ppbFWData = NULL;
 	}
 
 	return eErr;
-
 }
 
 #if defined(PDUMP)
@@ -1751,17 +1970,19 @@ PVRSRV_ERROR RGXInitHWPerfCounters(PVRSRV_DEVICE_NODE *psDeviceNode)
 PVRSRV_ERROR RGXInitCreateFWKernelMemoryContext(PVRSRV_DEVICE_NODE *psDeviceNode)
 {
 	/* set up fw memory contexts */
-	PVRSRV_RGXDEV_INFO *psDevInfo = psDeviceNode->pvDevice;
-	PVRSRV_ERROR       eError;
+	PVRSRV_RGXDEV_INFO   *psDevInfo = psDeviceNode->pvDevice;
+	__maybe_unused PVRSRV_DEVICE_CONFIG *psDevConfig = psDeviceNode->psDevConfig;
+	PVRSRV_ERROR eError;
 
 #if defined(RGX_PREMAP_FW_HEAPS) || defined(RGX_VZ_STATIC_CARVEOUT_FW_HEAPS)
-	IMG_BOOL  bNativeFwUMAHeap = PVRSRV_VZ_MODE_IS(NATIVE) &&
+	IMG_BOOL  bNativeFwUMAHeap = PVRSRV_VZ_MODE_IS(NATIVE, DEVNODE, psDeviceNode) &&
 	                             (PhysHeapGetType(psDeviceNode->apsPhysHeap[FIRST_PHYSHEAP_MAPPED_TO_FW_MAIN_DEVMEM]) == PHYS_HEAP_TYPE_UMA);
 #endif
 
 #if defined(RGX_PREMAP_FW_HEAPS)
 	PHYS_HEAP *psDefaultPhysHeap = psDeviceNode->psMMUPhysHeap;
-	if ((!PVRSRV_VZ_MODE_IS(GUEST)) && (!psDeviceNode->bAutoVzFwIsUp) && (!bNativeFwUMAHeap))
+
+	if ((!PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode)) && (!psDeviceNode->bAutoVzFwIsUp) && (!bNativeFwUMAHeap))
 	{
 		PHYS_HEAP *psFwPageTableHeap =
 				psDeviceNode->apsPhysHeap[PVRSRV_PHYS_HEAP_FW_PREMAP_PT];
@@ -1777,9 +1998,28 @@ PVRSRV_ERROR RGXInitCreateFWKernelMemoryContext(PVRSRV_DEVICE_NODE *psDeviceNode
 	}
 #endif
 
+#if defined(RGX_FEATURE_AXI_ACE_BIT_MASK)
+	/* Set the device fabric coherency before FW context creation */
+	eError = RGXSystemGetFabricCoherency(psDevConfig,
+										 psDevConfig->sRegsCpuPBase,
+										 psDevConfig->ui32RegsSize,
+										 &psDeviceNode->eDevFabricType,
+										 &psDevConfig->eCacheSnoopingMode);
+	if (eError != PVRSRV_OK)
+	{
+		PVR_DPF((PVR_DBG_ERROR,
+		         "%s: Failed RGXSystemGetFabricCoherency (%u)",
+		         __func__,
+		         eError));
+		goto failed_to_create_ctx;
+	}
+#endif
+
 	/* Register callbacks for creation of device memory contexts */
 	psDeviceNode->pfnRegisterMemoryContext = RGXRegisterMemoryContext;
 	psDeviceNode->pfnUnregisterMemoryContext = RGXUnregisterMemoryContext;
+
+	RGXFwSharedMemCheckSnoopMode(psDevConfig);
 
 	/* Create the memory context for the firmware. */
 	eError = DevmemCreateContext(psDeviceNode, DEVMEM_HEAPCFG_FORFW,
@@ -1816,11 +2056,11 @@ PVRSRV_ERROR RGXInitCreateFWKernelMemoryContext(PVRSRV_DEVICE_NODE *psDeviceNode
 	}
 
 #if (defined(RGX_PREMAP_FW_HEAPS)) || (defined(RGX_NUM_DRIVERS_SUPPORTED) && (RGX_NUM_DRIVERS_SUPPORTED > 1))
-	if (!PVRSRV_VZ_MODE_IS(GUEST))
+	if (!PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))
 	{
 		IMG_UINT32 ui32DriverID;
 
-		FOREACH_DRIVER_RAW_HEAP(ui32DriverID)
+		FOREACH_DRIVER_RAW_HEAP(ui32DriverID, DEVNODE, psDeviceNode)
 		{
 			IMG_CHAR szHeapName[RA_MAX_NAME_LENGTH];
 
@@ -1833,17 +2073,30 @@ PVRSRV_ERROR RGXInitCreateFWKernelMemoryContext(PVRSRV_DEVICE_NODE *psDeviceNode
 #endif
 
 #if defined(RGX_PREMAP_FW_HEAPS) || defined(RGX_VZ_STATIC_CARVEOUT_FW_HEAPS)
-	if (!PVRSRV_VZ_MODE_IS(GUEST) && !bNativeFwUMAHeap)
+	if (!PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode) && !bNativeFwUMAHeap)
 	{
 		IMG_DEV_PHYADDR sPhysHeapBase;
 		IMG_UINT32 ui32DriverID;
+		void *pvAppHintState = NULL;
+		IMG_UINT64 ui64DefaultHeapStride;
+		IMG_UINT64 ui64GuestHeapDevBaseStride;
+
+		OSCreateAppHintState(&pvAppHintState);
+		ui64DefaultHeapStride = PVRSRV_APPHINT_GUESTFWHEAPSTRIDE;
+		OSGetAppHintUINT64(APPHINT_NO_DEVICE,
+							pvAppHintState,
+							GuestFWHeapStride,
+							&ui64DefaultHeapStride,
+							&ui64GuestHeapDevBaseStride);
+		OSFreeAppHintState(pvAppHintState);
+		pvAppHintState = NULL;
 
 		eError = PhysHeapGetDevPAddr(psDeviceNode->apsPhysHeap[FIRST_PHYSHEAP_MAPPED_TO_FW_MAIN_DEVMEM], &sPhysHeapBase);
 		PVR_LOG_GOTO_IF_ERROR(eError, "PhysHeapGetDevPAddr", failed_to_find_heap);
 
-		FOREACH_DRIVER_RAW_HEAP(ui32DriverID)
+		FOREACH_DRIVER_RAW_HEAP(ui32DriverID, DEVNODE, psDeviceNode)
 		{
-			IMG_DEV_PHYADDR sRawFwHeapBase = {sPhysHeapBase.uiAddr + (ui32DriverID * RGX_FIRMWARE_RAW_HEAP_SIZE)};
+			IMG_DEV_PHYADDR sRawFwHeapBase = {sPhysHeapBase.uiAddr + (ui32DriverID * ui64GuestHeapDevBaseStride)};
 
 			eError = RGXFwRawHeapAllocMap(psDeviceNode,
 										  ui32DriverID,
@@ -1869,14 +2122,14 @@ PVRSRV_ERROR RGXInitCreateFWKernelMemoryContext(PVRSRV_DEVICE_NODE *psDeviceNode
 #if !defined(RGX_VZ_STATIC_CARVEOUT_FW_HEAPS)
 	/* On setups with dynamically mapped Guest heaps, the Guest makes
 	 * a PVZ call to the Host to request the mapping during init. */
-	if (PVRSRV_VZ_MODE_IS(GUEST))
+	if (PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))
 	{
-		eError = PvzClientMapDevPhysHeap(psDeviceNode->psDevConfig);
+		eError = PvzClientMapDevPhysHeap(psDevConfig);
 		PVR_LOG_GOTO_IF_ERROR(eError, "PvzClientMapDevPhysHeap", failed_to_find_heap);
 	}
 #endif /* !defined(RGX_VZ_STATIC_CARVEOUT_FW_HEAPS) */
 
-	if (PVRSRV_VZ_MODE_IS(GUEST))
+	if (PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))
 	{
 		DevmemHeapSetPremapStatus(psDevInfo->psFirmwareMainHeap, IMG_TRUE);
 		DevmemHeapSetPremapStatus(psDevInfo->psFirmwareConfigHeap, IMG_TRUE);
@@ -1906,7 +2159,7 @@ void RGXDeInitDestroyFWKernelMemoryContext(PVRSRV_DEVICE_NODE *psDeviceNode)
 #endif
 
 #if defined(RGX_PREMAP_FW_HEAPS) || defined(RGX_VZ_STATIC_CARVEOUT_FW_HEAPS)
-	if (!PVRSRV_VZ_MODE_IS(GUEST))
+	if (!PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))
 	{
 #if defined(RGX_PREMAP_FW_HEAPS)
 		psDeviceNode->psMMUPhysHeap =
@@ -1917,7 +2170,7 @@ void RGXDeInitDestroyFWKernelMemoryContext(PVRSRV_DEVICE_NODE *psDeviceNode)
 		{
 			IMG_UINT32 ui32DriverID;
 
-			FOREACH_DRIVER_RAW_HEAP(ui32DriverID)
+			FOREACH_DRIVER_RAW_HEAP(ui32DriverID, DEVNODE, psDeviceNode)
 			{
 				RGXFwRawHeapUnmapFree(psDeviceNode, ui32DriverID);
 			}
@@ -1926,7 +2179,7 @@ void RGXDeInitDestroyFWKernelMemoryContext(PVRSRV_DEVICE_NODE *psDeviceNode)
 #endif /* defined(RGX_PREMAP_FW_HEAPS) || defined(RGX_VZ_STATIC_CARVEOUT_FW_HEAPS) */
 
 #if !defined(RGX_VZ_STATIC_CARVEOUT_FW_HEAPS)
-	if (PVRSRV_VZ_MODE_IS(GUEST))
+	if (PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))
 	{
 		(void) PvzClientUnmapDevPhysHeap(psDeviceNode->psDevConfig);
 
@@ -1971,7 +2224,7 @@ static PVRSRV_ERROR RGXAlignmentCheck(PVRSRV_DEVICE_NODE *psDevNode,
 
 	/* Skip the alignment check if the driver is guest
 	   since there is no firmware to check against */
-	PVRSRV_VZ_RET_IF_MODE(GUEST, eError);
+	PVRSRV_VZ_RET_IF_MODE(GUEST, DEVNODE, psDevNode, eError);
 
 	if (psDevInfo->psRGXFWAlignChecksMemDesc == NULL)
 	{
@@ -1993,6 +2246,8 @@ static PVRSRV_ERROR RGXAlignmentCheck(PVRSRV_DEVICE_NODE *psDevNode,
 	}
 
 	paui32FWAlignChecks += ui32UMChecksOffset;
+	/* Invalidate the size value, check the next region size (UM) and invalidate */
+	RGXFwSharedMemCacheOpPtr(paui32FWAlignChecks, INVALIDATE);
 	if (*paui32FWAlignChecks++ != ui32AlignChecksSizeUM)
 	{
 		PVR_DPF((PVR_DBG_ERROR,
@@ -2004,6 +2259,10 @@ static PVRSRV_ERROR RGXAlignmentCheck(PVRSRV_DEVICE_NODE *psDevNode,
 		eError = PVRSRV_ERROR_INVALID_ALIGNMENT;
 		goto return_;
 	}
+
+	RGXFwSharedMemCacheOpExec(paui32FWAlignChecks,
+	                          ui32AlignChecksSizeUM * sizeof(IMG_UINT32),
+	                          PVRSRV_CACHE_OP_INVALIDATE);
 
 	for (i = 0; i < ui32AlignChecksSizeUM; i++)
 	{
@@ -2038,15 +2297,15 @@ PVRSRV_ERROR RGXAllocateFWMemoryRegion(PVRSRV_DEVICE_NODE *psDeviceNode,
 {
 	PVRSRV_ERROR eError = PVRSRV_OK;
 	IMG_DEVMEM_LOG2ALIGN_T uiLog2Align = OSGetPageShift();
-#if defined(SUPPORT_MIPS_CONTIGUOUS_FW_MEMORY)
+#if defined(RGX_FEATURE_MIPS_BIT_MASK) && defined(SUPPORT_MIPS_CONTIGUOUS_FW_MEMORY)
 	PVRSRV_RGXDEV_INFO *psDevInfo = psDeviceNode->pvDevice;
-#endif
 
-#if defined(SUPPORT_MIPS_CONTIGUOUS_FW_MEMORY)
 	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, MIPS))
 	{
 		uiLog2Align = RGXMIPSFW_LOG2_PAGE_SIZE_64K;
 	}
+#else
+	PVR_UNREFERENCED_PARAMETER(uiLog2Align);
 #endif
 
 	uiMemAllocFlags = (uiMemAllocFlags |
@@ -2085,22 +2344,57 @@ PVRSRV_ERROR RGXAllocateFWMemoryRegion(PVRSRV_DEVICE_NODE *psDeviceNode,
 
  This check is left for clarity in error messages if any incompatibility occurs.
 
- @Input psFwOsInit - FW init data
+ @Input psDevInfo - device info
 
  @Return   PVRSRV_ERROR - depending on mismatch found
 
  ******************************************************************************/
-static PVRSRV_ERROR RGXDevInitCompatCheck_KMBuildOptions_FWAgainstDriver(RGXFWIF_OSINIT *psFwOsInit)
+static PVRSRV_ERROR RGXDevInitCompatCheck_KMBuildOptions_FWAgainstDriver(PVRSRV_RGXDEV_INFO *psDevInfo)
 {
-#if !defined(NO_HARDWARE)
-	IMG_UINT32			ui32BuildOptions, ui32BuildOptionsFWKMPart, ui32BuildOptionsMismatch;
 
-	if (psFwOsInit == NULL)
+	IMG_UINT32			ui32BuildOptions, ui32BuildOptionsFWKMPart, ui32BuildOptionsMismatch;
+	RGX_FW_INFO_HEADER	*psFWInfoHeader = NULL;
+	RGXFWIF_OSINIT		*psFwOsInit = NULL;
+	IMG_UINT8               ui8FwOsCount;
+
+	if (psDevInfo == NULL)
 		return PVRSRV_ERROR_INVALID_PARAMS;
 
 	ui32BuildOptions = (RGX_BUILD_OPTIONS_KM & RGX_BUILD_OPTIONS_MASK_FW);
 
-	ui32BuildOptionsFWKMPart = psFwOsInit->sRGXCompChecks.ui32BuildOptions & RGX_BUILD_OPTIONS_MASK_FW;
+	if (PVRSRV_VZ_MODE_IS(GUEST, DEVINFO, psDevInfo))
+	{
+		psFwOsInit = psDevInfo->psRGXFWIfOsInit;
+		if (psFwOsInit == NULL)
+			return PVRSRV_ERROR_INVALID_PARAMS;
+
+		ui32BuildOptionsFWKMPart = psFwOsInit->sRGXCompChecks.ui32BuildOptions & RGX_BUILD_OPTIONS_MASK_FW;
+
+		ui8FwOsCount = psDevInfo->psRGXFWIfOsInit->sRGXCompChecks.sInitOptions.ui8OsCountSupport;
+		if (ui8FwOsCount != RGX_NUM_DRIVERS_SUPPORTED)
+		{
+			PVR_DPF((PVR_DBG_WARNING, "%s: Mismatch between the number of Operating Systems supported by KM driver (%d) and FW (%d)",
+					__func__, RGX_NUM_DRIVERS_SUPPORTED, ui8FwOsCount));
+			return PVRSRV_ERROR_BUILD_OPTIONS_MISMATCH;
+		}
+	}
+	else
+	{
+		psFWInfoHeader = &psDevInfo->sFWInfoHeader;
+		ui32BuildOptionsFWKMPart = psFWInfoHeader->ui32Flags & RGX_BUILD_OPTIONS_MASK_FW;
+
+		if (PVRSRV_VZ_MODE_IS(HOST, DEVINFO, psDevInfo) && BITMASK_HAS(psFWInfoHeader->ui32Flags, OPTIONS_NUM_DRIVERS_SUPPORTED_CHECK_EN))
+		{
+			ui8FwOsCount = (psFWInfoHeader->ui32Flags & OPTIONS_NUM_DRIVERS_SUPPORTED_MASK) >> OPTIONS_NUM_DRIVERS_SUPPORTED_SHIFT;
+			ui8FwOsCount++;
+			if (ui8FwOsCount != RGX_NUM_DRIVERS_SUPPORTED)
+			{
+				PVR_DPF((PVR_DBG_WARNING, "%s: Mismatch between the number of Operating Systems supported by KM driver (%d) and FW (%d)",
+					__func__, RGX_NUM_DRIVERS_SUPPORTED, ui8FwOsCount));
+				return PVRSRV_ERROR_BUILD_OPTIONS_MISMATCH;
+			}
+		}
+	}
 
 	/* Check if the FW is missing support for any features required by the driver */
 	if (~ui32BuildOptionsFWKMPart & ui32BuildOptions)
@@ -2110,19 +2404,19 @@ static PVRSRV_ERROR RGXDevInitCompatCheck_KMBuildOptions_FWAgainstDriver(RGXFWIF
 		/*Mask non-critical options out as we do support combining them in UM & KM */
 		ui32BuildOptionsMismatch &= FW_OPTIONS_STRICT;
 #endif
-		if ( (ui32BuildOptions & ui32BuildOptionsMismatch) != 0)
+		if ((ui32BuildOptions & ui32BuildOptionsMismatch) != 0)
 		{
 			PVR_LOG(("(FAIL) RGXDevInitCompatCheck: Mismatch in Firmware and KM driver build options; "
-					"extra options present in the KM driver: (0x%x). Please check rgx_options.h",
-					ui32BuildOptions & ui32BuildOptionsMismatch ));
+					 "extra options present in the KM driver: (0x%x). Please check rgx_options.h",
+					 ui32BuildOptions & ui32BuildOptionsMismatch));
 			return PVRSRV_ERROR_BUILD_OPTIONS_MISMATCH;
 		}
 
-		if ( (ui32BuildOptionsFWKMPart & ui32BuildOptionsMismatch) != 0)
+		if ((ui32BuildOptionsFWKMPart & ui32BuildOptionsMismatch) != 0)
 		{
 			PVR_LOG(("(FAIL) RGXDevInitCompatCheck: Mismatch in Firmware-side and KM driver build options; "
-					"extra options present in Firmware: (0x%x). Please check rgx_options.h",
-					ui32BuildOptionsFWKMPart & ui32BuildOptionsMismatch ));
+					 "extra options present in Firmware: (0x%x). Please check rgx_options.h",
+					 ui32BuildOptionsFWKMPart & ui32BuildOptionsMismatch ));
 			return PVRSRV_ERROR_BUILD_OPTIONS_MISMATCH;
 		}
 		PVR_DPF((PVR_DBG_WARNING, "RGXDevInitCompatCheck: Firmware and KM driver build options differ."));
@@ -2131,7 +2425,6 @@ static PVRSRV_ERROR RGXDevInitCompatCheck_KMBuildOptions_FWAgainstDriver(RGXFWIF
 	{
 		PVR_DPF((PVR_DBG_MESSAGE, "RGXDevInitCompatCheck: Firmware and KM driver build options match. [ OK ]"));
 	}
-#endif
 
 	return PVRSRV_OK;
 }
@@ -2146,48 +2439,44 @@ static PVRSRV_ERROR RGXDevInitCompatCheck_KMBuildOptions_FWAgainstDriver(RGXFWIF
  Validate FW DDK version against driver DDK version
 
  @Input psDevInfo - device info
- @Input psFwOsInit - FW init data
 
  @Return   PVRSRV_ERROR - depending on mismatch found
 
  ******************************************************************************/
-static PVRSRV_ERROR RGXDevInitCompatCheck_DDKVersion_FWAgainstDriver(PVRSRV_RGXDEV_INFO *psDevInfo,
-		RGXFWIF_OSINIT *psFwOsInit)
+static PVRSRV_ERROR RGXDevInitCompatCheck_DDKVersion_FWAgainstDriver(PVRSRV_RGXDEV_INFO *psDevInfo)
 {
-#if defined(PDUMP)||(!defined(NO_HARDWARE))
-	IMG_UINT32			ui32DDKVersion;
+	IMG_UINT32			ui32KMDDKVersion;
+	IMG_UINT32			ui32FWDDKVersion;
 	PVRSRV_ERROR		eError;
+	RGX_FW_INFO_HEADER	*psFWInfoHeader = NULL;
+	RGXFWIF_OSINIT		*psFwOsInit = NULL;
 
-	ui32DDKVersion = PVRVERSION_PACK(PVRVERSION_MAJ, PVRVERSION_MIN);
-#endif
-
-#if defined(PDUMP)
-	PDUMPCOMMENT(psDevInfo->psDeviceNode,
-	             "Compatibility check: KM driver and FW DDK version");
-	eError = DevmemPDumpDevmemPol32(psDevInfo->psRGXFWIfOsInitMemDesc,
-			offsetof(RGXFWIF_OSINIT, sRGXCompChecks) +
-			offsetof(RGXFWIF_COMPCHECKS, ui32DDKVersion),
-			ui32DDKVersion,
-			0xffffffff,
-			PDUMP_POLL_OPERATOR_EQUAL,
-			PDUMP_FLAGS_CONTINUOUS);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "RGXDevInitCompatCheck: problem pdumping POL for psRGXFWIfOsInitMemDesc (%d)", eError));
-		return eError;
-	}
-#endif
-
-#if !defined(NO_HARDWARE)
-	if (psFwOsInit == NULL)
+	if (psDevInfo == NULL)
 		return PVRSRV_ERROR_INVALID_PARAMS;
 
-	if (psFwOsInit->sRGXCompChecks.ui32DDKVersion != ui32DDKVersion)
+	ui32KMDDKVersion = PVRVERSION_PACK(PVRVERSION_MAJ, PVRVERSION_MIN);
+
+	if (PVRSRV_VZ_MODE_IS(GUEST, DEVINFO, psDevInfo))
+	{
+		psFwOsInit = psDevInfo->psRGXFWIfOsInit;
+		if (psFwOsInit == NULL)
+			return PVRSRV_ERROR_INVALID_PARAMS;
+
+		ui32FWDDKVersion = psFwOsInit->sRGXCompChecks.ui32DDKVersion;
+	}
+	else
+	{
+		psFWInfoHeader = &psDevInfo->sFWInfoHeader;
+
+		ui32FWDDKVersion = PVRVERSION_PACK(psFWInfoHeader->ui16PVRVersionMajor, psFWInfoHeader->ui16PVRVersionMinor);
+	}
+
+	if (ui32FWDDKVersion != ui32KMDDKVersion)
 	{
 		PVR_LOG(("(FAIL) RGXDevInitCompatCheck: Incompatible driver DDK version (%u.%u) / Firmware DDK version (%u.%u).",
-				PVRVERSION_MAJ, PVRVERSION_MIN,
-				PVRVERSION_UNPACK_MAJ(psFwOsInit->sRGXCompChecks.ui32DDKVersion),
-				PVRVERSION_UNPACK_MIN(psFwOsInit->sRGXCompChecks.ui32DDKVersion)));
+				 PVRVERSION_MAJ, PVRVERSION_MIN,
+				 PVRVERSION_UNPACK_MAJ(ui32FWDDKVersion),
+				 PVRVERSION_UNPACK_MIN(ui32FWDDKVersion)));
 		eError = PVRSRV_ERROR_DDK_VERSION_MISMATCH;
 		PVR_DBG_BREAK;
 		return eError;
@@ -2195,10 +2484,9 @@ static PVRSRV_ERROR RGXDevInitCompatCheck_DDKVersion_FWAgainstDriver(PVRSRV_RGXD
 	else
 	{
 		PVR_DPF((PVR_DBG_MESSAGE, "RGXDevInitCompatCheck: driver DDK version (%u.%u) and Firmware DDK version (%u.%u) match. [ OK ]",
-				PVRVERSION_MAJ, PVRVERSION_MIN,
-				PVRVERSION_MAJ, PVRVERSION_MIN));
+				 PVRVERSION_MAJ, PVRVERSION_MIN,
+				 PVRVERSION_MAJ, PVRVERSION_MIN));
 	}
-#endif
 
 	return PVRSRV_OK;
 }
@@ -2213,46 +2501,41 @@ static PVRSRV_ERROR RGXDevInitCompatCheck_DDKVersion_FWAgainstDriver(PVRSRV_RGXD
  Validate FW DDK build against driver DDK build
 
  @Input psDevInfo - device info
- @Input psFwOsInit - FW init data
 
  @Return   PVRSRV_ERROR - depending on mismatch found
 
  ******************************************************************************/
-static PVRSRV_ERROR RGXDevInitCompatCheck_DDKBuild_FWAgainstDriver(PVRSRV_RGXDEV_INFO *psDevInfo,
-		RGXFWIF_OSINIT *psFwOsInit)
+static PVRSRV_ERROR RGXDevInitCompatCheck_DDKBuild_FWAgainstDriver(PVRSRV_RGXDEV_INFO *psDevInfo)
 {
-	PVRSRV_ERROR		eError=PVRSRV_OK;
-#if defined(PDUMP)||(!defined(NO_HARDWARE))
-	IMG_UINT32			ui32DDKBuild;
+	PVRSRV_ERROR		eError = PVRSRV_OK;
+	IMG_UINT32			ui32KMDDKBuild;
+	IMG_UINT32			ui32FWDDKBuild;
+	RGX_FW_INFO_HEADER	*psFWInfoHeader = NULL;
+	RGXFWIF_OSINIT		*psFwOsInit = NULL;
 
-	ui32DDKBuild = PVRVERSION_BUILD;
-#endif
+	ui32KMDDKBuild = PVRVERSION_BUILD;
 
-#if defined(PDUMP) && defined(PVRSRV_STRICT_COMPAT_CHECK)
-	PDUMPCOMMENT(psDevInfo->psDeviceNode,
-	             "Compatibility check: KM driver and FW DDK build");
-	eError = DevmemPDumpDevmemPol32(psDevInfo->psRGXFWIfOsInitMemDesc,
-			offsetof(RGXFWIF_OSINIT, sRGXCompChecks) +
-			offsetof(RGXFWIF_COMPCHECKS, ui32DDKBuild),
-			ui32DDKBuild,
-			0xffffffff,
-			PDUMP_POLL_OPERATOR_EQUAL,
-			PDUMP_FLAGS_CONTINUOUS);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "RGXDevInitCompatCheck: problem pdumping POL for psRGXFWIfOsInitMemDesc (%d)", eError));
-		return eError;
-	}
-#endif
-
-#if !defined(NO_HARDWARE)
-	if (psFwOsInit == NULL)
+	if (psDevInfo == NULL)
 		return PVRSRV_ERROR_INVALID_PARAMS;
 
-	if (psFwOsInit->sRGXCompChecks.ui32DDKBuild != ui32DDKBuild)
+	if (PVRSRV_VZ_MODE_IS(GUEST, DEVINFO, psDevInfo))
+	{
+		psFwOsInit = psDevInfo->psRGXFWIfOsInit;
+		if (psFwOsInit == NULL)
+			return PVRSRV_ERROR_INVALID_PARAMS;
+
+		ui32FWDDKBuild = psFwOsInit->sRGXCompChecks.ui32DDKBuild;
+	}
+	else
+	{
+		psFWInfoHeader = &psDevInfo->sFWInfoHeader;
+		ui32FWDDKBuild = psFWInfoHeader->ui32PVRVersionBuild;
+	}
+
+	if (ui32FWDDKBuild != ui32KMDDKBuild)
 	{
 		PVR_LOG(("(WARN) RGXDevInitCompatCheck: Different driver DDK build version (%d) / Firmware DDK build version (%d).",
-				ui32DDKBuild, psFwOsInit->sRGXCompChecks.ui32DDKBuild));
+				 ui32KMDDKBuild, ui32FWDDKBuild));
 #if defined(PVRSRV_STRICT_COMPAT_CHECK)
 		eError = PVRSRV_ERROR_DDK_BUILD_MISMATCH;
 		PVR_DBG_BREAK;
@@ -2262,9 +2545,8 @@ static PVRSRV_ERROR RGXDevInitCompatCheck_DDKBuild_FWAgainstDriver(PVRSRV_RGXDEV
 	else
 	{
 		PVR_DPF((PVR_DBG_MESSAGE, "RGXDevInitCompatCheck: driver DDK build version (%d) and Firmware DDK build version (%d) match. [ OK ]",
-				ui32DDKBuild, psFwOsInit->sRGXCompChecks.ui32DDKBuild));
+				 ui32KMDDKBuild, ui32FWDDKBuild));
 	}
-#endif
 	return eError;
 }
 
@@ -2278,329 +2560,57 @@ static PVRSRV_ERROR RGXDevInitCompatCheck_DDKBuild_FWAgainstDriver(PVRSRV_RGXDEV
  Validate FW BVNC against driver BVNC
 
  @Input psDevInfo - device info
- @Input psFwOsInit - FW init data
 
  @Return   PVRSRV_ERROR - depending on mismatch found
 
  ******************************************************************************/
-static PVRSRV_ERROR RGXDevInitCompatCheck_BVNC_FWAgainstDriver(PVRSRV_RGXDEV_INFO *psDevInfo,
-		RGXFWIF_OSINIT *psFwOsInit)
+static PVRSRV_ERROR RGXDevInitCompatCheck_BVNC_FWAgainstDriver(PVRSRV_RGXDEV_INFO *psDevInfo)
 {
-#if !defined(NO_HARDWARE)
-	IMG_BOOL bCompatibleAll, bCompatibleVersion, bCompatibleBVNC;
-#endif
-#if defined(PDUMP)||(!defined(NO_HARDWARE))
-	RGXFWIF_COMPCHECKS_BVNC_DECLARE_AND_INIT(sBVNC);
-	PVRSRV_ERROR				eError;
+	PVRSRV_ERROR		eError = PVRSRV_OK;
 
-	sBVNC.ui64BVNC = rgx_bvnc_pack(psDevInfo->sDevFeatureCfg.ui32B,
-					psDevInfo->sDevFeatureCfg.ui32V,
-					psDevInfo->sDevFeatureCfg.ui32N,
-					psDevInfo->sDevFeatureCfg.ui32C);
-#endif
+	RGX_FW_INFO_HEADER	*psFWInfoHeader;
+	IMG_UINT64			ui64KMBVNC;
 
-#if defined(PDUMP)
-	PDUMPCOMMENT(psDevInfo->psDeviceNode,
-	             "Compatibility check: KM driver and FW BVNC (struct version)");
-	eError = DevmemPDumpDevmemPol32(psDevInfo->psRGXFWIfOsInitMemDesc,
-			offsetof(RGXFWIF_OSINIT, sRGXCompChecks) +
-			offsetof(RGXFWIF_COMPCHECKS, sFWBVNC) +
-			offsetof(RGXFWIF_COMPCHECKS_BVNC, ui32LayoutVersion),
-			sBVNC.ui32LayoutVersion,
-			0xffffffff,
-			PDUMP_POLL_OPERATOR_EQUAL,
-			PDUMP_FLAGS_CONTINUOUS);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "RGXDevInitCompatCheck: problem pdumping POL for psRGXFWIfOsInitMemDesc (%d)", eError));
-	}
-
-	PDUMPCOMMENT(psDevInfo->psDeviceNode,
-	             "Compatibility check: KM driver and FW BVNC (BVNC part - Lower 32 bits)");
-	eError = DevmemPDumpDevmemPol32(psDevInfo->psRGXFWIfOsInitMemDesc,
-			offsetof(RGXFWIF_OSINIT, sRGXCompChecks) +
-			offsetof(RGXFWIF_COMPCHECKS, sFWBVNC) +
-			offsetof(RGXFWIF_COMPCHECKS_BVNC, ui64BVNC),
-			(IMG_UINT32)sBVNC.ui64BVNC,
-			0xffffffff,
-			PDUMP_POLL_OPERATOR_EQUAL,
-			PDUMP_FLAGS_CONTINUOUS);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "RGXDevInitCompatCheck: problem pdumping POL for psRGXFWIfOsInitMemDesc (%d)", eError));
-	}
-
-	PDUMPCOMMENT(psDevInfo->psDeviceNode,
-	             "Compatibility check: KM driver and FW BVNC (BVNC part - Higher 32 bits)");
-	eError = DevmemPDumpDevmemPol32(psDevInfo->psRGXFWIfOsInitMemDesc,
-			offsetof(RGXFWIF_OSINIT, sRGXCompChecks) +
-			offsetof(RGXFWIF_COMPCHECKS, sFWBVNC) +
-			offsetof(RGXFWIF_COMPCHECKS_BVNC, ui64BVNC) +
-			sizeof(IMG_UINT32),
-			(IMG_UINT32)(sBVNC.ui64BVNC >> 32),
-			0xffffffff,
-			PDUMP_POLL_OPERATOR_EQUAL,
-			PDUMP_FLAGS_CONTINUOUS);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "RGXDevInitCompatCheck: problem pdumping POL for psRGXFWIfOsInitMemDesc (%d)", eError));
-	}
-#endif
-
-#if !defined(NO_HARDWARE)
-	if (psFwOsInit == NULL)
+	if (psDevInfo == NULL)
 		return PVRSRV_ERROR_INVALID_PARAMS;
 
-	RGX_BVNC_EQUAL(sBVNC, psFwOsInit->sRGXCompChecks.sFWBVNC, bCompatibleAll, bCompatibleVersion, bCompatibleBVNC);
+	psFWInfoHeader = &psDevInfo->sFWInfoHeader;
 
-	if (!bCompatibleAll)
+	ui64KMBVNC = rgx_bvnc_pack(psDevInfo->sDevFeatureCfg.ui32B,
+							   psDevInfo->sDevFeatureCfg.ui32V,
+							   psDevInfo->sDevFeatureCfg.ui32N,
+							   psDevInfo->sDevFeatureCfg.ui32C);
+
+	if (ui64KMBVNC != psFWInfoHeader->ui64BVNC)
 	{
-		if (!bCompatibleVersion)
-		{
-			PVR_LOG(("(FAIL) %s: Incompatible compatibility struct version of driver (%u) and firmware (%u).",
-					__func__,
-					sBVNC.ui32LayoutVersion,
-					psFwOsInit->sRGXCompChecks.sFWBVNC.ui32LayoutVersion));
-			eError = PVRSRV_ERROR_BVNC_MISMATCH;
-			return eError;
-		}
+		PVR_LOG(("(FAIL) RGXDevInitCompatCheck: Mismatch in KM driver BVNC (%u.%u.%u.%u) and Firmware BVNC (%u.%u.%u.%u)",
+				 RGX_BVNC_PACKED_EXTR_B(ui64KMBVNC),
+				 RGX_BVNC_PACKED_EXTR_V(ui64KMBVNC),
+				 RGX_BVNC_PACKED_EXTR_N(ui64KMBVNC),
+				 RGX_BVNC_PACKED_EXTR_C(ui64KMBVNC),
+				 RGX_BVNC_PACKED_EXTR_B(psFWInfoHeader->ui64BVNC),
+				 RGX_BVNC_PACKED_EXTR_V(psFWInfoHeader->ui64BVNC),
+				 RGX_BVNC_PACKED_EXTR_N(psFWInfoHeader->ui64BVNC),
+				 RGX_BVNC_PACKED_EXTR_C(psFWInfoHeader->ui64BVNC)));
 
-		if (!bCompatibleBVNC)
-		{
-			PVR_LOG(("(FAIL) RGXDevInitCompatCheck: Mismatch in KM driver BVNC (%u.%u.%u.%u) and Firmware BVNC (%u.%u.%u.%u)",
-					RGX_BVNC_PACKED_EXTR_B(sBVNC.ui64BVNC),
-					RGX_BVNC_PACKED_EXTR_V(sBVNC.ui64BVNC),
-					RGX_BVNC_PACKED_EXTR_N(sBVNC.ui64BVNC),
-					RGX_BVNC_PACKED_EXTR_C(sBVNC.ui64BVNC),
-					RGX_BVNC_PACKED_EXTR_B(psFwOsInit->sRGXCompChecks.sFWBVNC.ui64BVNC),
-					RGX_BVNC_PACKED_EXTR_V(psFwOsInit->sRGXCompChecks.sFWBVNC.ui64BVNC),
-					RGX_BVNC_PACKED_EXTR_N(psFwOsInit->sRGXCompChecks.sFWBVNC.ui64BVNC),
-					RGX_BVNC_PACKED_EXTR_C(psFwOsInit->sRGXCompChecks.sFWBVNC.ui64BVNC)));
-			eError = PVRSRV_ERROR_BVNC_MISMATCH;
-			return eError;
-		}
+		eError = PVRSRV_ERROR_BVNC_MISMATCH;
 	}
 	else
 	{
-		PVR_DPF((PVR_DBG_MESSAGE, "RGXDevInitCompatCheck: Firmware BVNC and KM driver BNVC match. [ OK ]"));
-	}
-#endif
-	return PVRSRV_OK;
-}
+		PVR_DPF((PVR_DBG_MESSAGE, "RGXDevInitCompatCheck: KM driver BVNC (%d.%d.%d.%d) and FW BVNC (%d.%d.%d.%d) match. [ OK ]",
+				 RGX_BVNC_PACKED_EXTR_B(ui64KMBVNC),
+				 RGX_BVNC_PACKED_EXTR_V(ui64KMBVNC),
+				 RGX_BVNC_PACKED_EXTR_N(ui64KMBVNC),
+				 RGX_BVNC_PACKED_EXTR_C(ui64KMBVNC),
+				 RGX_BVNC_PACKED_EXTR_B(psFWInfoHeader->ui64BVNC),
+				 RGX_BVNC_PACKED_EXTR_V(psFWInfoHeader->ui64BVNC),
+				 RGX_BVNC_PACKED_EXTR_N(psFWInfoHeader->ui64BVNC),
+				 RGX_BVNC_PACKED_EXTR_C(psFWInfoHeader->ui64BVNC)));
 
-/*!
- *******************************************************************************
-
- @Function	RGXDevInitCompatCheck_BVNC_HWAgainstDriver
-
- @Description
-
- Validate HW BVNC against driver BVNC
-
- @Input psDevInfo - device info
- @Input psFwOsInit - FW init data
-
- @Return   PVRSRV_ERROR - depending on mismatch found
-
- ******************************************************************************/
-static PVRSRV_ERROR RGXDevInitCompatCheck_BVNC_HWAgainstDriver(PVRSRV_RGXDEV_INFO *psDevInfo,
-		RGXFWIF_OSINIT *psFwOsInit)
-{
-#if defined(PDUMP) || !defined(NO_HARDWARE)
-	IMG_UINT64 ui64MaskBVNC = RGX_BVNC_PACK_MASK_B |
-	                          RGX_BVNC_PACK_MASK_V |
-	                          RGX_BVNC_PACK_MASK_N |
-	                          RGX_BVNC_PACK_MASK_C;
-
-	PVRSRV_ERROR				eError;
-	RGXFWIF_COMPCHECKS_BVNC_DECLARE_AND_INIT(sSWBVNC);
-#endif
-
-#if defined(PDUMP)
-	PDUMP_FLAGS_T ui32PDumpFlags = PDUMP_FLAGS_CONTINUOUS;
-#endif
-
-#if !defined(NO_HARDWARE)
-	RGXFWIF_COMPCHECKS_BVNC_DECLARE_AND_INIT(sHWBVNC);
-	IMG_BOOL bCompatibleAll, bCompatibleVersion, bCompatibleBVNC;
-#endif
-
-	if (psDevInfo->bIgnoreHWReportedBVNC)
-	{
-		PVR_LOG(("BVNC compatibility checks between driver and HW are disabled (AppHint override)"));
-		return PVRSRV_OK;
+		eError = PVRSRV_OK;
 	}
 
-#if defined(PDUMP) || !defined(NO_HARDWARE)
-#if defined(COMPAT_BVNC_MASK_V)
-	ui64MaskBVNC &= ~RGX_BVNC_PACK_MASK_V;
-#endif
-#if defined(COMPAT_BVNC_MASK_N)
-	ui64MaskBVNC &= ~RGX_BVNC_PACK_MASK_N;
-#endif
-#if defined(COMPAT_BVNC_MASK_C)
-	ui64MaskBVNC &= ~RGX_BVNC_PACK_MASK_C;
-#endif
-
-	sSWBVNC.ui64BVNC = rgx_bvnc_pack(psDevInfo->sDevFeatureCfg.ui32B,
-									psDevInfo->sDevFeatureCfg.ui32V,
-									psDevInfo->sDevFeatureCfg.ui32N,
-									psDevInfo->sDevFeatureCfg.ui32C);
-
-#if defined(FIX_HW_BRN_38344_BIT_MASK)
-	if (RGX_IS_BRN_SUPPORTED(psDevInfo, 38344) && (psDevInfo->sDevFeatureCfg.ui32C >= 10))
-	{
-		ui64MaskBVNC &= ~RGX_BVNC_PACK_MASK_C;
-	}
-#endif
-	if (ui64MaskBVNC != (RGX_BVNC_PACK_MASK_B | RGX_BVNC_PACK_MASK_V | RGX_BVNC_PACK_MASK_N | RGX_BVNC_PACK_MASK_C))
-	{
-		PVR_LOG(("Compatibility checks: Ignoring fields: '%s%s%s%s' of HW BVNC.",
-				((!(ui64MaskBVNC & RGX_BVNC_PACK_MASK_B))?("B"):("")),
-				((!(ui64MaskBVNC & RGX_BVNC_PACK_MASK_V))?("V"):("")),
-				((!(ui64MaskBVNC & RGX_BVNC_PACK_MASK_N))?("N"):("")),
-				((!(ui64MaskBVNC & RGX_BVNC_PACK_MASK_C))?("C"):(""))));
-	}
-#endif
-
-#if defined(PDUMP)
-	PDUMPCOMMENTWITHFLAGS(psDevInfo->psDeviceNode, ui32PDumpFlags,
-	                      "Compatibility check: Layout version of compchecks struct");
-	eError = DevmemPDumpDevmemPol32(psDevInfo->psRGXFWIfOsInitMemDesc,
-			offsetof(RGXFWIF_OSINIT, sRGXCompChecks) +
-			offsetof(RGXFWIF_COMPCHECKS, sHWBVNC) +
-			offsetof(RGXFWIF_COMPCHECKS_BVNC, ui32LayoutVersion),
-			sSWBVNC.ui32LayoutVersion,
-			0xffffffff,
-			PDUMP_POLL_OPERATOR_EQUAL,
-			ui32PDumpFlags);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "RGXDevInitCompatCheck: problem pdumping POL for psRGXFWIfOsInitMemDesc (%d)", eError));
-		return eError;
-	}
-
-	PDUMPCOM(psDevInfo->psDeviceNode, ui32PDumpFlags, "BVNC compatibility check started");
-	if (ui64MaskBVNC & (RGX_BVNC_PACK_MASK_B | RGX_BVNC_PACK_MASK_N | RGX_BVNC_PACK_MASK_C))
-	{
-		PDUMPIF(psDevInfo->psDeviceNode, "DISABLE_HWBNC_CHECK", ui32PDumpFlags);
-		PDUMPELSE(psDevInfo->psDeviceNode, "DISABLE_HWBNC_CHECK", ui32PDumpFlags);
-		PDUMPCOMMENTWITHFLAGS(psDevInfo->psDeviceNode, ui32PDumpFlags,
-		                      "Compatibility check: HW BNC and FW BNC (Lower 32 bits)");
-		eError = DevmemPDumpDevmemPol32(psDevInfo->psRGXFWIfOsInitMemDesc,
-				offsetof(RGXFWIF_OSINIT, sRGXCompChecks) +
-				offsetof(RGXFWIF_COMPCHECKS, sHWBVNC) +
-				offsetof(RGXFWIF_COMPCHECKS_BVNC, ui64BVNC),
-				(IMG_UINT32)sSWBVNC.ui64BVNC ,
-				(IMG_UINT32)(ui64MaskBVNC & ~RGX_BVNC_PACK_MASK_V),
-				PDUMP_POLL_OPERATOR_EQUAL,
-				ui32PDumpFlags);
-		if (eError != PVRSRV_OK)
-		{
-			PVR_DPF((PVR_DBG_ERROR, "RGXDevInitCompatCheck: problem pdumping POL for psRGXFWIfOsInitMemDesc (%d)", eError));
-			return eError;
-		}
-
-		PDUMPCOMMENTWITHFLAGS(psDevInfo->psDeviceNode, ui32PDumpFlags,
-		                      "Compatibility check: HW BNC and FW BNC (Higher 32 bits)");
-		eError = DevmemPDumpDevmemPol32(psDevInfo->psRGXFWIfOsInitMemDesc,
-				offsetof(RGXFWIF_OSINIT, sRGXCompChecks) +
-				offsetof(RGXFWIF_COMPCHECKS, sHWBVNC) +
-				offsetof(RGXFWIF_COMPCHECKS_BVNC, ui64BVNC) +
-				sizeof(IMG_UINT32),
-				(IMG_UINT32)(sSWBVNC.ui64BVNC >> 32),
-				(IMG_UINT32)((ui64MaskBVNC & ~RGX_BVNC_PACK_MASK_V) >> 32),
-				PDUMP_POLL_OPERATOR_EQUAL,
-				ui32PDumpFlags);
-		if (eError != PVRSRV_OK)
-		{
-			PVR_DPF((PVR_DBG_ERROR, "RGXDevInitCompatCheck: problem pdumping POL for psRGXFWIfOsInitMemDesc (%d)", eError));
-			return eError;
-		}
-
-		PDUMPFI(psDevInfo->psDeviceNode, "DISABLE_HWBNC_CHECK", ui32PDumpFlags);
-	}
-	if (ui64MaskBVNC & RGX_BVNC_PACK_MASK_V)
-	{
-		PDUMPIF(psDevInfo->psDeviceNode, "DISABLE_HWV_CHECK", ui32PDumpFlags);
-		PDUMPELSE(psDevInfo->psDeviceNode, "DISABLE_HWV_CHECK", ui32PDumpFlags);
-
-		PDUMPCOMMENTWITHFLAGS(psDevInfo->psDeviceNode, ui32PDumpFlags,
-		                      "Compatibility check: HW V and FW V");
-		eError = DevmemPDumpDevmemPol32(psDevInfo->psRGXFWIfOsInitMemDesc,
-					offsetof(RGXFWIF_OSINIT, sRGXCompChecks) +
-					offsetof(RGXFWIF_COMPCHECKS, sHWBVNC) +
-					offsetof(RGXFWIF_COMPCHECKS_BVNC, ui64BVNC) +
-					((RGX_BVNC_PACK_SHIFT_V >= 32) ? sizeof(IMG_UINT32) : 0),
-					(IMG_UINT32)(sSWBVNC.ui64BVNC >> ((RGX_BVNC_PACK_SHIFT_V >= 32) ? 32 : 0)),
-					RGX_BVNC_PACK_MASK_V >> ((RGX_BVNC_PACK_SHIFT_V >= 32) ? 32 : 0),
-					PDUMP_POLL_OPERATOR_EQUAL,
-					ui32PDumpFlags);
-		if (eError != PVRSRV_OK)
-		{
-			PVR_DPF((PVR_DBG_ERROR, "RGXDevInitCompatCheck: problem pdumping POL for psRGXFWIfOsInitMemDesc (%d)", eError));
-			return eError;
-		}
-		PDUMPFI(psDevInfo->psDeviceNode, "DISABLE_HWV_CHECK", ui32PDumpFlags);
-	}
-	PDUMPCOM(psDevInfo->psDeviceNode, ui32PDumpFlags, "BVNC compatibility check finished");
-#endif
-
-#if !defined(NO_HARDWARE)
-	if (psFwOsInit == NULL)
-	{
-		return PVRSRV_ERROR_INVALID_PARAMS;
-	}
-
-	sHWBVNC = psFwOsInit->sRGXCompChecks.sHWBVNC;
-
-	sHWBVNC.ui64BVNC &= ui64MaskBVNC;
-	sSWBVNC.ui64BVNC &= ui64MaskBVNC;
-
-	RGX_BVNC_EQUAL(sSWBVNC, sHWBVNC, bCompatibleAll, bCompatibleVersion, bCompatibleBVNC);
-
-	if (!bCompatibleAll)
-	{
-		if (!bCompatibleVersion)
-		{
-			PVR_LOG(("(FAIL) %s: Incompatible compatibility struct version of HW (%d) and FW (%d).",
-					__func__,
-					sHWBVNC.ui32LayoutVersion,
-					sSWBVNC.ui32LayoutVersion));
-			eError = PVRSRV_ERROR_BVNC_MISMATCH;
-			return eError;
-		}
-
-		if (!bCompatibleBVNC)
-		{
-			PVR_LOG(("(FAIL) RGXDevInitCompatCheck: Incompatible HW BVNC (%d.%d.%d.%d) and FW BVNC (%d.%d.%d.%d).",
-					RGX_BVNC_PACKED_EXTR_B(sHWBVNC.ui64BVNC),
-					RGX_BVNC_PACKED_EXTR_V(sHWBVNC.ui64BVNC),
-					RGX_BVNC_PACKED_EXTR_N(sHWBVNC.ui64BVNC),
-					RGX_BVNC_PACKED_EXTR_C(sHWBVNC.ui64BVNC),
-					RGX_BVNC_PACKED_EXTR_B(sSWBVNC.ui64BVNC),
-					RGX_BVNC_PACKED_EXTR_V(sSWBVNC.ui64BVNC),
-					RGX_BVNC_PACKED_EXTR_N(sSWBVNC.ui64BVNC),
-					RGX_BVNC_PACKED_EXTR_C(sSWBVNC.ui64BVNC)));
-			eError = PVRSRV_ERROR_BVNC_MISMATCH;
-			return eError;
-		}
-	}
-	else
-	{
-		PVR_DPF((PVR_DBG_MESSAGE, "RGXDevInitCompatCheck: HW BVNC (%d.%d.%d.%d) and FW BVNC (%d.%d.%d.%d) match. [ OK ]",
-				RGX_BVNC_PACKED_EXTR_B(sHWBVNC.ui64BVNC),
-				RGX_BVNC_PACKED_EXTR_V(sHWBVNC.ui64BVNC),
-				RGX_BVNC_PACKED_EXTR_N(sHWBVNC.ui64BVNC),
-				RGX_BVNC_PACKED_EXTR_C(sHWBVNC.ui64BVNC),
-				RGX_BVNC_PACKED_EXTR_B(sSWBVNC.ui64BVNC),
-				RGX_BVNC_PACKED_EXTR_V(sSWBVNC.ui64BVNC),
-				RGX_BVNC_PACKED_EXTR_N(sSWBVNC.ui64BVNC),
-				RGX_BVNC_PACKED_EXTR_C(sSWBVNC.ui64BVNC)));
-	}
-#endif
-
-	return PVRSRV_OK;
+	return eError;
 }
 
 /*!
@@ -2623,93 +2633,59 @@ static PVRSRV_ERROR RGXDevInitCompatCheck(PVRSRV_DEVICE_NODE *psDeviceNode)
 	PVRSRV_ERROR		eError;
 	PVRSRV_RGXDEV_INFO	*psDevInfo = psDeviceNode->pvDevice;
 #if !defined(NO_HARDWARE)
-	IMG_UINT32			ui32RegValue;
-	IMG_UINT8			ui8FwOsCount;
-	IMG_UINT32			ui32FwTimeout = MAX_HW_TIME_US;
-
-	LOOP_UNTIL_TIMEOUT(ui32FwTimeout)
+	if (PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))
 	{
-		if (*((volatile IMG_BOOL *)&psDevInfo->psRGXFWIfOsInit->sRGXCompChecks.bUpdated))
+		IMG_UINT32			ui32FwTimeout = MAX_HW_TIME_US;
+
+		LOOP_UNTIL_TIMEOUT_US(ui32FwTimeout)
 		{
-			/* No need to wait if the FW has already updated the values */
-			break;
-		}
-		OSWaitus(ui32FwTimeout/WAIT_TRY_COUNT);
-	} END_LOOP_UNTIL_TIMEOUT();
+			RGXFwSharedMemCacheOpValue(psDevInfo->psRGXFWIfOsInit->sRGXCompChecks.bUpdated,
+		                               INVALIDATE);
+			if (*((volatile IMG_BOOL *)&psDevInfo->psRGXFWIfOsInit->sRGXCompChecks.bUpdated))
+			{
+				/* No need to wait if the FW has already updated the values */
+				break;
+			}
+			OSWaitus(ui32FwTimeout/WAIT_TRY_COUNT);
+		} END_LOOP_UNTIL_TIMEOUT_US();
 
-	ui32RegValue = 0;
-
-	if ((!PVRSRV_VZ_MODE_IS(GUEST)) &&
-		RGX_IS_FEATURE_VALUE_SUPPORTED(psDevInfo, META))
-	{
-		eError = RGXReadFWModuleAddr(psDevInfo, META_CR_T0ENABLE_OFFSET, &ui32RegValue);
-
-		if (eError != PVRSRV_OK)
+		/* Flush covers this instance and the reads in the functions below */
+		RGXFwSharedMemCacheOpValue(psDevInfo->psRGXFWIfOsInit->sRGXCompChecks,
+	                               INVALIDATE);
+		if (!*((volatile IMG_BOOL *)&psDevInfo->psRGXFWIfOsInit->sRGXCompChecks.bUpdated))
 		{
-			PVR_LOG(("%s: Reading RGX META register failed. Is the GPU correctly powered up? (%u)",
+			eError = PVRSRV_ERROR_TIMEOUT;
+			PVR_DPF((PVR_DBG_ERROR, "%s: GPU Firmware not responding: failed to supply compatibility info (%u)",
 					__func__, eError));
-			goto chk_exit;
-		}
 
-		if (!(ui32RegValue & META_CR_TXENABLE_ENABLE_BIT))
-		{
-			eError = PVRSRV_ERROR_META_THREAD0_NOT_ENABLED;
-			PVR_DPF((PVR_DBG_ERROR,
-					 "%s: RGX META is not running. Is the GPU correctly powered up? %d (%u)",
-					__func__, psDevInfo->psRGXFWIfOsInit->sRGXCompChecks.bUpdated, eError));
-			goto chk_exit;
-		}
-	}
-
-	if (!*((volatile IMG_BOOL *)&psDevInfo->psRGXFWIfOsInit->sRGXCompChecks.bUpdated))
-	{
-		eError = PVRSRV_ERROR_TIMEOUT;
-		PVR_DPF((PVR_DBG_ERROR, "%s: GPU Firmware not responding: failed to supply compatibility info (%u)",
-				__func__, eError));
-		if (PVRSRV_VZ_MODE_IS(GUEST))
-		{
 			PVR_DPF((PVR_DBG_ERROR, "%s: Potential causes: firmware not initialised or the current Guest driver's "
 									"OsConfig initialisation data was not accepted by the firmware", __func__));
+			goto chk_exit;
 		}
-		goto chk_exit;
-	}
-
-	ui8FwOsCount = psDevInfo->psRGXFWIfOsInit->sRGXCompChecks.sInitOptions.ui8OsCountSupport;
-	if ((PVRSRV_VZ_MODE_IS(NATIVE) && (ui8FwOsCount > 1)) ||
-		(PVRSRV_VZ_MODE_IS(HOST) && (ui8FwOsCount != RGX_NUM_DRIVERS_SUPPORTED)))
-	{
-		PVR_DPF((PVR_DBG_WARNING, "%s: Mismatch between the number of Operating Systems supported by KM driver (%d) and FW (%d)",
-				__func__, (PVRSRV_VZ_MODE_IS(NATIVE)) ? (1) : (RGX_NUM_DRIVERS_SUPPORTED), ui8FwOsCount));
 	}
 #endif /* defined(NO_HARDWARE) */
 
-	eError = RGXDevInitCompatCheck_KMBuildOptions_FWAgainstDriver(psDevInfo->psRGXFWIfOsInit);
+	eError = RGXDevInitCompatCheck_KMBuildOptions_FWAgainstDriver(psDevInfo);
 	if (eError != PVRSRV_OK)
 	{
 		goto chk_exit;
 	}
 
-	eError = RGXDevInitCompatCheck_DDKVersion_FWAgainstDriver(psDevInfo, psDevInfo->psRGXFWIfOsInit);
+	eError = RGXDevInitCompatCheck_DDKVersion_FWAgainstDriver(psDevInfo);
 	if (eError != PVRSRV_OK)
 	{
 		goto chk_exit;
 	}
 
-	eError = RGXDevInitCompatCheck_DDKBuild_FWAgainstDriver(psDevInfo, psDevInfo->psRGXFWIfOsInit);
+	eError = RGXDevInitCompatCheck_DDKBuild_FWAgainstDriver(psDevInfo);
 	if (eError != PVRSRV_OK)
 	{
 		goto chk_exit;
 	}
 
-	if (!PVRSRV_VZ_MODE_IS(GUEST))
+	if (!PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))
 	{
-		eError = RGXDevInitCompatCheck_BVNC_FWAgainstDriver(psDevInfo, psDevInfo->psRGXFWIfOsInit);
-		if (eError != PVRSRV_OK)
-		{
-			goto chk_exit;
-		}
-
-		eError = RGXDevInitCompatCheck_BVNC_HWAgainstDriver(psDevInfo, psDevInfo->psRGXFWIfOsInit);
+		eError = RGXDevInitCompatCheck_BVNC_FWAgainstDriver(psDevInfo);
 		if (eError != PVRSRV_OK)
 		{
 			goto chk_exit;
@@ -2720,6 +2696,16 @@ static PVRSRV_ERROR RGXDevInitCompatCheck(PVRSRV_DEVICE_NODE *psDeviceNode)
 chk_exit:
 
 	return eError;
+}
+
+static void _RGXSoftResetToggle(PVRSRV_RGXDEV_INFO *psDevInfo,
+                                IMG_UINT64  ui64ResetValue1,
+                                IMG_UINT64  ui64ResetValue2)
+{
+	OSWriteHWReg64(psDevInfo->pvRegsBaseKM, RGX_CR_SOFT_RESET, ui64ResetValue1);
+
+	/* Read soft-reset to fence previous write in order to clear the SOCIF pipeline */
+	(void) OSReadHWReg64(psDevInfo->pvRegsBaseKM, RGX_CR_SOFT_RESET);
 }
 
 /**************************************************************************/ /*!
@@ -2733,10 +2719,10 @@ chk_exit:
                                 to a module to reset (via the SOFT_RESET2
                                 register).
 @Return         PVRSRV_ERROR
- */ /***************************************************************************/
+*/ /***************************************************************************/
 static PVRSRV_ERROR RGXSoftReset(PVRSRV_DEVICE_NODE *psDeviceNode,
-		IMG_UINT64  ui64ResetValue1,
-		IMG_UINT64  ui64ResetValue2)
+                                 IMG_UINT64  ui64ResetValue1,
+                                 IMG_UINT64  ui64ResetValue2)
 {
 	PVRSRV_RGXDEV_INFO        *psDevInfo;
 	IMG_BOOL	bSoftReset = IMG_FALSE;
@@ -2744,27 +2730,20 @@ static PVRSRV_ERROR RGXSoftReset(PVRSRV_DEVICE_NODE *psDeviceNode,
 
 	PVR_ASSERT(psDeviceNode != NULL);
 	PVR_ASSERT(psDeviceNode->pvDevice != NULL);
-	PVRSRV_VZ_RET_IF_MODE(GUEST, PVRSRV_OK);
+	PVRSRV_VZ_RET_IF_MODE(GUEST, DEVNODE, psDeviceNode, PVRSRV_OK);
 
-	/* the device info */
 	psDevInfo = psDeviceNode->pvDevice;
+
 #if defined(RGX_CR_SOFT_RESET__PBE2_XE__MASKFULL)
 	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, PBE2_IN_XE))
 	{
 		ui64SoftResetMask = RGX_CR_SOFT_RESET__PBE2_XE__MASKFULL;
-	}else
+	}
+	else
 #endif
 	{
 		ui64SoftResetMask = RGX_CR_SOFT_RESET_MASKFULL;
 	}
-
-#if defined(RGX_CR_SOFT_RESET2_MASKFULL)
-	if ((RGX_IS_FEATURE_SUPPORTED(psDevInfo, S7_TOP_INFRASTRUCTURE)) &&
-			((ui64ResetValue2 & RGX_CR_SOFT_RESET2_MASKFULL) != ui64ResetValue2))
-	{
-		bSoftReset = IMG_TRUE;
-	}
-#endif
 
 	if (((ui64ResetValue1 & ui64SoftResetMask) != ui64ResetValue1) || bSoftReset)
 	{
@@ -2772,37 +2751,15 @@ static PVRSRV_ERROR RGXSoftReset(PVRSRV_DEVICE_NODE *psDeviceNode,
 	}
 
 	/* Set in soft-reset */
-	OSWriteHWReg64(psDevInfo->pvRegsBaseKM, RGX_CR_SOFT_RESET, ui64ResetValue1);
-
-	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, S7_TOP_INFRASTRUCTURE))
-	{
-		OSWriteHWReg64(psDevInfo->pvRegsBaseKM, RGX_CR_SOFT_RESET2, ui64ResetValue2);
-	}
-
-	/* Read soft-reset to fence previous write in order to clear the SOCIF pipeline */
-	(void) OSReadHWReg64(psDevInfo->pvRegsBaseKM, RGX_CR_SOFT_RESET);
-	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, S7_TOP_INFRASTRUCTURE))
-	{
-		(void) OSReadHWReg64(psDevInfo->pvRegsBaseKM, RGX_CR_SOFT_RESET2);
-	}
+	_RGXSoftResetToggle(psDevInfo, ui64ResetValue1, ui64ResetValue2);
 
 	/* Take the modules out of reset... */
-	OSWriteHWReg64(psDevInfo->pvRegsBaseKM, RGX_CR_SOFT_RESET, 0);
-	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, S7_TOP_INFRASTRUCTURE))
-	{
-		OSWriteHWReg64(psDevInfo->pvRegsBaseKM, RGX_CR_SOFT_RESET2, 0);
-	}
-
-	/* ...and fence again */
-	(void) OSReadHWReg64(psDevInfo->pvRegsBaseKM, RGX_CR_SOFT_RESET);
-	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, S7_TOP_INFRASTRUCTURE))
-	{
-		(void) OSReadHWReg64(psDevInfo->pvRegsBaseKM, RGX_CR_SOFT_RESET2);
-	}
+	_RGXSoftResetToggle(psDevInfo, 0, 0);
 
 	return PVRSRV_OK;
 }
 
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 static const RGX_MIPS_ADDRESS_TRAMPOLINE sNullTrampoline;
 
 static void RGXFreeTrampoline(PVRSRV_DEVICE_NODE *psDeviceNode)
@@ -2913,7 +2870,7 @@ fail:
 }
 
 #undef RANGES_OVERLAP
-
+#endif
 
 PVRSRV_ERROR RGXInitAllocFWImgMem(PVRSRV_DEVICE_NODE   *psDeviceNode,
                                   IMG_DEVMEM_SIZE_T    uiFWCodeLen,
@@ -2924,6 +2881,7 @@ PVRSRV_ERROR RGXInitAllocFWImgMem(PVRSRV_DEVICE_NODE   *psDeviceNode,
 	PVRSRV_MEMALLOCFLAGS_T uiMemAllocFlags;
 	PVRSRV_RGXDEV_INFO	*psDevInfo = psDeviceNode->pvDevice;
 	PVRSRV_ERROR        eError;
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 	IMG_DEVMEM_SIZE_T	uiDummyLen;
 	DEVMEM_MEMDESC		*psDummyMemDesc = NULL;
 
@@ -2939,6 +2897,7 @@ PVRSRV_ERROR RGXInitAllocFWImgMem(PVRSRV_DEVICE_NODE   *psDeviceNode,
 			goto failTrampolineMemDescAlloc;
 		}
 	}
+#endif
 
 	/*
 	 * Set up Allocation for FW code section
@@ -2946,10 +2905,10 @@ PVRSRV_ERROR RGXInitAllocFWImgMem(PVRSRV_DEVICE_NODE   *psDeviceNode,
 	uiMemAllocFlags = RGX_FWCODEDATA_ALLOCFLAGS |
 	                  PVRSRV_MEMALLOCFLAG_PHYS_HEAP_HINT(FW_CODE);
 	eError = RGXAllocateFWMemoryRegion(psDeviceNode,
-			uiFWCodeLen,
-			uiMemAllocFlags,
-			"FwExCodeRegion",
-			&psDevInfo->psRGXFWCodeMemDesc);
+	                                   uiFWCodeLen,
+	                                   uiMemAllocFlags,
+	                                   "FwExCodeRegion",
+	                                   &psDevInfo->psRGXFWCodeMemDesc);
 
 	if (eError != PVRSRV_OK)
 	{
@@ -2969,7 +2928,9 @@ PVRSRV_ERROR RGXInitAllocFWImgMem(PVRSRV_DEVICE_NODE   *psDeviceNode,
 		goto failFWCodeMemDescAqDevVirt;
 	}
 
-	if (!(RGX_IS_FEATURE_SUPPORTED(psDevInfo, MIPS) || (PVRSRV_VZ_MODE_IS(GUEST))))
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
+	if (!(RGX_IS_FEATURE_SUPPORTED(psDevInfo, MIPS) || (PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))))
+#endif
 	{
 		/*
 		 * The FW code must be the first allocation in the firmware heap, otherwise
@@ -2978,6 +2939,7 @@ PVRSRV_ERROR RGXInitAllocFWImgMem(PVRSRV_DEVICE_NODE   *psDeviceNode,
 		PVR_ASSERT(psDevInfo->sFWCodeDevVAddrBase.uiAddr == RGX_FIRMWARE_RAW_HEAP_BASE);
 	}
 
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, MIPS))
 	{
 		/*
@@ -3006,16 +2968,17 @@ PVRSRV_ERROR RGXInitAllocFWImgMem(PVRSRV_DEVICE_NODE   *psDeviceNode,
 			}
 		}
 	}
+#endif
 
 	/*
 	 * Set up Allocation for FW data section
 	 */
 	eError = RGXAllocateFWMemoryRegion(psDeviceNode,
-			uiFWDataLen,
-			RGX_FWCODEDATA_ALLOCFLAGS |
-			PVRSRV_MEMALLOCFLAG_PHYS_HEAP_HINT(FW_PRIV_DATA),
-			"FwExDataRegion",
-			&psDevInfo->psRGXFWDataMemDesc);
+	                                   uiFWDataLen,
+	                                   RGX_FWCODEDATA_ALLOCFLAGS |
+	                                   PVRSRV_MEMALLOCFLAG_PHYS_HEAP_HINT(FW_PRIV_DATA),
+	                                   "FwExDataRegion",
+	                                   &psDevInfo->psRGXFWDataMemDesc);
 
 	if (eError != PVRSRV_OK)
 	{
@@ -3044,10 +3007,10 @@ PVRSRV_ERROR RGXInitAllocFWImgMem(PVRSRV_DEVICE_NODE   *psDeviceNode,
 		                   PVRSRV_MEMALLOCFLAG_PHYS_HEAP_HINT(FW_CODE)) &
 		                   ~PVRSRV_MEMALLOCFLAG_GPU_WRITEABLE;
 		eError = RGXAllocateFWMemoryRegion(psDeviceNode,
-				uiFWCorememCodeLen,
-				uiMemAllocFlags,
-				"FwExCorememCodeRegion",
-				&psDevInfo->psRGXFWCorememCodeMemDesc);
+		                                   uiFWCorememCodeLen,
+		                                   uiMemAllocFlags,
+		                                   "FwExCorememCodeRegion",
+		                                   &psDevInfo->psRGXFWCorememCodeMemDesc);
 
 		if (eError != PVRSRV_OK)
 		{
@@ -3123,11 +3086,13 @@ PVRSRV_ERROR RGXInitAllocFWImgMem(PVRSRV_DEVICE_NODE   *psDeviceNode,
 		psDevInfo->sFWCorememDataStoreFWAddr.ui32Addr = 0;
 	}
 
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 	/* Free Dummy Pages */
 	if (psDummyMemDesc)
 	{
 		DevmemFwUnmapAndFree(psDevInfo, psDummyMemDesc);
 	}
+#endif
 
 	return PVRSRV_OK;
 
@@ -3151,21 +3116,25 @@ failFWDataMemDescAqDevVirt:
 	DevmemFwUnmapAndFree(psDevInfo, psDevInfo->psRGXFWDataMemDesc);
 	psDevInfo->psRGXFWDataMemDesc = NULL;
 failFWDataMemDescAlloc:
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 	if (psDummyMemDesc)
 	{
 		DevmemFwUnmapAndFree(psDevInfo, psDummyMemDesc);
 	}
 failDummyMemDescAlloc:
+#endif
 failFWCodeMemDescAqDevVirt:
 	DevmemFwUnmapAndFree(psDevInfo, psDevInfo->psRGXFWCodeMemDesc);
 	psDevInfo->psRGXFWCodeMemDesc = NULL;
 failFWCodeMemDescAlloc:
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, MIPS) &&
 		(RGX_GET_FEATURE_VALUE(psDevInfo, PHYS_BUS_WIDTH) == 32))
 	{
 		RGXFreeTrampoline(psDeviceNode);
 	}
 failTrampolineMemDescAlloc:
+#endif
 	return eError;
 }
 
@@ -3296,22 +3265,10 @@ PVRSRV_ERROR RGXSetFWPoisonOnFree(const PVRSRV_DEVICE_NODE *psDeviceNode,
  */
 PVRSRV_ERROR
 RGXInitFirmware(PVRSRV_DEVICE_NODE       *psDeviceNode,
-		IMG_BOOL                 bEnableSignatureChecks,
-		IMG_UINT32               ui32SignatureChecksBufSize,
-		IMG_UINT32               ui32HWPerfFWBufSizeKB,
-		IMG_UINT64               ui64HWPerfFilter,
-		IMG_UINT32               ui32ConfigFlags,
-		IMG_UINT32               ui32LogType,
-		IMG_UINT32               ui32FilterFlags,
-		IMG_UINT32               ui32JonesDisableMask,
-		IMG_UINT32               ui32HWRDebugDumpLimit,
-		IMG_UINT32               ui32HWPerfCountersDataSize,
-		IMG_UINT32               *pui32TPUTrilinearFracMask,
-		RGX_RD_POWER_ISLAND_CONF eRGXRDPowerIslandingConf,
-		FW_PERF_CONF             eFirmwarePerf,
-		IMG_UINT32               ui32KCCBSizeLog2,
-		IMG_UINT32               ui32ConfigFlagsExt,
-		IMG_UINT32               ui32FwOsCfgFlags)
+                RGX_INIT_APPHINTS        *psApphints,
+                IMG_UINT32               ui32ConfigFlags,
+                IMG_UINT32               ui32ConfigFlagsExt,
+                IMG_UINT32               ui32FwOsCfgFlags)
 {
 	PVRSRV_ERROR eError;
 	PVRSRV_RGXDEV_INFO *psDevInfo = (PVRSRV_RGXDEV_INFO *)psDeviceNode->pvDevice;
@@ -3322,22 +3279,10 @@ RGXInitFirmware(PVRSRV_DEVICE_NODE       *psDeviceNode,
 #endif
 
 	eError = RGXSetupFirmware(psDeviceNode,
-			bEnableSignatureChecks,
-			ui32SignatureChecksBufSize,
-			ui32HWPerfFWBufSizeKB,
-			ui64HWPerfFilter,
-			ui32ConfigFlags,
-			ui32ConfigFlagsExt,
-			ui32FwOsCfgFlags,
-			ui32LogType,
-			ui32FilterFlags,
-			ui32JonesDisableMask,
-			ui32HWRDebugDumpLimit,
-			ui32HWPerfCountersDataSize,
-			pui32TPUTrilinearFracMask,
-			eRGXRDPowerIslandingConf,
-			eFirmwarePerf,
-			ui32KCCBSizeLog2);
+	                          psApphints,
+	                          ui32ConfigFlags,
+	                          ui32ConfigFlagsExt,
+	                          ui32FwOsCfgFlags);
 	if (eError != PVRSRV_OK)
 	{
 		PVR_DPF((PVR_DBG_ERROR,
@@ -3346,7 +3291,7 @@ RGXInitFirmware(PVRSRV_DEVICE_NODE       *psDeviceNode,
 		goto failed_init_firmware;
 	}
 
-	if (!PVRSRV_VZ_MODE_IS(GUEST))
+	if (!PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))
 	{
 		PVRSRVAppHintRegisterHandlersUINT32(APPHINT_ID_EnableLogGroup,
 		                                    RGXFWTraceQueryFilter,
@@ -3361,16 +3306,16 @@ RGXInitFirmware(PVRSRV_DEVICE_NODE       *psDeviceNode,
 	}
 
 #if defined(DEBUG)
-	OSCreateKMAppHintState(&pvAppHintState);
+	OSCreateAppHintState(&pvAppHintState);
 
 	bAppHintDefault = PVRSRV_APPHINT_ENABLEFWPOISONONFREE;
-	OSGetKMAppHintBOOL(psDeviceNode,
+	OSGetAppHintBOOL(psDeviceNode,
 			pvAppHintState,
 			EnableFWPoisonOnFree,
 			&bAppHintDefault,
 			&bEnableFWPoisonOnFree);
 
-	OSFreeKMAppHintState(pvAppHintState);
+	OSFreeAppHintState(pvAppHintState);
 
 	PVRSRVAppHintRegisterHandlersBOOL(APPHINT_ID_EnableFWPoisonOnFree,
 	                                   RGXQueryFWPoisonOnFree,
@@ -3385,8 +3330,8 @@ RGXInitFirmware(PVRSRV_DEVICE_NODE       *psDeviceNode,
 	psDevInfo->uiFWPoisonOnFreeFlag = 0ULL;
 #endif
 
-	psDevInfo->ui32ClockSource = PVRSRV_APPHINT_TIMECORRCLOCK;
-	psDevInfo->ui32LastClockSource = PVRSRV_APPHINT_TIMECORRCLOCK;
+	psDevInfo->ui32ClockSource = PVRSRV_APPHINT_SECONDARYOSCLOCKSOURCE;
+	psDevInfo->ui32LastClockSource = PVRSRV_APPHINT_SECONDARYOSCLOCKSOURCE;
 
 	return PVRSRV_OK;
 
@@ -3397,6 +3342,7 @@ failed_init_firmware:
 
 /* See device.h for function declaration */
 static PVRSRV_ERROR RGXAllocUFOBlock(PVRSRV_DEVICE_NODE *psDeviceNode,
+									 IMG_UINT32 ui32RequestedSize,
 									 DEVMEM_MEMDESC **psMemDesc,
 									 IMG_UINT32 *puiSyncPrimVAddr,
 									 IMG_UINT32 *puiSyncPrimBlockSize)
@@ -3404,34 +3350,24 @@ static PVRSRV_ERROR RGXAllocUFOBlock(PVRSRV_DEVICE_NODE *psDeviceNode,
 	PVRSRV_RGXDEV_INFO *psDevInfo;
 	PVRSRV_ERROR eError;
 	RGXFWIF_DEV_VIRTADDR pFirmwareAddr;
-	IMG_DEVMEM_SIZE_T uiUFOBlockSize = sizeof(IMG_UINT32);
-	IMG_DEVMEM_ALIGN_T ui32UFOBlockAlign = sizeof(IMG_UINT32);
-	IMG_UINT32 ui32CoherencyFlag = 0;
+	IMG_DEVMEM_ALIGN_T uiUFOBlockAlign = MAX(sizeof(IMG_UINT32), sizeof(SYNC_CHECKPOINT_FW_OBJ));
+	IMG_DEVMEM_SIZE_T uiUFOBlockSize = PVR_ALIGN(ui32RequestedSize, uiUFOBlockAlign);
 
 	psDevInfo = psDeviceNode->pvDevice;
 
 	/* Size and align are 'expanded' because we request an Exportalign allocation */
 	eError = DevmemExportalignAdjustSizeAndAlign(DevmemGetHeapLog2PageSize(psDevInfo->psFirmwareMainHeap),
-			&uiUFOBlockSize,
-			&ui32UFOBlockAlign);
+	                                             &uiUFOBlockSize,
+	                                             &uiUFOBlockAlign);
+
 	if (eError != PVRSRV_OK)
 	{
 		goto e0;
 	}
 
-	if (PVRSRVSystemSnoopingOfDeviceCache(psDeviceNode->psDevConfig) &&
-		PVRSRVSystemSnoopingOfCPUCache(psDeviceNode->psDevConfig))
-	{
-		ui32CoherencyFlag = PVRSRV_MEMALLOCFLAG_CACHE_COHERENT;
-	}
-	else
-	{
-		ui32CoherencyFlag = PVRSRV_MEMALLOCFLAG_UNCACHED;
-	}
-
 	eError = DevmemFwAllocateExportable(psDeviceNode,
 										uiUFOBlockSize,
-										ui32UFOBlockAlign,
+										uiUFOBlockAlign,
 										PVRSRV_MEMALLOCFLAG_PHYS_HEAP_HINT(FW_MAIN) |
 										PVRSRV_MEMALLOCFLAG_DEVICE_FLAG(PMMETA_PROTECT) |
 										PVRSRV_MEMALLOCFLAG_KERNEL_CPU_MAPPABLE |
@@ -3440,7 +3376,7 @@ static PVRSRV_ERROR RGXAllocUFOBlock(PVRSRV_DEVICE_NODE *psDeviceNode,
 										PVRSRV_MEMALLOCFLAG_GPU_WRITEABLE |
 										PVRSRV_MEMALLOCFLAG_CPU_READABLE |
 										PVRSRV_MEMALLOCFLAG_CPU_WRITEABLE |
-										ui32CoherencyFlag,
+										PVRSRV_MEMALLOCFLAG_UNCACHED,
 										"FwExUFOBlock",
 										psMemDesc);
 	if (eError != PVRSRV_OK)
@@ -3467,62 +3403,6 @@ static void RGXFreeUFOBlock(PVRSRV_DEVICE_NODE *psDeviceNode,
 							DEVMEM_MEMDESC *psMemDesc)
 {
 	PVRSRV_RGXDEV_INFO *psDevInfo = psDeviceNode->pvDevice;
-
-	/*
-		If the system has snooping of the device cache then the UFO block
-		might be in the cache so we need to flush it out before freeing
-		the memory
-
-		When the device is being shutdown/destroyed we don't care anymore.
-		Several necessary data structures to issue a flush were destroyed
-		already.
-	 */
-	if (PVRSRVSystemSnoopingOfDeviceCache(psDeviceNode->psDevConfig) &&
-		psDeviceNode->eDevState != PVRSRV_DEVICE_STATE_DEINIT)
-	{
-		RGXFWIF_KCCB_CMD sFlushInvalCmd;
-		PVRSRV_ERROR eError;
-		IMG_UINT32 ui32kCCBCommandSlot;
-
-		/* Schedule the SLC flush command ... */
-#if defined(PDUMP)
-		PDUMPCOMMENTWITHFLAGS(psDeviceNode, PDUMP_FLAGS_CONTINUOUS,
-		                      "Submit SLC flush and invalidate");
-#endif
-		sFlushInvalCmd.eCmdType = RGXFWIF_KCCB_CMD_SLCFLUSHINVAL;
-		sFlushInvalCmd.uCmdData.sSLCFlushInvalData.bInval = IMG_TRUE;
-		sFlushInvalCmd.uCmdData.sSLCFlushInvalData.bDMContext = IMG_FALSE;
-		sFlushInvalCmd.uCmdData.sSLCFlushInvalData.psContext.ui32Addr = 0;
-
-		eError = RGXSendCommandWithPowLockAndGetKCCBSlot(psDevInfo,
-														 &sFlushInvalCmd,
-														 PDUMP_FLAGS_CONTINUOUS,
-														 &ui32kCCBCommandSlot);
-		if (eError != PVRSRV_OK)
-		{
-			PVR_DPF((PVR_DBG_ERROR,
-			         "%s: Failed to schedule SLC flush command with error (%u)",
-			         __func__,
-			         eError));
-		}
-		else
-		{
-			/* Wait for the SLC flush to complete */
-			eError = RGXWaitForKCCBSlotUpdate(psDevInfo, ui32kCCBCommandSlot, PDUMP_FLAGS_CONTINUOUS);
-			if (eError != PVRSRV_OK)
-			{
-				PVR_DPF((PVR_DBG_ERROR,
-				         "%s: SLC flush and invalidate aborted with error (%u)",
-				         __func__,
-				         eError));
-			}
-			else if (unlikely(psDevInfo->pui32KernelCCBRtnSlots[ui32kCCBCommandSlot] &
-							  RGXFWIF_KCCB_RTN_SLOT_POLL_FAILURE))
-			{
-				PVR_DPF((PVR_DBG_WARNING, "%s: FW poll on a HW operation failed", __func__));
-			}
-		}
-	}
 
 	RGXUnsetFirmwareAddress(psMemDesc);
 	DevmemFwUnmapAndFree(psDevInfo, psMemDesc);
@@ -3586,11 +3466,13 @@ static void DevPart2DeInitRGX(PVRSRV_DEVICE_NODE *psDeviceNode)
 		OSLockDestroy(psDevInfo->hGPUUtilLock);
 	}
 
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, MIPS) &&
 		(psDevInfo->hNMILock != NULL))
 	{
 		OSLockDestroy(psDevInfo->hNMILock);
 	}
+#endif
 
 	if ((GetInfoPageDebugFlagsKM() & DEBUG_FEATURE_PAGE_FAULT_DEBUG_ENABLED) &&
 		(psDevInfo->hMMUCtxUnregLock != NULL))
@@ -3615,7 +3497,7 @@ static void DevPart2DeInitRGX(PVRSRV_DEVICE_NODE *psDeviceNode)
 	}
 
 #if defined(SUPPORT_WORKLOAD_ESTIMATION)
-	if (!PVRSRV_VZ_MODE_IS(GUEST))
+	if (!PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))
 	{
 		/* De-init work estimation lock */
 		if (psDevInfo->hWorkEstLock != NULL)
@@ -3652,15 +3534,14 @@ PVRSRV_ERROR DevDeInitRGX(PVRSRV_DEVICE_NODE *psDeviceNode)
 	if (psDevInfo->psRGXFWIfOsInit)
 	{
 		KM_SET_OS_CONNECTION(OFFLINE, psDevInfo);
+		KM_CONNECTION_CACHEOP(Os, FLUSH);
 	}
 
-	DeviceDepBridgeDeInit(psDevInfo);
+	RGXUnregisterBridges(psDevInfo);
 
 #if defined(SUPPORT_POWER_SAMPLING_VIA_DEBUGFS)
 	OSLockDestroy(psDevInfo->hCounterDumpingLock);
 #endif
-
-	RGXDeInitMultiCoreInfo(psDeviceNode);
 
 	/* Unregister debug request notifiers first as they could depend on anything. */
 
@@ -3681,6 +3562,7 @@ PVRSRV_ERROR DevDeInitRGX(PVRSRV_DEVICE_NODE *psDeviceNode)
 		         eError));
 	}
 
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, MIPS))
 	{
 		/* Unregister MMU related stuff */
@@ -3692,6 +3574,7 @@ PVRSRV_ERROR DevDeInitRGX(PVRSRV_DEVICE_NODE *psDeviceNode)
 			         eError));
 		}
 	}
+#endif
 
 	/* UnMap Regs */
 	if (psDevInfo->pvRegsBaseKM != NULL)
@@ -3702,6 +3585,22 @@ PVRSRV_ERROR DevDeInitRGX(PVRSRV_DEVICE_NODE *psDeviceNode)
 #endif /* !NO_HARDWARE */
 		psDevInfo->pvRegsBaseKM = NULL;
 	}
+
+#if defined(RGX_FEATURE_HOST_SECURITY_VERSION_MAX_VALUE_IDX)
+	if (psDevInfo->pvSecureRegsBaseKM != NULL)
+	{
+#if !defined(NO_HARDWARE)
+		if (RGX_IS_FEATURE_VALUE_SUPPORTED(psDevInfo, HOST_SECURITY_VERSION) &&
+			(RGX_GET_FEATURE_VALUE(psDevInfo, HOST_SECURITY_VERSION) > 1))
+		{
+			/* undo the VA offset performed in RGXRegisterDevice() to allow the allocation to be unmapped */
+			psDevInfo->pvSecureRegsBaseKM = (void __iomem *)((uintptr_t)psDevInfo->pvSecureRegsBaseKM + RGX_HOST_SECURE_REGBANK_OFFSET);
+			OSUnMapPhysToLin((void __force *) psDevInfo->pvSecureRegsBaseKM, RGX_HOST_SECURE_REGBANK_SIZE);
+		}
+#endif /* !NO_HARDWARE */
+		psDevInfo->pvSecureRegsBaseKM = NULL;
+	}
+#endif
 
 #if 0 /* not required at this time */
 	if (psDevInfo->hTimer)
@@ -3719,7 +3618,7 @@ PVRSRV_ERROR DevDeInitRGX(PVRSRV_DEVICE_NODE *psDeviceNode)
 
 	psDevMemoryInfo = &psDeviceNode->sDevMemoryInfo;
 
-	RGXDeInitHeaps(psDevMemoryInfo);
+	RGXDeInitHeaps(psDevMemoryInfo, psDeviceNode);
 
 	if (psDevInfo->psRGXFWCodeMemDesc)
 	{
@@ -3730,12 +3629,13 @@ PVRSRV_ERROR DevDeInitRGX(PVRSRV_DEVICE_NODE *psDeviceNode)
 		psDevInfo->psRGXFWCodeMemDesc = NULL;
 	}
 #if !defined(NO_HARDWARE)
-	else if (!PVRSRV_VZ_MODE_IS(GUEST))
+	else if (!PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))
 	{
 		PVR_DPF((PVR_DBG_WARNING, "No firmware code memory to free"));
 	}
 #endif	/* !defined(NO_HARDWARE) */
 
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, MIPS) &&
 		(RGX_GET_FEATURE_VALUE(psDevInfo, PHYS_BUS_WIDTH) == 32))
 	{
@@ -3746,6 +3646,7 @@ PVRSRV_ERROR DevDeInitRGX(PVRSRV_DEVICE_NODE *psDeviceNode)
 			RGXFreeTrampoline(psDeviceNode);
 		}
 	}
+#endif
 
 	if (psDevInfo->psRGXFWDataMemDesc)
 	{
@@ -3756,7 +3657,7 @@ PVRSRV_ERROR DevDeInitRGX(PVRSRV_DEVICE_NODE *psDeviceNode)
 		psDevInfo->psRGXFWDataMemDesc = NULL;
 	}
 #if !defined(NO_HARDWARE)
-	else if (!PVRSRV_VZ_MODE_IS(GUEST))
+	else if (!PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))
 	{
 		PVR_DPF((PVR_DBG_WARNING, "No firmware data memory to free"));
 	}
@@ -3785,20 +3686,34 @@ PVRSRV_ERROR DevDeInitRGX(PVRSRV_DEVICE_NODE *psDeviceNode)
 	 */
 	RGXFreeFirmware(psDevInfo);
 
+
+	RGXDeInitMultiCoreInfo(psDeviceNode);
+
 	/* De-initialise non-device specific (TL) users of RGX device memory */
-	RGXHWPerfDeinit(psDevInfo);
+	{
+		IMG_UINT32 i;
+		for (i = 0; i < RGX_HWPERF_L2_STREAM_LAST; i++)
+		{
+			RGXHWPerfDeinitL2Stream(psDevInfo, i);
+		}
+
+		RGXHWPerfDeinit(psDevInfo);
+	}
+
+	RGXDeInitDestroyFWKernelMemoryContext(psDeviceNode);
+
 	RGXHWPerfHostDeInit(psDevInfo);
 	eError = HTBDeInit();
 	PVR_LOG_IF_ERROR(eError, "HTBDeInit");
 
-	RGXDeInitDestroyFWKernelMemoryContext(psDeviceNode);
+	OSLockDestroy(psDevInfo->hGpuUtilStatsLock);
 
 	/* destroy the stalled CCB locks */
 	OSLockDestroy(psDevInfo->hCCBRecoveryLock);
 	OSLockDestroy(psDevInfo->hCCBStallCheckLock);
 
 	/* destroy the context list locks */
-	OSLockDestroy(psDevInfo->sRegCongfig.hLock);
+	OSLockDestroy(psDevInfo->sRegConfig.hLock);
 	OSLockDestroy(psDevInfo->hBPLock);
 	OSLockDestroy(psDevInfo->hRGXFWIfBufInitLock);
 	OSWRLockDestroy(psDevInfo->hRenderCtxListLock);
@@ -3815,6 +3730,7 @@ PVRSRV_ERROR DevDeInitRGX(PVRSRV_DEVICE_NODE *psDeviceNode)
 	{
 		OSFreeMem(psDevInfo->sDevFeatureCfg.pszBVNCString);
 	}
+
 
 	/* DeAllocate devinfo */
 	OSFreeMem(psDevInfo);
@@ -3838,9 +3754,10 @@ PVRSRV_ERROR RGXResetPDump(PVRSRV_DEVICE_NODE *psDeviceNode)
 
 /* Takes a log2 page size parameter and calculates a suitable page size
  * for the RGX heaps. Returns 0 if parameter is wrong.*/
-static INLINE IMG_UINT32 RGXHeapDerivePageSize(IMG_UINT32 uiLog2PageSize)
+IMG_UINT32 RGXHeapDerivePageSize(IMG_UINT32 uiLog2PageSize)
 {
 	IMG_BOOL bFound = IMG_FALSE;
+	IMG_UINT32 ui32PageSizeMask = RGXGetValidHeapPageSizeMask();
 
 	/* OS page shift must be at least RGX_HEAP_4KB_PAGE_SHIFT,
 	 * max RGX_HEAP_2MB_PAGE_SHIFT, non-zero and a power of two*/
@@ -3858,24 +3775,18 @@ static INLINE IMG_UINT32 RGXHeapDerivePageSize(IMG_UINT32 uiLog2PageSize)
 
 	do
 	{
-		switch (uiLog2PageSize)
+		if ((IMG_PAGE2BYTES32(uiLog2PageSize) & ui32PageSizeMask) == 0)
 		{
-			case RGX_HEAP_4KB_PAGE_SHIFT:
-			case RGX_HEAP_16KB_PAGE_SHIFT:
-			case RGX_HEAP_64KB_PAGE_SHIFT:
-			case RGX_HEAP_256KB_PAGE_SHIFT:
-			case RGX_HEAP_1MB_PAGE_SHIFT:
-			case RGX_HEAP_2MB_PAGE_SHIFT:
-				/* All good, RGX page size equals given page size
-				 * => use it as default for heaps */
-				bFound = IMG_TRUE;
-				break;
-			default:
-				/* We have to fall back to a smaller device
-				 * page size than given page size because there
-				 * is no exact match for any supported size. */
-				uiLog2PageSize -= 1U;
-				break;
+			/* We have to fall back to a smaller device
+			 * page size than given page size because there
+			 * is no exact match for any supported size. */
+			uiLog2PageSize -= 1U;
+		}
+		else
+		{
+			/* All good, RGX page size equals given page size
+			 * => use it as default for heaps */
+			bFound = IMG_TRUE;
 		}
 	} while (!bFound);
 
@@ -3898,6 +3809,7 @@ static INLINE IMG_UINT32 RGXHeapDerivePageSize(IMG_UINT32 uiLog2PageSize)
 
 typedef struct RGX_HEAP_INFO_TAG RGX_HEAP_INFO; // Forward declaration
 typedef IMG_BOOL (*PFN_IS_PRESENT)(PVRSRV_RGXDEV_INFO*, const RGX_HEAP_INFO*);
+typedef void (*PFN_HEAP_DYNAMIC)(PVRSRV_DEVICE_NODE*, RGX_HEAP_INFO*);
 
 struct RGX_HEAP_INFO_TAG
 {
@@ -3907,55 +3819,56 @@ struct RGX_HEAP_INFO_TAG
 	IMG_DEVMEM_SIZE_T  uiHeapReservedRegionLength;
 	IMG_UINT32         ui32Log2ImportAlignment;
 	PFN_IS_PRESENT     pfnIsHeapPresent;
+	PFN_HEAP_DYNAMIC   pfnDynamicBaseSize; /* May modify the psHeapInfo's base & length. May be NULL.
+	                                          Only called once if the heap is present otherwise never. */
 	PFN_HEAP_INIT      pfnInit;
 	PFN_HEAP_DEINIT    pfnDeInit;
 	IMG_UINT32         ui32HeapInstanceFlags;
 };
-
 /* RGX_GENERAL_HEAP_RESERVED_TOTAL_BYTES is the total amount of reserved space, to be specified in gasRGXHeapLayoutApp[] */
 #define RGX_GENERAL_HEAP_RESERVED_TOTAL_BYTES	(RGX_HEAP_UM_GENERAL_RESERVED_SIZE + RGXFWIF_KM_GENERAL_HEAP_RESERVED_SIZE)
 
-#if defined(SUPPORT_SECURE_ALLOC_KM)
-/* Private data struct for general heap. */
-typedef struct RGX_GENERAL_HEAP_DATA_TAG
+/* Private heap data struct. */
+typedef struct RGX_HEAP_DATA_TAG
 {
-	DEVMEMINT_RESERVATION  *psSecMemReservation;
-	DEVMEMINT_MAPPING      *psSecMemMapping;
-} RGX_GENERAL_HEAP_DATA;
+	DEVMEMINT_RESERVATION  *psMemReservation;
+} RGX_HEAP_DATA;
 
-/* Init callback function for general heap. */
-static PVRSRV_ERROR GeneralHeapInit(PVRSRV_DEVICE_NODE *psDeviceNode,
-                                    DEVMEMINT_HEAP *psDevmemHeap,
-                                    IMG_HANDLE *phPrivData)
+static PVRSRV_ERROR HeapInit(PVRSRV_DEVICE_NODE *psDeviceNode,
+							 DEVMEMINT_HEAP *psDevmemHeap,
+							 PMR *psPMR,
+							 IMG_DEVMEM_SIZE_T uiSize,
+							 IMG_UINT64 ui64Offset,
+							 IMG_BOOL bWriteAble,
+							 IMG_HANDLE *phPrivData)
 {
-	PVRSRV_RGXDEV_INFO *psDevInfo;
-	RGX_GENERAL_HEAP_DATA *psHeapData;
+	RGX_HEAP_DATA *psHeapData;
 	IMG_DEV_VIRTADDR sCarveOutAddr;
 	PVRSRV_ERROR eError;
 
 	PVR_LOG_RETURN_IF_INVALID_PARAM(psDeviceNode, "psDeviceNode");
 	PVR_LOG_RETURN_IF_INVALID_PARAM(psDevmemHeap, "psDevmemHeap");
+	PVR_LOG_RETURN_IF_INVALID_PARAM(psPMR, "psPMR");
 	PVR_LOG_RETURN_IF_INVALID_PARAM(phPrivData, "phPrivData");
-
-	psDevInfo = psDeviceNode->pvDevice;
 
 	psHeapData = OSAllocMem(sizeof(*psHeapData));
 	PVR_LOG_RETURN_IF_NOMEM(psHeapData, "psHeapData");
 
 	/* Map the per device secure mem PMR allocation to the general devmem heap carveout. */
 	sCarveOutAddr = DevmemIntHeapGetBaseAddr(psDevmemHeap);
-	sCarveOutAddr.uiAddr += RGX_HEAP_KM_GENERAL_RESERVED_REGION_OFFSET;
+	sCarveOutAddr.uiAddr += ui64Offset;
 
-	eError = DevmemIntReserveRange(psDevmemHeap,
-								   sCarveOutAddr,
-								   RGXFWIF_KM_GENERAL_HEAP_RESERVED_SIZE,
-								   &psHeapData->psSecMemReservation);
+	eError = DevmemIntReserveRange(NULL,
+	                               NULL,
+	                               psDevmemHeap,
+	                               sCarveOutAddr,
+	                               uiSize,
+	                               PVRSRV_MEMALLOCFLAG_GPU_READABLE |
+	                               (bWriteAble ? PVRSRV_MEMALLOCFLAG_GPU_WRITEABLE : 0),
+	                               &psHeapData->psMemReservation);
 	PVR_GOTO_IF_ERROR(eError, ErrorFreeHeapData);
 
-	eError = DevmemIntMapPMR(psDevmemHeap, psHeapData->psSecMemReservation, psDevInfo->psGenHeapSecMem,
-					PVRSRV_MEMALLOCFLAG_GPU_READABLE
-					| PVRSRV_MEMALLOCFLAG_GPU_WRITEABLE,
-					&psHeapData->psSecMemMapping);
+	eError = DevmemIntMapPMR(psHeapData->psMemReservation, psPMR);
 	PVR_GOTO_IF_ERROR(eError, ErrorUnreserve);
 
 	*phPrivData = (IMG_HANDLE)psHeapData;
@@ -3963,7 +3876,7 @@ static PVRSRV_ERROR GeneralHeapInit(PVRSRV_DEVICE_NODE *psDeviceNode,
 	return PVRSRV_OK;
 
 ErrorUnreserve:
-	DevmemIntUnreserveRange(psHeapData->psSecMemReservation);
+	DevmemIntUnreserveRange(psHeapData->psMemReservation);
 ErrorFreeHeapData:
 	OSFreeMem(psHeapData);
 
@@ -3971,28 +3884,121 @@ ErrorFreeHeapData:
 }
 
 /* Deinit callback function for general heap. */
-static void GeneralHeapDeInit(IMG_HANDLE hPrivData)
+static void HeapDeInit(IMG_HANDLE hPrivData)
 {
-	RGX_GENERAL_HEAP_DATA *psHeapData = (RGX_GENERAL_HEAP_DATA*)hPrivData;
+	RGX_HEAP_DATA *psHeapData = (RGX_HEAP_DATA*)hPrivData;
 
 	PVR_ASSERT(hPrivData);
 
-	DevmemIntUnmapPMR(psHeapData->psSecMemMapping);
-	DevmemIntUnreserveRange(psHeapData->psSecMemReservation);
+	DevmemIntUnmapPMR(psHeapData->psMemReservation);
+	DevmemIntUnreserveRange(psHeapData->psMemReservation);
 
 	OSFreeMem(psHeapData);
 }
+
+/* Init callback function for general heap. */
+static PVRSRV_ERROR USCHeapInit(PVRSRV_DEVICE_NODE *psDeviceNode,
+                                    DEVMEMINT_HEAP *psDevmemHeap,
+                                    IMG_HANDLE *phPrivData)
+{
+	PVRSRV_RGXDEV_INFO *psDevInfo;
+	IMG_BOOL bWriteAble = IMG_FALSE;
+	IMG_DEVMEM_SIZE_T uiSize;
+	PVRSRV_ERROR eError;
+
+	PVR_LOG_RETURN_IF_INVALID_PARAM(psDeviceNode, "psDeviceNode");
+
+	psDevInfo = psDeviceNode->pvDevice;
+
+	uiSize = PMR_PhysicalSize(psDevInfo->hTQUSCSharedMem);
+
+	eError = HeapInit(psDeviceNode,
+					  psDevmemHeap,
+					  psDevInfo->hTQUSCSharedMem,
+					  uiSize,
+					  RGX_HEAP_KM_USC_RESERVED_REGION_OFFSET,
+					  bWriteAble,
+					  phPrivData);
+
+	return eError;
+}
+
+#if defined(SUPPORT_SECURE_ALLOC_KM)
+/* Init callback function for general heap. */
+static PVRSRV_ERROR GeneralHeapInit(PVRSRV_DEVICE_NODE *psDeviceNode,
+                                    DEVMEMINT_HEAP *psDevmemHeap,
+                                    IMG_HANDLE *phPrivData)
+{
+	PVRSRV_RGXDEV_INFO *psDevInfo;
+	IMG_BOOL bWriteAble = IMG_TRUE;
+	PVRSRV_ERROR eError;
+
+	psDevInfo = psDeviceNode->pvDevice;
+
+	eError = HeapInit(psDeviceNode,
+					  psDevmemHeap,
+					  psDevInfo->psGenHeapSecMem,
+					  RGXFWIF_KM_GENERAL_HEAP_RESERVED_SIZE,
+					  RGX_HEAP_KM_GENERAL_RESERVED_REGION_OFFSET,
+					  bWriteAble,
+					  phPrivData);
+
+	return eError;
+}
+
+#define GeneralHeapDeInit HeapDeInit
 #else
 /* Callbacks not used */
 #define GeneralHeapInit NULL
 #define GeneralHeapDeInit NULL
 #endif
 
+static void SVMHeapDynamic(PVRSRV_DEVICE_NODE *psDeviceNode,
+                           RGX_HEAP_INFO *psHeapInfo)
+{
+	IMG_UINT64 ui64OSPageSize = OSGetPageSize();
+#if defined(FIX_HW_BRN_65273_BIT_MASK)
+	PVRSRV_RGXDEV_INFO* psDevInfo = psDeviceNode->pvDevice;
+#endif /* defined(FIX_HW_BRN_65273_BIT_MASK) */
+
+	/* Ensures the SVM heap has the correct alignment & size for any OS page size.
+	 *
+	 * The SVM heap's base must be the smallest possible address mappable by UM.
+	 * This is 32KB unless the page size is larger than 32KB. [1]
+	 * If the page size > 32KB, raise the SVM heap base to the next page boundary.
+	 * Also reduce the length to ensure it's still page aligned and doesn't go
+	 * into another heap.
+	 *
+	 * [1]: https://chromium.googlesource.com/chromium/src/+/fe24932ee14aa93e1fe4d3e7003b9362591a54d4/docs/security/faq.md#why-aren_t-null-pointer-dereferences-considered-security-bugs
+	 */
+	IMG_UINT64 ui64Base = PVR_ALIGN(psHeapInfo->ui64HeapBase, ui64OSPageSize);
+	IMG_UINT64 ui64BaseDiff = ui64Base - psHeapInfo->ui64HeapBase;
+	psHeapInfo->ui64HeapBase = ui64Base;
+	if (psHeapInfo->uiHeapLength >= ui64BaseDiff)
+	    psHeapInfo->uiHeapLength -= ui64BaseDiff;
+	if (psHeapInfo->uiHeapReservedRegionLength >= ui64BaseDiff)
+	    psHeapInfo->uiHeapReservedRegionLength -= ui64BaseDiff;
+
+	/* The device shared-virtual-memory heap address-space size is stored on the device for
+	   faster look-up without having to walk the device heap configuration structures during
+	   client device connection  (i.e. this size is relative to a zero-based offset) */
+#if defined(FIX_HW_BRN_65273_BIT_MASK)
+	if (RGX_IS_BRN_SUPPORTED(psDevInfo, 65273))
+	{
+		psDeviceNode->ui64GeneralSVMHeapTopVA = 0;
+	}
+	else
+#endif /* defined(FIX_HW_BRN_65273_BIT_MASK) */
+	{
+		psDeviceNode->ui64GeneralSVMHeapTopVA = psHeapInfo->ui64HeapBase + psHeapInfo->uiHeapLength;
+	}
+}
+
 /* Feature Present function prototypes */
 
+#if defined(FIX_HW_BRN_65273_BIT_MASK)
 static IMG_BOOL BRN65273IsPresent(PVRSRV_RGXDEV_INFO *psDevInfo, const RGX_HEAP_INFO *pksHeapInfo)
 {
-#if defined(FIX_HW_BRN_65273_BIT_MASK)
 	if (RGX_IS_BRN_SUPPORTED(psDevInfo, 65273))
 	{
 		return (((pksHeapInfo->ui32HeapInstanceFlags & HEAP_INST_VALUE_MASK) == HEAP_INST_BRN_ALT_VALUE) ||
@@ -4000,19 +4006,17 @@ static IMG_BOOL BRN65273IsPresent(PVRSRV_RGXDEV_INFO *psDevInfo, const RGX_HEAP_
 		        IMG_TRUE : IMG_FALSE;
 	}
 	else
-#else
-	PVR_UNREFERENCED_PARAMETER(psDevInfo);
-#endif
 	{
 		return ((pksHeapInfo->ui32HeapInstanceFlags & HEAP_INST_VALUE_MASK) == HEAP_INST_DEFAULT_VALUE) ? IMG_TRUE : IMG_FALSE;
 	}
 }
+#endif
 
+#if defined(FIX_HW_BRN_63142_BIT_MASK)
 static IMG_BOOL BRN63142IsPresent(PVRSRV_RGXDEV_INFO *psDevInfo, const RGX_HEAP_INFO *pksHeapInfo)
 {
 	PVR_UNREFERENCED_PARAMETER(pksHeapInfo);
 
-#if defined(FIX_HW_BRN_63142_BIT_MASK)
 	if (RGX_IS_BRN_SUPPORTED(psDevInfo, 63142))
 	{
 		PVR_ASSERT((pksHeapInfo->ui64HeapBase & IMG_UINT64_C(0x3FFFFFFFF)) +
@@ -4020,12 +4024,10 @@ static IMG_BOOL BRN63142IsPresent(PVRSRV_RGXDEV_INFO *psDevInfo, const RGX_HEAP_
 
 		return IMG_TRUE;
 	}
-#else
-	PVR_UNREFERENCED_PARAMETER(psDevInfo);
-#endif
 
 	return IMG_FALSE;
 }
+#endif
 
 static IMG_BOOL FBCDescriptorIsPresent(PVRSRV_RGXDEV_INFO *psDevInfo, const RGX_HEAP_INFO *pksHeapInfo)
 {
@@ -4065,18 +4067,9 @@ static IMG_BOOL TextureStateIsPresent(PVRSRV_RGXDEV_INFO *psDevInfo, const RGX_H
 	return IMG_FALSE;
 }
 
-static IMG_BOOL SignalSnoopingIsPresent(PVRSRV_RGXDEV_INFO *psDevInfo, const RGX_HEAP_INFO *pksHeapInfo)
-{
-	PVR_UNREFERENCED_PARAMETER(pksHeapInfo);
+/* FW Feature Present function prototypes */
 
-	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, SIGNAL_SNOOPING))
-	{
-		return IMG_TRUE;
-	}
-
-	return IMG_FALSE;
-}
-
+#if defined(FIX_HW_BRN_65101_BIT_MASK)
 static IMG_BOOL FWBRN65101IsPresent(PVRSRV_RGXDEV_INFO *psDevInfo, const RGX_HEAP_INFO *pksHeapInfo)
 {
 	/* Used to determine the correct table row to instantiate as a heap by checking
@@ -4085,15 +4078,13 @@ static IMG_BOOL FWBRN65101IsPresent(PVRSRV_RGXDEV_INFO *psDevInfo, const RGX_HEA
 	IMG_UINT64 ui64MainSubHeapSize;
 
 	/* MIPS Firmware must reserve some space in its Host/Native heap for GPU memory mappings */
-	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, MIPS) && (!PVRSRV_VZ_MODE_IS(GUEST)))
+	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, MIPS) && (!PVRSRV_VZ_MODE_IS(GUEST, DEVINFO, psDevInfo)))
 	{
-#if defined(FIX_HW_BRN_65101_BIT_MASK)
 		if (RGX_IS_BRN_SUPPORTED(psDevInfo, 65101))
 		{
 			ui64MainSubHeapSize = RGX_FIRMWARE_HOST_MIPS_MAIN_HEAP_SIZE_BRN65101;
 		}
 		else
-#endif
 		{
 			ui64MainSubHeapSize = RGX_FIRMWARE_HOST_MIPS_MAIN_HEAP_SIZE_NORMAL;
 		}
@@ -4108,6 +4099,7 @@ static IMG_BOOL FWBRN65101IsPresent(PVRSRV_RGXDEV_INFO *psDevInfo, const RGX_HEA
 	        pksHeapInfo->ui64HeapBase == RGX_FIRMWARE_MAIN_HEAP_BASE) ?
 	        IMG_TRUE : IMG_FALSE;
 }
+#endif
 
 static IMG_BOOL FWVZConfigPresent(PVRSRV_RGXDEV_INFO* psDevInfo, const RGX_HEAP_INFO* pksHeapInfo)
 {
@@ -4121,42 +4113,107 @@ static IMG_BOOL FWVZConfigPresent(PVRSRV_RGXDEV_INFO* psDevInfo, const RGX_HEAP_
 
 /* Blueprint array. note: not all heaps are available to clients*/
 
-static const RGX_HEAP_INFO gasRGXHeapLayoutApp[] =
+static RGX_HEAP_INFO gasRGXHeapLayoutApp[] =
 {
-	/* Name                             HeapBase                                 HeapLength                               HeapReservedRegionLength                     Log2ImportAlignment pfnPresent                   pfnInit           pfnDeInit          HeapInstanceFlags   */
-	{RGX_GENERAL_SVM_HEAP_IDENT,        RGX_GENERAL_SVM_HEAP_BASE,               RGX_GENERAL_SVM_HEAP_SIZE,               0,                                           0,                  NULL,                        NULL,             NULL,              HEAP_INST_DEFAULT_VALUE },
-	{RGX_GENERAL_HEAP_IDENT,            RGX_GENERAL_HEAP_BASE,                   RGX_GENERAL_HEAP_SIZE,                   RGX_GENERAL_HEAP_RESERVED_TOTAL_BYTES,       0,                  BRN65273IsPresent,           GeneralHeapInit,  GeneralHeapDeInit, HEAP_INST_DEFAULT_VALUE },
-	{RGX_GENERAL_HEAP_IDENT,            RGX_GENERAL_BRN_65273_HEAP_BASE,         RGX_GENERAL_BRN_65273_HEAP_SIZE,         RGX_GENERAL_HEAP_RESERVED_TOTAL_BYTES,       0,                  BRN65273IsPresent,           NULL,             NULL,              HEAP_INST_BRN_ALT_VALUE },
-	{RGX_GENERAL_NON4K_HEAP_IDENT,      RGX_GENERAL_NON4K_HEAP_BASE,             RGX_GENERAL_NON4K_HEAP_SIZE,             0,                                           0,                  BRN65273IsPresent,           NULL,             NULL,              HEAP_INST_DEFAULT_VALUE | HEAP_INST_NON4K_FLAG },
-	{RGX_GENERAL_NON4K_HEAP_IDENT,      RGX_GENERAL_NON4K_BRN_65273_HEAP_BASE,   RGX_GENERAL_NON4K_BRN_65273_HEAP_SIZE,   0,                                           0,                  BRN65273IsPresent,           NULL,             NULL,              HEAP_INST_BRN_ALT_VALUE | HEAP_INST_NON4K_FLAG },
-	{RGX_PDSCODEDATA_HEAP_IDENT,        RGX_PDSCODEDATA_HEAP_BASE,               RGX_PDSCODEDATA_HEAP_SIZE,               RGX_HEAP_PDS_RESERVED_TOTAL_SIZE,            0,                  BRN65273IsPresent,           NULL,             NULL,              HEAP_INST_DEFAULT_VALUE },
-	{RGX_PDSCODEDATA_HEAP_IDENT,        RGX_PDSCODEDATA_BRN_65273_HEAP_BASE,     RGX_PDSCODEDATA_BRN_65273_HEAP_SIZE,     RGX_HEAP_PDS_RESERVED_TOTAL_SIZE,            0,                  BRN65273IsPresent,           NULL,             NULL,              HEAP_INST_BRN_ALT_VALUE },
-	{RGX_RGNHDR_BRN_63142_HEAP_IDENT,   RGX_RGNHDR_BRN_63142_HEAP_BASE,          RGX_RGNHDR_BRN_63142_HEAP_SIZE,          0,                                           0,                  BRN63142IsPresent,           NULL,             NULL,              HEAP_INST_BRN_DEP_VALUE },
-	{RGX_USCCODE_HEAP_IDENT,            RGX_USCCODE_HEAP_BASE,                   RGX_USCCODE_HEAP_SIZE,                   RGX_HEAP_USC_RESERVED_TOTAL_SIZE,            0,                  BRN65273IsPresent,           NULL,             NULL,              HEAP_INST_DEFAULT_VALUE },
-	{RGX_USCCODE_HEAP_IDENT,            RGX_USCCODE_BRN_65273_HEAP_BASE,         RGX_USCCODE_BRN_65273_HEAP_SIZE,         RGX_HEAP_USC_RESERVED_TOTAL_SIZE,            0,                  BRN65273IsPresent,           NULL,             NULL,              HEAP_INST_BRN_ALT_VALUE },
-	{RGX_TQ3DPARAMETERS_HEAP_IDENT,     RGX_TQ3DPARAMETERS_HEAP_BASE,            RGX_TQ3DPARAMETERS_HEAP_SIZE,            0,                                           0,                  BRN65273IsPresent,           NULL,             NULL,              HEAP_INST_DEFAULT_VALUE },
-	{RGX_TQ3DPARAMETERS_HEAP_IDENT,     RGX_TQ3DPARAMETERS_BRN_65273_HEAP_BASE,  RGX_TQ3DPARAMETERS_BRN_65273_HEAP_SIZE,  0,                                           0,                  BRN65273IsPresent,           NULL,             NULL,              HEAP_INST_BRN_ALT_VALUE },
-	{RGX_VK_CAPT_REPLAY_HEAP_IDENT,     RGX_VK_CAPT_REPLAY_HEAP_BASE,            RGX_VK_CAPT_REPLAY_HEAP_SIZE,            0,                                           0,                  NULL,                        NULL,             NULL,              HEAP_INST_DEFAULT_VALUE },
-	{RGX_SIGNALS_HEAP_IDENT,            RGX_SIGNALS_HEAP_BASE,                   RGX_SIGNALS_HEAP_SIZE,                   0,                                           0,                  SignalSnoopingIsPresent,     NULL,             NULL,              HEAP_INST_FEAT_DEP_VALUE},
-	{RGX_FBCDC_HEAP_IDENT,              RGX_FBCDC_HEAP_BASE,                     RGX_FBCDC_HEAP_SIZE,                     0,                                           0,                  FBCDescriptorIsPresent,      NULL,             NULL,              HEAP_INST_FEAT_DEP_VALUE},
-	{RGX_FBCDC_LARGE_HEAP_IDENT,        RGX_FBCDC_LARGE_HEAP_BASE,               RGX_FBCDC_LARGE_HEAP_SIZE,               0,                                           0,                  FBCLargeDescriptorIsPresent, NULL,             NULL,              HEAP_INST_FEAT_DEP_VALUE},
-	{RGX_CMP_MISSION_RMW_HEAP_IDENT,    RGX_CMP_MISSION_RMW_HEAP_BASE,           RGX_CMP_MISSION_RMW_HEAP_SIZE,           0,                                           0,                  NULL,                        NULL,             NULL,              HEAP_INST_DEFAULT_VALUE },
-	{RGX_CMP_SAFETY_RMW_HEAP_IDENT,     RGX_CMP_SAFETY_RMW_HEAP_BASE,            RGX_CMP_SAFETY_RMW_HEAP_SIZE,            0,                                           0,                  NULL,                        NULL,             NULL,              HEAP_INST_DEFAULT_VALUE },
-	{RGX_TEXTURE_STATE_HEAP_IDENT,      RGX_TEXTURE_STATE_HEAP_BASE,             RGX_TEXTURE_STATE_HEAP_SIZE,             0,                                           0,                  TextureStateIsPresent,       NULL,             NULL,              HEAP_INST_FEAT_DEP_VALUE},
-	{RGX_VISIBILITY_TEST_HEAP_IDENT,    RGX_VISIBILITY_TEST_HEAP_BASE,           RGX_VISIBILITY_TEST_HEAP_SIZE,           0,                                           0,                  BRN65273IsPresent,           NULL,             NULL,              HEAP_INST_DEFAULT_VALUE },
-	{RGX_VISIBILITY_TEST_HEAP_IDENT,    RGX_VISIBILITY_TEST_BRN_65273_HEAP_BASE, RGX_VISIBILITY_TEST_BRN_65273_HEAP_SIZE, 0,                                           0,                  BRN65273IsPresent,           NULL,             NULL,              HEAP_INST_BRN_ALT_VALUE },
-	{RGX_MMU_INIA_BRN_65273_HEAP_IDENT, RGX_MMU_INIA_BRN_65273_HEAP_BASE,        RGX_MMU_INIA_BRN_65273_HEAP_SIZE,        0,                                           0,                  BRN65273IsPresent,           NULL,             NULL,              HEAP_INST_BRN_DEP_VALUE },
-	{RGX_MMU_INIB_BRN_65273_HEAP_IDENT, RGX_MMU_INIB_BRN_65273_HEAP_BASE,        RGX_MMU_INIB_BRN_65273_HEAP_SIZE,        0,                                           0,                  BRN65273IsPresent,           NULL,             NULL,              HEAP_INST_BRN_DEP_VALUE }
+	/* Name                             HeapBase                                 HeapLength                               HeapReservedRegionLength                     Log2ImportAlignment pfnIsHeapPresent             pfnDynamicBaseSize pfnInit           pfnDeInit          HeapInstanceFlags   */
+	{RGX_GENERAL_SVM_HEAP_IDENT,        RGX_GENERAL_SVM_HEAP_BASE,               RGX_GENERAL_SVM_HEAP_SIZE,               0,                                           0,                  NULL,                        SVMHeapDynamic,    NULL,             NULL,              HEAP_INST_DEFAULT_VALUE },
+	{RGX_GENERAL_HEAP_IDENT,            RGX_GENERAL_HEAP_BASE,                   RGX_GENERAL_HEAP_SIZE,                   RGX_GENERAL_HEAP_RESERVED_TOTAL_BYTES,       0,                  BRN65273IsPresent,           NULL,              GeneralHeapInit,  GeneralHeapDeInit, HEAP_INST_DEFAULT_VALUE },
+	{RGX_GENERAL_HEAP_IDENT,            RGX_GENERAL_BRN_65273_HEAP_BASE,         RGX_GENERAL_BRN_65273_HEAP_SIZE,         RGX_GENERAL_HEAP_RESERVED_TOTAL_BYTES,       0,                  BRN65273IsPresent,           NULL,              NULL,             NULL,              HEAP_INST_BRN_ALT_VALUE },
+	{RGX_GENERAL_NON4K_HEAP_IDENT,      RGX_GENERAL_NON4K_HEAP_BASE,             RGX_GENERAL_NON4K_HEAP_SIZE,             0,                                           0,                  BRN65273IsPresent,           NULL,              NULL,             NULL,              HEAP_INST_DEFAULT_VALUE | HEAP_INST_NON4K_FLAG },
+	{RGX_GENERAL_NON4K_HEAP_IDENT,      RGX_GENERAL_NON4K_BRN_65273_HEAP_BASE,   RGX_GENERAL_NON4K_BRN_65273_HEAP_SIZE,   0,                                           0,                  BRN65273IsPresent,           NULL,              NULL,             NULL,              HEAP_INST_BRN_ALT_VALUE | HEAP_INST_NON4K_FLAG },
+	{RGX_PDSCODEDATA_HEAP_IDENT,        RGX_PDSCODEDATA_HEAP_BASE,               RGX_PDSCODEDATA_HEAP_SIZE,               RGX_HEAP_PDS_RESERVED_TOTAL_SIZE,            0,                  BRN65273IsPresent,           NULL,              NULL,             NULL,              HEAP_INST_DEFAULT_VALUE },
+	{RGX_PDSCODEDATA_HEAP_IDENT,        RGX_PDSCODEDATA_BRN_65273_HEAP_BASE,     RGX_PDSCODEDATA_BRN_65273_HEAP_SIZE,     RGX_HEAP_PDS_RESERVED_TOTAL_SIZE,            0,                  BRN65273IsPresent,           NULL,              NULL,             NULL,              HEAP_INST_BRN_ALT_VALUE },
+	{RGX_RGNHDR_BRN_63142_HEAP_IDENT,   RGX_RGNHDR_BRN_63142_HEAP_BASE,          RGX_RGNHDR_BRN_63142_HEAP_SIZE,          0,                                           0,                  BRN63142IsPresent,           NULL,              NULL,             NULL,              HEAP_INST_BRN_DEP_VALUE },
+	{RGX_USCCODE_HEAP_IDENT,            RGX_USCCODE_HEAP_BASE,                   RGX_USCCODE_HEAP_SIZE,                   RGX_HEAP_USC_RESERVED_TOTAL_SIZE,            0,                  BRN65273IsPresent,           NULL,              USCHeapInit,      HeapDeInit,        HEAP_INST_DEFAULT_VALUE },
+	{RGX_USCCODE_HEAP_IDENT,            RGX_USCCODE_BRN_65273_HEAP_BASE,         RGX_USCCODE_BRN_65273_HEAP_SIZE,         RGX_HEAP_USC_RESERVED_TOTAL_SIZE,            0,                  BRN65273IsPresent,           NULL,              USCHeapInit,      HeapDeInit,        HEAP_INST_BRN_ALT_VALUE },
+	{RGX_TQ3DPARAMETERS_HEAP_IDENT,     RGX_TQ3DPARAMETERS_HEAP_BASE,            RGX_TQ3DPARAMETERS_HEAP_SIZE,            0,                                           0,                  BRN65273IsPresent,           NULL,              NULL,             NULL,              HEAP_INST_DEFAULT_VALUE },
+	{RGX_TQ3DPARAMETERS_HEAP_IDENT,     RGX_TQ3DPARAMETERS_BRN_65273_HEAP_BASE,  RGX_TQ3DPARAMETERS_BRN_65273_HEAP_SIZE,  0,                                           0,                  BRN65273IsPresent,           NULL,              NULL,             NULL,              HEAP_INST_BRN_ALT_VALUE },
+	{RGX_VK_CAPT_REPLAY_HEAP_IDENT,     RGX_VK_CAPT_REPLAY_HEAP_BASE,            RGX_VK_CAPT_REPLAY_HEAP_SIZE,            0,                                           0,                  NULL,                        NULL,              NULL,             NULL,              HEAP_INST_DEFAULT_VALUE },
+	{RGX_FBCDC_HEAP_IDENT,              RGX_FBCDC_HEAP_BASE,                     RGX_FBCDC_HEAP_SIZE,                     0,                                           0,                  FBCDescriptorIsPresent,      NULL,              NULL,             NULL,              HEAP_INST_FEAT_DEP_VALUE},
+	{RGX_FBCDC_LARGE_HEAP_IDENT,        RGX_FBCDC_LARGE_HEAP_BASE,               RGX_FBCDC_LARGE_HEAP_SIZE,               0,                                           0,                  FBCLargeDescriptorIsPresent, NULL,              NULL,             NULL,              HEAP_INST_FEAT_DEP_VALUE},
+	{RGX_CMP_MISSION_RMW_HEAP_IDENT,    RGX_CMP_MISSION_RMW_HEAP_BASE,           RGX_CMP_MISSION_RMW_HEAP_SIZE,           0,                                           0,                  NULL,                        NULL,              NULL,             NULL,              HEAP_INST_DEFAULT_VALUE },
+	{RGX_CMP_SAFETY_RMW_HEAP_IDENT,     RGX_CMP_SAFETY_RMW_HEAP_BASE,            RGX_CMP_SAFETY_RMW_HEAP_SIZE,            0,                                           0,                  NULL,                        NULL,              NULL,             NULL,              HEAP_INST_DEFAULT_VALUE },
+	{RGX_TEXTURE_STATE_HEAP_IDENT,      RGX_TEXTURE_STATE_HEAP_BASE,             RGX_TEXTURE_STATE_HEAP_SIZE,             0,                                           0,                  TextureStateIsPresent,       NULL,              NULL,             NULL,              HEAP_INST_FEAT_DEP_VALUE},
+	{RGX_VISIBILITY_TEST_HEAP_IDENT,    RGX_VISIBILITY_TEST_HEAP_BASE,           RGX_VISIBILITY_TEST_HEAP_SIZE,           0,                                           0,                  BRN65273IsPresent,           NULL,              NULL,             NULL,              HEAP_INST_DEFAULT_VALUE },
+	{RGX_VISIBILITY_TEST_HEAP_IDENT,    RGX_VISIBILITY_TEST_BRN_65273_HEAP_BASE, RGX_VISIBILITY_TEST_BRN_65273_HEAP_SIZE, 0,                                           0,                  BRN65273IsPresent,           NULL,              NULL,             NULL,              HEAP_INST_BRN_ALT_VALUE },
+	{RGX_MMU_INIA_BRN_65273_HEAP_IDENT, RGX_MMU_INIA_BRN_65273_HEAP_BASE,        RGX_MMU_INIA_BRN_65273_HEAP_SIZE,        0,                                           0,                  BRN65273IsPresent,           NULL,              NULL,             NULL,              HEAP_INST_BRN_DEP_VALUE },
+	{RGX_MMU_INIB_BRN_65273_HEAP_IDENT, RGX_MMU_INIB_BRN_65273_HEAP_BASE,        RGX_MMU_INIB_BRN_65273_HEAP_SIZE,        0,                                           0,                  BRN65273IsPresent,           NULL,              NULL,             NULL,              HEAP_INST_BRN_DEP_VALUE },
 };
 
-static const RGX_HEAP_INFO gasRGXHeapLayoutFW[] =
+static RGX_HEAP_INFO gasRGXHeapLayoutFW[] =
 {
-	/* Name                          HeapBase                             HeapLength                                 HeapReservedRegionLength Log2ImportAlignment pfnIsHeapPresent     pfnInit pfnDeInit HeapInstanceFlags*/
-	{RGX_FIRMWARE_MAIN_HEAP_IDENT,   RGX_FIRMWARE_MAIN_HEAP_BASE,    RGX_FIRMWARE_DEFAULT_MAIN_HEAP_SIZE,            0,                       0,                  FWBRN65101IsPresent, NULL,   NULL,     HEAP_INST_DEFAULT_VALUE},
-	{RGX_FIRMWARE_MAIN_HEAP_IDENT,   RGX_FIRMWARE_MAIN_HEAP_BASE,    RGX_FIRMWARE_HOST_MIPS_MAIN_HEAP_SIZE_NORMAL,   0,                       0,                  FWBRN65101IsPresent, NULL,   NULL,     HEAP_INST_DEFAULT_VALUE},
-	{RGX_FIRMWARE_MAIN_HEAP_IDENT,   RGX_FIRMWARE_MAIN_HEAP_BASE,    RGX_FIRMWARE_HOST_MIPS_MAIN_HEAP_SIZE_BRN65101, 0,                       0,                  FWBRN65101IsPresent, NULL,   NULL,     HEAP_INST_BRN_ALT_VALUE},
-	{RGX_FIRMWARE_CONFIG_HEAP_IDENT, RGX_FIRMWARE_CONFIG_HEAP_BASE,  RGX_FIRMWARE_CONFIG_HEAP_SIZE,                  0,                       0,                  FWVZConfigPresent,   NULL,   NULL,     HEAP_INST_DEFAULT_VALUE},
+	/* Name                          HeapBase                        HeapLength                                      HeapReservedRegionLength Log2ImportAlignment pfnIsHeapPresent     pfnDynamicBaseSize pfnInit pfnDeInit HeapInstanceFlags*/
+	{RGX_FIRMWARE_MAIN_HEAP_IDENT,   RGX_FIRMWARE_MAIN_HEAP_BASE,    RGX_FIRMWARE_DEFAULT_MAIN_HEAP_SIZE,            0,                       0,                  FWBRN65101IsPresent, NULL,              NULL,   NULL,      HEAP_INST_DEFAULT_VALUE},
+	{RGX_FIRMWARE_MAIN_HEAP_IDENT,   RGX_FIRMWARE_MAIN_HEAP_BASE,    RGX_FIRMWARE_HOST_MIPS_MAIN_HEAP_SIZE_NORMAL,   0,                       0,                  FWBRN65101IsPresent, NULL,              NULL,   NULL,      HEAP_INST_DEFAULT_VALUE},
+	{RGX_FIRMWARE_MAIN_HEAP_IDENT,   RGX_FIRMWARE_MAIN_HEAP_BASE,    RGX_FIRMWARE_HOST_MIPS_MAIN_HEAP_SIZE_BRN65101, 0,                       0,                  FWBRN65101IsPresent, NULL,              NULL,   NULL,      HEAP_INST_BRN_ALT_VALUE},
+	{RGX_FIRMWARE_CONFIG_HEAP_IDENT, RGX_FIRMWARE_CONFIG_HEAP_BASE,  RGX_FIRMWARE_CONFIG_HEAP_SIZE,                  0,                       0,                  FWVZConfigPresent,   NULL,              NULL,   NULL,      HEAP_INST_DEFAULT_VALUE},
 };
+
+static INLINE IMG_BOOL IsFwHeapLayout(const RGX_HEAP_INFO *psHeapInfo)
+{
+	return psHeapInfo->pszName[0] == 'F' &&
+	       psHeapInfo->pszName[1] == 'w' ? IMG_TRUE : IMG_FALSE;
+}
+
+static INLINE void CheckHeapAlignment(const RGX_HEAP_INFO *psHeapInfo,
+                                      const PVRSRV_RGXDEV_INFO *psDevInfo)
+{
+	IMG_UINT64 uiAlignment = RGX_HEAP_BASE_SIZE_ALIGN - 1;
+
+	if (IsFwHeapLayout(psHeapInfo) ||
+	    RGX_IS_BRN_SUPPORTED(psDevInfo, 65273))
+	{
+		/*
+		 * 1) Main heap starts at 2MB offset 0xEC10000000UL
+		 * 2) Config Sub heap is created at the end of the main heap making the entire unit start and end at 2MB offset aligned,
+		 *    these 2 heaps will always have the same page size
+		 *    There are no other heaps in between these two heaps, there is no risk for another devmem heap be created between them.
+		 */
+		return;
+	}
+
+	/* General SVM Heap must be placed below 2MiB boundary so we need to adjust
+	 * the validity condition. This is because an OS might return virtual
+	 * addresses below 2MiB threshold. By default (based on testing on Linux)
+	 * this is around 32KiB. */
+	if (OSStringNCompare(psHeapInfo->pszName, RGX_GENERAL_SVM_HEAP_IDENT,
+	                     sizeof(RGX_GENERAL_SVM_HEAP_IDENT)) == 0)
+	{
+		uiAlignment = RGX_GENERAL_SVM_BASE_SIZE_ALIGNMENT - 1;
+	}
+
+	/* All UM accessible heap bases should be aligned to 2MB */
+	if (psHeapInfo->ui64HeapBase & uiAlignment)
+	{
+		PVR_DPF((PVR_DBG_ERROR,
+		         "%s: Heap Base not aligned to RGX_HEAP_BASE_SIZE_ALIGN. "
+		         "Invalid Heap \"%s\" Base: "
+		         "%"IMG_UINT64_FMTSPEC")\n"
+		         "Heap Base (0x%"IMG_UINT64_FMTSPECX") should always be aligned to "
+		         "RGX_HEAP_BASE_ALIGN (0x%" IMG_UINT64_FMTSPECX ")",
+		         __func__,
+		         psHeapInfo->pszName,
+		         psHeapInfo->ui64HeapBase,
+		         psHeapInfo->ui64HeapBase,
+		         uiAlignment + 1));
+	}
+
+	/* All UM accessible heaps should also be size aligned to 2MB */
+	if (psHeapInfo->uiHeapLength & uiAlignment)
+	{
+		PVR_DPF((PVR_DBG_ERROR,
+		         "%s: Heap Size not aligned to RGX_HEAP_BASE_SIZE_ALIGN. "
+		         "Invalid Heap \"%s\" Size: "
+		         "%"IMG_UINT64_FMTSPEC")\n"
+		         "Heap Size (0x%"IMG_UINT64_FMTSPECX") should always be aligned to "
+		         "RGX_HEAP_BASE_SIZE_ALIGN (0x%" IMG_UINT64_FMTSPECX ")",
+		         __func__,
+		         psHeapInfo->pszName,
+		         psHeapInfo->uiHeapLength,
+		         psHeapInfo->uiHeapLength,
+		         uiAlignment + 1));
+	}
+}
 
 /* Generic counting method. */
 static void _CountRequiredHeaps(PVRSRV_RGXDEV_INFO  *psDevInfo,
@@ -4187,19 +4244,60 @@ static void _CountRequiredHeaps(PVRSRV_RGXDEV_INFO  *psDevInfo,
 }
 /* Generic heap instantiator */
 static void _InstantiateRequiredHeaps(PVRSRV_RGXDEV_INFO     *psDevInfo,
-                                      const RGX_HEAP_INFO     pksHeapInfo[],
+                                      RGX_HEAP_INFO           psHeapInfos[],
                                       IMG_UINT32              ui32HeapListSize,
                                       const IMG_UINT32        ui32Log2RgxDefaultPageShift,
                                       DEVMEM_HEAP_BLUEPRINT **psDeviceMemoryHeapCursor)
 {
 	IMG_UINT32 i;
+
+#if defined DEBUG
+	IMG_UINT32 ui32heapListCnt;
+	bool bHeapPageSizeMisMatch = false;
+
+	/*
+	 * To ensure all heaps within a 2MB region have the same page sizes
+	 */
+	for (ui32heapListCnt = 0; ui32heapListCnt < (ui32HeapListSize-1); ui32heapListCnt++)
+	{
+		const RGX_HEAP_INFO *psHeapInfo1 = &psHeapInfos[ui32heapListCnt];
+		const RGX_HEAP_INFO *psHeapInfo2 = &psHeapInfos[ui32heapListCnt+1];
+
+		if (((psHeapInfo1->uiHeapLength) & (RGX_HEAP_BASE_SIZE_ALIGN - 1)) &&
+			((psHeapInfo1->ui64HeapBase + psHeapInfo1->uiHeapLength) & (RGX_HEAP_BASE_SIZE_ALIGN - 1)) ==
+			((psHeapInfo2->ui64HeapBase) & (RGX_HEAP_BASE_SIZE_ALIGN - 1)))
+		{
+			if (psHeapInfo1->ui32HeapInstanceFlags & HEAP_INST_NON4K_FLAG)
+			{
+				if (!(psHeapInfo2->ui32HeapInstanceFlags & HEAP_INST_NON4K_FLAG))
+				{
+					bHeapPageSizeMisMatch = true;
+				}
+			}
+			else if (psHeapInfo2->ui32HeapInstanceFlags & HEAP_INST_NON4K_FLAG)
+			{
+				bHeapPageSizeMisMatch = true;
+			}
+		}
+		if (bHeapPageSizeMisMatch)
+		{
+			PVR_DPF((PVR_DBG_ERROR,
+			         "%s: Two Heap with Different Page Size allocated in the same PD space(2MB)\n"
+			         "Invalid Heaps 1) \"%s\" and 2) \"%s\"",
+			         __func__,
+			         psHeapInfo1->pszName,
+			         psHeapInfo2->pszName));
+		}
+	}
+#endif
+
 	/* We now have a list of the heaps to include and so we should loop over this
 	 * list and instantiate.
 	 */
 	for (i = 0; i < ui32HeapListSize; i++)
 	{
 		IMG_UINT32 ui32Log2DataPageSize = 0;
-		const RGX_HEAP_INFO *psHeapInfo = &pksHeapInfo[i];
+		RGX_HEAP_INFO *psHeapInfo = &psHeapInfos[i];
 
 		if (psHeapInfo->pfnIsHeapPresent)
 		{
@@ -4210,6 +4308,11 @@ static void _InstantiateRequiredHeaps(PVRSRV_RGXDEV_INFO     *psDevInfo,
 			}
 		}
 
+		if (psHeapInfo->pfnDynamicBaseSize != NULL)
+		{
+			psHeapInfo->pfnDynamicBaseSize(psDevInfo->psDeviceNode, psHeapInfo);
+		}
+
 		if (psHeapInfo->ui32HeapInstanceFlags & HEAP_INST_NON4K_FLAG)
 		{
 			ui32Log2DataPageSize = psDevInfo->psDeviceNode->ui32Non4KPageSizeLog2;
@@ -4218,6 +4321,8 @@ static void _InstantiateRequiredHeaps(PVRSRV_RGXDEV_INFO     *psDevInfo,
 		{
 			ui32Log2DataPageSize = ui32Log2RgxDefaultPageShift;
 		}
+
+		CheckHeapAlignment(psHeapInfo, psDevInfo);
 
 		HeapCfgBlueprintInit(psHeapInfo->pszName,
 		                     psHeapInfo->ui64HeapBase,
@@ -4332,13 +4437,52 @@ static PVRSRV_ERROR RGXInitHeaps(PVRSRV_RGXDEV_INFO *psDevInfo,
 	psNewMemoryInfo->psDeviceMemoryHeapConfigArray[1].uiNumHeaps = RGX_FIRMWARE_NUMBER_OF_FW_HEAPS;
 	psNewMemoryInfo->psDeviceMemoryHeapConfigArray[1].psHeapBlueprintArray = psDeviceMemoryHeapCursor - RGX_FIRMWARE_NUMBER_OF_FW_HEAPS;
 
+#if defined(RGX_FEATURE_MMU_VERSION_MAX_VALUE_IDX)
+	if (RGX_GET_FEATURE_VALUE(psDevInfo, MMU_VERSION) >= 4)
+	{
+		IMG_UINT32 i;
+		const IMG_UINT32 ui32GeneralNon4KHeapPageSize = (1 << psDevInfo->psDeviceNode->ui32Non4KPageSizeLog2);
+		const IMG_UINT32 ui32RgxDefaultPageSize = (1 << RGXHeapDerivePageSize(OSGetPageShift()));
+
+		/*
+		 * Initialise all MMU Page Size Range Config register to the default page size
+		 * used by the OS, leaving the address range 0;
+		 */
+		for (i = 0; i < ARRAY_SIZE(psDevInfo->aui64MMUPageSizeRangeValue); ++i)
+		{
+			psDevInfo->aui64MMUPageSizeRangeValue[i] =
+					RGXMMUInit_GetConfigRangeValue(ui32RgxDefaultPageSize,
+												   0,
+												   (1 << RGX_CR_MMU_PAGE_SIZE_RANGE_ONE_END_ADDR_ALIGNSHIFT));
+		}
+
+
+		/* set the last MMU config range covering the entire virtual memory to the OS's page size */
+		psDevInfo->aui64MMUPageSizeRangeValue[RGX_MAX_NUM_MMU_PAGE_SIZE_RANGES - 1] =
+				RGXMMUInit_GetConfigRangeValue(ui32RgxDefaultPageSize, 0, (1ULL << 40));
+
+		/*
+		 * If the Non4K heap has a different page size than the OS's page size
+		 * (used as default for all other heaps), configure one MMU config range
+		 * for the Non4K heap
+		 */
+		if (ui32GeneralNon4KHeapPageSize != ui32RgxDefaultPageSize)
+		{
+			psDevInfo->aui64MMUPageSizeRangeValue[0] =
+					RGXMMUInit_GetConfigRangeValue(ui32GeneralNon4KHeapPageSize,
+												   RGX_GENERAL_NON4K_HEAP_BASE,
+												   RGX_GENERAL_NON4K_HEAP_SIZE);
+		}
+	}
+#endif
+
 #if defined(RGX_PREMAP_FW_HEAPS) || (RGX_NUM_DRIVERS_SUPPORTED > 1)
-	if (!PVRSRV_VZ_MODE_IS(GUEST))
+	if (!PVRSRV_VZ_MODE_IS(GUEST, DEVINFO, psDevInfo))
 	{
 		IMG_UINT32 ui32DriverID;
 
 		/* Create additional raw firmware heaps */
-		FOREACH_DRIVER_RAW_HEAP(ui32DriverID)
+		FOREACH_DRIVER_RAW_HEAP(ui32DriverID, DEVINFO, psDevInfo)
 		{
 			eError = RGXInitFwRawHeap(psDevInfo, psDeviceMemoryHeapCursor, ui32DriverID);
 			if (eError != PVRSRV_OK)
@@ -4368,21 +4512,23 @@ e0:
 	return eError;
 }
 
-static void RGXDeInitHeaps(DEVICE_MEMORY_INFO *psDevMemoryInfo)
+static void RGXDeInitHeaps(DEVICE_MEMORY_INFO *psDevMemoryInfo, PVRSRV_DEVICE_NODE *psDeviceNode)
 {
 #if defined(RGX_PREMAP_FW_HEAPS) || (RGX_NUM_DRIVERS_SUPPORTED > 1)
-	if (!PVRSRV_VZ_MODE_IS(GUEST))
+	if (!PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))
 	{
 		IMG_UINT32 ui32DriverID;
 		DEVMEM_HEAP_BLUEPRINT *psDeviceMemoryHeapCursor = psDevMemoryInfo->psDeviceMemoryHeap;
 
 		/* Delete all guest firmware heaps */
-		FOREACH_DRIVER_RAW_HEAP(ui32DriverID)
+		FOREACH_DRIVER_RAW_HEAP(ui32DriverID, DEVNODE, psDeviceNode)
 		{
 			RGXDeInitFwRawHeap(psDeviceMemoryHeapCursor);
 			psDeviceMemoryHeapCursor++;
 		}
 	}
+#else
+	PVR_UNREFERENCED_PARAMETER(psDeviceNode);
 #endif /* defined(RGX_PREMAP_FW_HEAPS) || (RGX_NUM_DRIVERS_SUPPORTED > 1) */
 
 	OSFreeMem(psDevMemoryInfo->psDeviceMemoryHeapConfigArray);
@@ -4392,13 +4538,12 @@ static void RGXDeInitHeaps(DEVICE_MEMORY_INFO *psDevMemoryInfo)
 static PVRSRV_ERROR RGXInitSharedFwPhysHeaps(PVRSRV_DEVICE_NODE *psDeviceNode)
 {
 	PVRSRV_ERROR eError = PVRSRV_OK;
-	PVRSRV_RGXDEV_INFO *psDevInfo = (PVRSRV_RGXDEV_INFO *)psDeviceNode->pvDevice;
 	PHYS_HEAP_CONFIG *psSysHeapCfg = PVRSRVFindPhysHeapConfig(psDeviceNode->psDevConfig,
 																PHYS_HEAP_USAGE_FW_SHARED);
 
 #if defined(RGX_NUM_DRIVERS_SUPPORTED) && (RGX_NUM_DRIVERS_SUPPORTED > 1)
 	/* VZ heap validation */
-	if (PVRSRV_VZ_MODE_IS(GUEST))
+	if (PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))
 	{
 		PVR_LOG_RETURN_IF_FALSE(psSysHeapCfg != NULL,
 								"FW Main heap is required for VZ Guest.",
@@ -4441,40 +4586,51 @@ static PVRSRV_ERROR RGXInitSharedFwPhysHeaps(PVRSRV_DEVICE_NODE *psDeviceNode)
 
 		/* Subheap layout: Main + (optional MIPS reserved range) + Config */
 		sFwMainHeapCfg = *psSysHeapCfg;
+		PVR_ASSERT(sFwMainHeapCfg.eType == PHYS_HEAP_TYPE_LMA ||
+		           sFwMainHeapCfg.eType == PHYS_HEAP_TYPE_DMA);
 
-		/* reserve space for the Config heap */
-		sFwMainHeapCfg.uiSize -= RGX_FIRMWARE_CONFIG_HEAP_SIZE;
+		/* Reserve space for the Config heap */
+		sFwMainHeapCfg.uConfig.sLMA.uiSize -= RGX_FIRMWARE_CONFIG_HEAP_SIZE;
 
-		/* MIPS Firmware must reserve some space in its Host/Native heap for GPU memory mappings */
-		if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, MIPS) && (!PVRSRV_VZ_MODE_IS(GUEST)))
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 		{
+			PVRSRV_RGXDEV_INFO *psDevInfo = (PVRSRV_RGXDEV_INFO *)psDeviceNode->pvDevice;
+
+			/* MIPS Firmware must reserve some space in its Host/Native heap for GPU memory mappings */
+			if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, MIPS) && (!PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode)))
+			{
 #if defined(FIX_HW_BRN_65101_BIT_MASK)
-			if (RGX_IS_BRN_SUPPORTED(psDevInfo, 65101))
-			{
-				sFwMainHeapCfg.uiSize -= RGX_FIRMWARE_MIPS_GPU_MAP_RESERVED_SIZE_BRN65101;
-			}
-			else
+				if (RGX_IS_BRN_SUPPORTED(psDevInfo, 65101))
+				{
+					sFwMainHeapCfg.uConfig.sLMA.uiSize -= RGX_FIRMWARE_MIPS_GPU_MAP_RESERVED_SIZE_BRN65101;
+				}
+				else
 #endif
-			{
-				sFwMainHeapCfg.uiSize -= RGX_FIRMWARE_MIPS_GPU_MAP_RESERVED_SIZE_NORMAL;
+				{
+					sFwMainHeapCfg.uConfig.sLMA.uiSize -= RGX_FIRMWARE_MIPS_GPU_MAP_RESERVED_SIZE_NORMAL;
+				}
 			}
 		}
+#endif
 
 		eError = PhysmemCreateHeapLMA(psDeviceNode,
-		                              RGXPhysHeapGetLMAPolicy(sFwMainHeapCfg.ui32UsageFlags),
+		                              RGXPhysHeapGetLMAPolicy(sFwMainHeapCfg.ui32UsageFlags, psDeviceNode),
 		                              &sFwMainHeapCfg,
 		                              "Fw Main subheap",
 		                              &psDeviceNode->apsPhysHeap[PVRSRV_PHYS_HEAP_FW_MAIN]);
 		PVR_LOG_GOTO_IF_ERROR(eError, "PhysmemCreateHeapLMA:MAIN", ErrorDeinit);
 
 		sFwCfgHeapCfg = *psSysHeapCfg;
-		sFwCfgHeapCfg.sStartAddr.uiAddr += psSysHeapCfg->uiSize - RGX_FIRMWARE_CONFIG_HEAP_SIZE;
-		sFwCfgHeapCfg.sCardBase.uiAddr += psSysHeapCfg->uiSize - RGX_FIRMWARE_CONFIG_HEAP_SIZE;
+		PVR_ASSERT(sFwCfgHeapCfg.eType == PHYS_HEAP_TYPE_LMA ||
+		           sFwCfgHeapCfg.eType == PHYS_HEAP_TYPE_DMA);
 
-		sFwCfgHeapCfg.uiSize = RGX_FIRMWARE_CONFIG_HEAP_SIZE;
+		sFwCfgHeapCfg.uConfig.sLMA.sStartAddr.uiAddr += psSysHeapCfg->uConfig.sLMA.uiSize - RGX_FIRMWARE_CONFIG_HEAP_SIZE;
+		sFwCfgHeapCfg.uConfig.sLMA.sCardBase.uiAddr += psSysHeapCfg->uConfig.sLMA.uiSize - RGX_FIRMWARE_CONFIG_HEAP_SIZE;
+
+		sFwCfgHeapCfg.uConfig.sLMA.uiSize = RGX_FIRMWARE_CONFIG_HEAP_SIZE;
 
 		eError = PhysmemCreateHeapLMA(psDeviceNode,
-		                              RGXPhysHeapGetLMAPolicy(sFwCfgHeapCfg.ui32UsageFlags),
+		                              RGXPhysHeapGetLMAPolicy(sFwCfgHeapCfg.ui32UsageFlags, psDeviceNode),
 		                              &sFwCfgHeapCfg,
 		                              "Fw Cfg subheap",
 		                              &psDeviceNode->apsPhysHeap[PVRSRV_PHYS_HEAP_FW_CONFIG]);
@@ -4588,34 +4744,36 @@ static PVRSRV_ERROR RGXInitPrivateFwPhysHeaps(PVRSRV_DEVICE_NODE *psDeviceNode)
 	}
 
 #if defined(RGX_PREMAP_FW_HEAPS) && defined(SUPPORT_TRUSTED_DEVICE)
-		/* When premapping distinct private and shared Firmware phys heaps
-		 * inside the same virtual devmem heap, their sizes must add up to
-		 * the fixed RGX_FIRMWARE_RAW_HEAP_SIZE for the premapping to work */
+	/* When premapping distinct private and shared Firmware phys heaps
+	 * inside the same virtual devmem heap, their sizes must add up to
+	 * the fixed RGX_FIRMWARE_RAW_HEAP_SIZE for the premapping to work */
+	if (!PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))
+	{
+		PHYS_HEAP_CONFIG *psFwSharedHeapCfg = PVRSRVFindPhysHeapConfig(psDeviceNode->psDevConfig,
+																		PHYS_HEAP_USAGE_FW_SHARED);
+		IMG_UINT64 ui64FwCodeHeapSize = PhysHeapConfigGetSize(psFwCodeHeapCfg);
+		IMG_UINT64 ui64FwDataHeapSize = PhysHeapConfigGetSize(psFwDataHeapCfg);
+		IMG_UINT64 ui64FwSharedHeapSize = PhysHeapConfigGetSize(psFwSharedHeapCfg);
+		IMG_UINT64 ui64FwPrivateHeapSize;
+
+		PVR_LOG_GOTO_IF_FALSE((psFwCodeHeapCfg != NULL) && (psFwDataHeapCfg != NULL),
+							  "Security support requires Fw code and data memory be"
+							  " separate from the heap shared with the kernel driver.", FailDeinit);
+
+		if (psFwCodeHeapCfg != psFwDataHeapCfg)
 		{
-			PHYS_HEAP_CONFIG *psFwSharedHeapCfg = PVRSRVFindPhysHeapConfig(psDeviceNode->psDevConfig,
-																			PHYS_HEAP_USAGE_FW_SHARED);
-			IMG_UINT64 ui64FwPrivateHeapSize;
-
-			PVR_LOG_GOTO_IF_FALSE((psFwCodeHeapCfg != NULL) && (psFwDataHeapCfg != NULL),
-								  "Security support requires Fw code and data memory be"
-								  " separate from the heap shared with the kernel driver.", ErrorDeinit);
-
-			if (psFwCodeHeapCfg != psFwDataHeapCfg)
-			{
-				/* Private Firmware allocations come from 2 different heaps */
-				ui64FwPrivateHeapSize = psFwCodeHeapCfg->uiSize + psFwDataHeapCfg->uiSize;
-			}
-			else
-			{
-				/* Private Firmware allocations come from a single heap */
-				ui64FwPrivateHeapSize = psFwCodeHeapCfg->uiSize;
-			}
-
-			PVR_LOG_GOTO_IF_FALSE((psFwSharedHeapCfg->uiSize +
-								   ui64FwPrivateHeapSize) ==
-								  RGX_FIRMWARE_RAW_HEAP_SIZE,
-								  "Invalid firmware physical heap size.", ErrorDeinit);
+			/* Private Firmware allocations come from 2 different heaps */
+			ui64FwPrivateHeapSize = ui64FwCodeHeapSize + ui64FwDataHeapSize;
 		}
+		else
+		{
+			/* Private Firmware allocations come from a single heap */
+			ui64FwPrivateHeapSize = ui64FwCodeHeapSize;
+		}
+
+		PVR_LOG_GOTO_IF_FALSE((ui64FwSharedHeapSize + ui64FwPrivateHeapSize) == RGX_FIRMWARE_RAW_HEAP_SIZE,
+		                      "Invalid firmware physical heap size.", FailDeinit);
+	}
 #endif
 
 	eError = PhysHeapAcquireByID(PVRSRV_PHYS_HEAP_FW_CODE, psDeviceNode,
@@ -4628,6 +4786,10 @@ static PVRSRV_ERROR RGXInitPrivateFwPhysHeaps(PVRSRV_DEVICE_NODE *psDeviceNode)
 
 	return eError;
 
+#if defined(RGX_PREMAP_FW_HEAPS) && defined(SUPPORT_TRUSTED_DEVICE)
+FailDeinit:
+    eError = PVRSRV_ERROR_INVALID_PARAMS;
+#endif
 ErrorDeinit:
 	PVR_ASSERT(IMG_FALSE);
 
@@ -4639,7 +4801,7 @@ static PVRSRV_ERROR RGXInitFwPageTableHeap(PVRSRV_DEVICE_NODE *psDeviceNode)
 	PVRSRV_ERROR eError = PVRSRV_OK;
 
 #if defined(RGX_PREMAP_FW_HEAPS)
-	if (!PVRSRV_VZ_MODE_IS(GUEST))
+	if (!PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode))
 	{
 		PHYS_HEAP_CONFIG *psFwPageTableHeapCfg = PVRSRVFindPhysHeapConfig(psDeviceNode->psDevConfig,
 																		  PHYS_HEAP_USAGE_FW_PREMAP_PT);
@@ -4658,7 +4820,7 @@ static PVRSRV_ERROR RGXInitFwPageTableHeap(PVRSRV_DEVICE_NODE *psDeviceNode)
 								"The Firmware Page Table heap must be LMA or DMA memory.",
 								PVRSRV_ERROR_PHYSHEAP_CONFIG);
 
-		PVR_LOG_RETURN_IF_FALSE((psFwPageTableHeapCfg->uiSize >= RGX_FIRMWARE_MAX_PAGETABLE_SIZE),
+		PVR_LOG_RETURN_IF_FALSE((psFwPageTableHeapCfg->uConfig.sLMA.uiSize >= RGX_FIRMWARE_MAX_PAGETABLE_SIZE),
 								"The Firmware Page Table heap must be able to hold the maximum "
 								"number of pagetables needed to cover the Firmware's VA space.",
 								PVRSRV_ERROR_PHYSHEAP_CONFIG);
@@ -4739,41 +4901,78 @@ static PVRSRV_ERROR RGXDeviceFWMainHeapMemCheck(PVRSRV_DEVICE_NODE *psDeviceNode
 	return eError;
 }
 
-static PVRSRV_ERROR _ReadNon4KHeapPageSize(PVRSRV_RGXDEV_INFO *psDevInfo, IMG_UINT32 *pui32Log2Non4KPgSize)
+PVRSRV_ERROR RGXGetNon4KHeapPageShift(const void *hPrivate, IMG_UINT32 *pui32Log2Non4KPgShift)
 {
-	void *pvAppHintState = NULL;
-	IMG_UINT32 ui32AppHintDefault = PVRSRV_APPHINT_GENERALNON4KHEAPPAGESIZE;
 	IMG_UINT32 ui32GeneralNon4KHeapPageSize;
-	IMG_UINT32 uiLog2OSPageSize = OSGetPageShift();
+	IMG_UINT32 uiLog2OSPageShift = OSGetPageShift();
 
-	/* Get the page size for the dummy page from the NON4K heap apphint */
-	OSCreateKMAppHintState(&pvAppHintState);
-	OSGetKMAppHintUINT32(APPHINT_NO_DEVICE, pvAppHintState,
-	                     GeneralNon4KHeapPageSize, &ui32AppHintDefault,
-	                     &ui32GeneralNon4KHeapPageSize);
-	*pui32Log2Non4KPgSize = ExactLog2(ui32GeneralNon4KHeapPageSize);
-	OSFreeKMAppHintState(pvAppHintState);
-#if defined(FIX_HW_BRN_71317_BIT_MASK)
-	if (RGX_IS_BRN_SUPPORTED(psDevInfo, 71317))
+	/* We support Non4K pages only on platforms with 4KB pages. On all platforms
+	 * where OS pages are larger than 4KB we must ensure the non4K device memory
+	 * heap matches the page size used in all other device memory heaps, which
+	 * is the OS page size, see RGXHeapDerivePageSize. */
+	if (uiLog2OSPageShift > RGX_HEAP_4KB_PAGE_SHIFT)
 	{
-		if (*pui32Log2Non4KPgSize == RGX_HEAP_2MB_PAGE_SHIFT
-		   || *pui32Log2Non4KPgSize == RGX_HEAP_1MB_PAGE_SHIFT)
+		*pui32Log2Non4KPgShift = RGXHeapDerivePageSize(uiLog2OSPageShift);
+	}
+	else
+	{
+		void *pvAppHintState = NULL;
+		IMG_UINT32 ui32AppHintDefault = PVRSRV_APPHINT_GENERALNON4KHEAPPAGESIZE;
+		IMG_UINT32 ui32Log2Non4KPgShift;
+
+		/* Get the page size for the dummy page from the NON4K heap apphint */
+		OSCreateAppHintState(&pvAppHintState);
+		OSGetAppHintUINT32(APPHINT_NO_DEVICE, pvAppHintState,
+		                   GeneralNon4KHeapPageSize, &ui32AppHintDefault,
+		                   &ui32GeneralNon4KHeapPageSize);
+		OSFreeAppHintState(pvAppHintState);
+
+		/* Validate the specified parameter to be one of the supported values */
+		ui32Log2Non4KPgShift = RGXHeapDerivePageSize(ExactLog2(ui32GeneralNon4KHeapPageSize));
+		if (ui32AppHintDefault != ui32GeneralNon4KHeapPageSize)
+		{
+			PVR_DPF((PVR_DBG_ERROR,
+			         "%s: Invalid Non4K Page-size, default=%u, requested=%u,"
+			         " actual=%u, pageshift 0x%x",
+			         __func__, ui32AppHintDefault, ui32GeneralNon4KHeapPageSize,
+			         (1U << ui32Log2Non4KPgShift), ui32Log2Non4KPgShift));
+		}
+
+		if (ui32Log2Non4KPgShift == 0U)
+		{
+			return PVRSRV_ERROR_INVALID_NON4K_HEAP_PAGESIZE;
+		}
+
+		*pui32Log2Non4KPgShift = ui32Log2Non4KPgShift;
+	}
+
+#if defined(FIX_HW_BRN_71317_BIT_MASK)
+	if (RGX_DEVICE_HAS_BRN(hPrivate, 71317))
+	{
+		if (*pui32Log2Non4KPgShift == RGX_HEAP_2MB_PAGE_SHIFT
+		   || *pui32Log2Non4KPgShift == RGX_HEAP_1MB_PAGE_SHIFT)
 		{
 			PVR_DPF((PVR_DBG_ERROR,
 			         "Page sizes of 2MB or 1MB cause page faults."));
 			return PVRSRV_ERROR_INVALID_NON4K_HEAP_PAGESIZE;
 		}
 	}
+#else
+	PVR_UNREFERENCED_PARAMETER(hPrivate);
 #endif
 
 	/* Check the Non4k page size is at least the size of the OS page size
 	 * or larger. The Non4k page size also has to be a multiple of the OS page
 	 * size but since we have the log2 value from the apphint we know powers of 2
-	 * will always be multiples.
+	 * will always be multiples. If the Non4k page size is less than OS page size
+	 * we notify and upgrade the size.
 	 */
-	PVR_LOG_RETURN_IF_FALSE(*pui32Log2Non4KPgSize >= uiLog2OSPageSize,
-	                        "Non4K page size smaller than OS page size",
-	                        PVRSRV_ERROR_INVALID_NON4K_HEAP_PAGESIZE);
+	if (*pui32Log2Non4KPgShift < uiLog2OSPageShift)
+	{
+		PVR_DPF((PVR_DBG_MESSAGE, "Non4K page size smaller than OS page size, upgrading to "
+		                          "match OS page size."));
+		*pui32Log2Non4KPgShift = uiLog2OSPageShift;
+	}
 
 	return PVRSRV_OK;
 }
@@ -4792,11 +4991,10 @@ PVRSRV_ERROR RGXRegisterDevice(PVRSRV_DEVICE_NODE *psDeviceNode)
 	void *pvAppHintState = NULL;
 	IMG_UINT32 ui32AppHintDefault = HWPERF_HOST_TL_STREAM_SIZE_DEFAULT, ui32HWPerfHostBufSizeKB;
 
-	ui32AppHintDefault = PVRSRV_APPHINT_DRIVERMODE;
-	OSCreateKMAppHintState(&pvAppHintState);
-	OSGetKMAppHintUINT32(APPHINT_NO_DEVICE, pvAppHintState, HWPerfHostBufSizeInKB,
+	OSCreateAppHintState(&pvAppHintState);
+	OSGetAppHintUINT32(APPHINT_NO_DEVICE, pvAppHintState, HWPerfHostBufSizeInKB,
 	                     &ui32AppHintDefault, &ui32HWPerfHostBufSizeKB);
-	OSFreeKMAppHintState(pvAppHintState);
+	OSFreeAppHintState(pvAppHintState);
 	pvAppHintState = NULL;
 
 	/*********************
@@ -4821,10 +5019,16 @@ PVRSRV_ERROR RGXRegisterDevice(PVRSRV_DEVICE_NODE *psDeviceNode)
 
 	/* Callback for getting the MMU device attributes */
 	psDeviceNode->pfnGetMMUDeviceAttributes = RGXDevMMUAttributes;
+	psDeviceNode->pfnGetDeviceSnoopMode = RGXDevSnoopMode;
 	psDeviceNode->pfnMMUCacheInvalidate = RGXMMUCacheInvalidate;
 	psDeviceNode->pfnMMUCacheInvalidateKick = RGXMMUCacheInvalidateKick;
+#if defined(RGX_BRN71422_TARGET_HARDWARE_PHYSICAL_ADDR)
+	psDeviceNode->pfnMMUTopLevelPxWorkarounds = RGXMapBRN71422TargetPhysicalAddress;
+#else
 	psDeviceNode->pfnMMUTopLevelPxWorkarounds = NULL;
-/*  psDeviceNode->pfnMMUTweakProtFlags is set later on once BNVC features setup */
+#endif
+	/* pfnMMUTweakProtFlags is set later on once BVNC features are setup */
+	psDeviceNode->pfnMMUTweakProtFlags = NULL;
 
 	psDeviceNode->pfnInitDeviceCompatCheck	= &RGXDevInitCompatCheck;
 
@@ -4837,7 +5041,7 @@ PVRSRV_ERROR RGXRegisterDevice(PVRSRV_DEVICE_NODE *psDeviceNode)
 	psDeviceNode->pfnFreeUFOBlock = RGXFreeUFOBlock;
 
 	/* Register callback for checking the device's health */
-	psDeviceNode->pfnUpdateHealthStatus = PVRSRV_VZ_MODE_IS(GUEST) ? NULL : RGXUpdateHealthStatus;
+	psDeviceNode->pfnUpdateHealthStatus = PVRSRV_VZ_MODE_IS(GUEST, DEVNODE, psDeviceNode) ? NULL : RGXUpdateHealthStatus;
 
 #if defined(SUPPORT_AUTOVZ)
 	/* Register callback for updating the virtualization watchdog */
@@ -4896,8 +5100,15 @@ PVRSRV_ERROR RGXRegisterDevice(PVRSRV_DEVICE_NODE *psDeviceNode)
 		         "DevInitRGXPart1 : Failed to alloc memory for DevInfo"));
 		return PVRSRV_ERROR_OUT_OF_MEMORY;
 	}
+
+	/* initialise the layer parameters needed for early hw feature checks */
+	psDevInfo->sLayerParams.psDevInfo = psDevInfo;
+	psDevInfo->sLayerParams.psDevConfig = psDeviceNode->psDevConfig;
+
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 	/* Default psTrampoline to point to null struct */
 	psDevInfo->psTrampoline = (RGX_MIPS_ADDRESS_TRAMPOLINE *)&sNullTrampoline;
+#endif
 
 	/* create locks for the context lists stored in the DevInfo structure.
 	 * these lists are modified on context create/destroy and read by the
@@ -4972,7 +5183,7 @@ PVRSRV_ERROR RGXRegisterDevice(PVRSRV_DEVICE_NODE *psDeviceNode)
 		goto e7;
 	}
 
-	eError = OSLockCreate(&psDevInfo->sRegCongfig.hLock);
+	eError = OSLockCreate(&psDevInfo->sRegConfig.hLock);
 	if (eError != PVRSRV_OK)
 	{
 		PVR_DPF((PVR_DBG_ERROR, "%s: Failed to create register configuration lock", __func__));
@@ -5004,6 +5215,13 @@ PVRSRV_ERROR RGXRegisterDevice(PVRSRV_DEVICE_NODE *psDeviceNode)
 	{
 		PVR_DPF((PVR_DBG_ERROR, "%s: Failed to create stalled CCB recovery lock", __func__));
 		goto e12;
+	}
+
+	eError = OSLockCreate(&psDevInfo->hGpuUtilStatsLock);
+	if (eError != PVRSRV_OK)
+	{
+		PVR_DPF((PVR_DBG_ERROR, "%s: Failed to create GPU stats lock", __func__));
+		goto e13;
 	}
 
 	dllist_init(&psDevInfo->sMemoryContextList);
@@ -5041,9 +5259,9 @@ PVRSRV_ERROR RGXRegisterDevice(PVRSRV_DEVICE_NODE *psDeviceNode)
 		         "%s: Failed to create RGX register mapping",
 		         __func__));
 		eError = PVRSRV_ERROR_BAD_MAPPING;
-		goto e13;
+		goto e14;
 	}
-#endif
+#endif /* !NO_HARDWARE */
 
 	psDeviceNode->pvDevice = psDevInfo;
 
@@ -5053,75 +5271,82 @@ PVRSRV_ERROR RGXRegisterDevice(PVRSRV_DEVICE_NODE *psDeviceNode)
 		PVR_DPF((PVR_DBG_ERROR,
 		         "%s: Unsupported HW device detected by driver",
 		         __func__));
-		goto e14;
+		goto e15;
 	}
 
+#if defined(RGX_FEATURE_HOST_SECURITY_VERSION_MAX_VALUE_IDX)
+	/*
+	 * We must now setup the SECURITY mappings if supported. We cannot
+	 * check on the features until we have reached here as the BVNC is
+	 * not setup before now.
+	 */
+#if !defined(NO_HARDWARE)
+	if (RGX_IS_FEATURE_VALUE_SUPPORTED(psDevInfo, HOST_SECURITY_VERSION) &&
+		(RGX_GET_FEATURE_VALUE(psDevInfo, HOST_SECURITY_VERSION) > 1))
+	{
+		IMG_CPU_PHYADDR sHostSecureRegBankBase = {psDeviceNode->psDevConfig->sRegsCpuPBase.uiAddr + RGX_HOST_SECURE_REGBANK_OFFSET};
+
+		psDevInfo->pvSecureRegsBaseKM = (void __iomem *) OSMapPhysToLin(sHostSecureRegBankBase,
+																		RGX_HOST_SECURE_REGBANK_SIZE,
+																		PVRSRV_MEMALLOCFLAG_CPU_UNCACHED);
+
+		if (psDevInfo->pvSecureRegsBaseKM == NULL)
+		{
+			PVR_DPF((PVR_DBG_ERROR,
+			         "PVRSRVRGXInitDevPart2KM: Failed to create RGX secure register mapping"));
+			eError = PVRSRV_ERROR_BAD_MAPPING;
+			goto e15;
+		}
+
+		/*
+		 * The secure register bank is mapped into the CPU VA space starting from
+		 * the base of the normal register bank + an offset of RGX_HOST_SECURE_REGBAK_OFFSET.
+		 * The hardware register addresses are all indexed from the base of the regular register bank.
+		 * For the RegBankBase+RegOffset computation to still be accurate for host-secure registers,
+		 * we need to compensate for offsets of registers in the secure bank
+		 */
+		psDevInfo->pvSecureRegsBaseKM = (void __iomem *)((uintptr_t)psDevInfo->pvSecureRegsBaseKM - RGX_HOST_SECURE_REGBANK_OFFSET);
+	}
+	else
+	{
+		psDevInfo->pvSecureRegsBaseKM = psDevInfo->pvRegsBaseKM;
+	}
+#endif /* !NO_HARDWARE */
+#endif /* defined(RGX_FEATURE_HOST_SECURITY_VERSION_MAX_VALUE_IDX) */
+
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 	psDeviceNode->pfnMMUTweakProtFlags = (RGX_IS_FEATURE_SUPPORTED(psDevInfo, MIPS)) ?
 			RGXMMUTweakProtFlags : NULL;
+#endif
 
-	eError = _ReadNon4KHeapPageSize(psDevInfo,
+	eError = RGXGetNon4KHeapPageShift(&psDevInfo->sLayerParams,
 	                                &psDeviceNode->ui32Non4KPageSizeLog2);
-	PVR_LOG_GOTO_IF_ERROR(eError, "_ReadNon4KHeapPageSize", e14);
+	PVR_LOG_GOTO_IF_ERROR(eError, "RGXGetNon4KHeapPageSize", e16);
 
 	eError = RGXInitHeaps(psDevInfo, psDevMemoryInfo);
 	if (eError != PVRSRV_OK)
 	{
-		goto e14;
+		goto e16;
 	}
 
 	eError = RGXHWPerfInit(psDevInfo);
-	PVR_LOG_GOTO_IF_ERROR(eError, "RGXHWPerfInit", e14);
+	PVR_LOG_GOTO_IF_ERROR(eError, "RGXHWPerfInit", e16);
 
 	eError = RGXHWPerfHostInit(psDeviceNode->pvDevice, ui32HWPerfHostBufSizeKB);
 	PVR_LOG_GOTO_IF_ERROR(eError, "RGXHWPerfHostInit", ErrorDeInitHWPerfFw);
 
-#if defined(SUPPORT_VALIDATION)
-	/* This completion will be signaled by the ISR when processing
-	 * the answer CCB command carrying an RGX Register read value */
-	init_completion(&psDevInfo->sFwRegs.sRegComp);
-	psDevInfo->sFwRegs.ui64RegVal = 0;
-
-#if defined(SUPPORT_SOC_TIMER)
-	{
-		IMG_BOOL bAppHintDefault = IMG_FALSE;
-		IMG_BOOL bInitSocTimer;
-		void *pvAppHintState = NULL;
-
-		OSCreateKMAppHintState(&pvAppHintState);
-		OSGetKMAppHintBOOL(APPHINT_NO_DEVICE, pvAppHintState, ValidateSOCUSCTimer, &bAppHintDefault, &bInitSocTimer);
-		OSFreeKMAppHintState(pvAppHintState);
-
-		if (bInitSocTimer)
-		{
-			eError = RGXInitSOCUSCTimer(psDeviceNode);
-			PVR_LOG_GOTO_IF_ERROR(eError, "RGXInitSOCUSCTimer", ErrorDeInitHWPerfHost);
-		}
-	}
-#endif
-#endif
 
 	/* Register callback for dumping debug info */
 	eError = RGXDebugInit(psDevInfo);
-	PVR_LOG_GOTO_IF_ERROR(eError, "RGXDebugInit", ErrorDeInitHWPerfHost);
+	PVR_LOG_GOTO_IF_ERROR(eError, "RGXDebugInit", e17);
 
+#if defined(RGX_FEATURE_MIPS_BIT_MASK)
 	/* Register callback for fw mmu init */
 	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, MIPS))
 	{
 		psDeviceNode->pfnFwMMUInit = RGXMipsMMUInit_Register;
 	}
-
-	/* The device shared-virtual-memory heap address-space size is stored here for faster
-	   look-up without having to walk the device heap configuration structures during
-	   client device connection  (i.e. this size is relative to a zero-based offset) */
-#if defined(FIX_HW_BRN_65273_BIT_MASK)
-	if (RGX_IS_BRN_SUPPORTED(psDevInfo, 65273))
-	{
-		psDeviceNode->ui64GeneralSVMHeapTopVA = 0;
-	}else
 #endif
-	{
-		psDeviceNode->ui64GeneralSVMHeapTopVA = RGX_GENERAL_SVM_HEAP_BASE + RGX_GENERAL_SVM_HEAP_SIZE;
-	}
 
 	if (NULL != psDeviceNode->psDevConfig->pfnSysDevFeatureDepInit)
 	{
@@ -5129,11 +5354,9 @@ PVRSRV_ERROR RGXRegisterDevice(PVRSRV_DEVICE_NODE *psDeviceNode)
 				psDevInfo->sDevFeatureCfg.ui64Features);
 	}
 
-	psDeviceNode->bHasSystemDMA = psDeviceNode->psDevConfig->bHasDma;
-
 	/* Initialise the device dependent bridges */
-	eError = DeviceDepBridgeInit(psDevInfo);
-	PVR_LOG_IF_ERROR(eError, "DeviceDepBridgeInit");
+	eError = RGXRegisterBridges(psDevInfo);
+	PVR_LOG_IF_ERROR(eError, "RGXRegisterBridges");
 
 #if defined(SUPPORT_POWER_SAMPLING_VIA_DEBUGFS)
 	eError = OSLockCreate(&psDevInfo->hCounterDumpingLock);
@@ -5151,22 +5374,41 @@ PVRSRV_ERROR RGXRegisterDevice(PVRSRV_DEVICE_NODE *psDeviceNode)
 
 #if defined(SUPPORT_POWER_SAMPLING_VIA_DEBUGFS)
 ErrorDeInitDeviceDepBridge:
-	DeviceDepBridgeDeInit(psDevInfo);
+	RGXUnregisterBridges(psDevInfo);
 #endif
 
-ErrorDeInitHWPerfHost:
+e17:
 	RGXHWPerfHostDeInit(psDevInfo);
-
 ErrorDeInitHWPerfFw:
 	RGXHWPerfDeinit(psDevInfo);
-
-e14:
+e16:
 #if !defined(NO_HARDWARE)
-	OSUnMapPhysToLin((void __force *) psDevInfo->pvRegsBaseKM,
-			psDevInfo->ui32RegSize);
-
-e13:
+#if defined(RGX_FEATURE_HOST_SECURITY_VERSION_MAX_VALUE_IDX)
+	if (psDevInfo->pvSecureRegsBaseKM != NULL)
+	{
+		/* Adjust pvSecureRegsBaseKM if device has SECURITY_VERSION > 1 */
+		if (RGX_IS_FEATURE_VALUE_SUPPORTED(psDevInfo, HOST_SECURITY_VERSION) &&
+		    (RGX_GET_FEATURE_VALUE(psDevInfo, HOST_SECURITY_VERSION) > 1))
+		{
+			/* Undo the VA offset adjustment to unmap correct VAddr */
+			psDevInfo->pvSecureRegsBaseKM = (void __iomem *)((uintptr_t)psDevInfo->pvSecureRegsBaseKM + RGX_HOST_SECURE_REGBANK_OFFSET);
+			OSUnMapPhysToLin((void __force *) psDevInfo->pvSecureRegsBaseKM,
+			                 RGX_HOST_SECURE_REGBANK_SIZE);
+		}
+	}
+#endif
 #endif /* !NO_HARDWARE */
+e15:
+#if !defined(NO_HARDWARE)
+	if (psDevInfo->pvRegsBaseKM != NULL)
+	{
+		OSUnMapPhysToLin((void __force *) psDevInfo->pvRegsBaseKM,
+		                 psDevInfo->ui32RegSize);
+	}
+e14:
+#endif /* !NO_HARDWARE */
+	OSLockDestroy(psDevInfo->hGpuUtilStatsLock);
+e13:
 	OSLockDestroy(psDevInfo->hCCBRecoveryLock);
 e12:
 	OSLockDestroy(psDevInfo->hCCBStallCheckLock);
@@ -5175,7 +5417,7 @@ e11:
 e10:
 	OSLockDestroy(psDevInfo->hBPLock);
 e9:
-	OSLockDestroy(psDevInfo->sRegCongfig.hLock);
+	OSLockDestroy(psDevInfo->sRegConfig.hLock);
 e8:
 	OSWRLockDestroy(psDevInfo->hCommonCtxtListLock);
 e7:
@@ -5242,9 +5484,9 @@ IMG_PCHAR RGXDevBVNCString(PVRSRV_RGXDEV_INFO *psDevInfo)
                                         version string
 @Output	        ppszVersionString	Contains the version string upon return
 @Return         PVRSRV_ERROR
- */ /**************************************************************************/
+*/ /**************************************************************************/
 static PVRSRV_ERROR RGXDevVersionString(PVRSRV_DEVICE_NODE *psDeviceNode,
-		IMG_CHAR **ppszVersionString)
+                                        IMG_CHAR **ppszVersionString)
 {
 #if defined(NO_HARDWARE) || defined(EMULATOR)
 	const IMG_CHAR szFormatString[] = "GPU variant BVNC: %s (SW)";
@@ -5289,9 +5531,9 @@ static PVRSRV_ERROR RGXDevVersionString(PVRSRV_DEVICE_NODE *psDeviceNode,
 @Input          psDeviceNode		Device node
 @Output         pui32RGXClockSpeed  Variable for storing the clock speed
 @Return         PVRSRV_ERROR
- */ /***************************************************************************/
+*/ /***************************************************************************/
 static PVRSRV_ERROR RGXDevClockSpeed(PVRSRV_DEVICE_NODE *psDeviceNode,
-		IMG_PUINT32  pui32RGXClockSpeed)
+                                     IMG_PUINT32  pui32RGXClockSpeed)
 {
 	RGX_DATA *psRGXData = (RGX_DATA*) psDeviceNode->psDevConfig->hDevData;
 

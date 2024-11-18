@@ -71,9 +71,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 #include "img_types.h"
 #include "pvrsrv_error.h"
-#include "pvrsrv.h"
+#include "htbuffer_types.h"
 
-#define HTBLOGK(SF, args...) do { if (HTB_GROUP_ENABLED(SF)) HTBLogSimple(SF, ## args); } while (0)
+#define HTBLOGK(SF, args...) do { if (HTB_GROUP_ENABLED(SF)) { (void)HTBLogSimple(SF, ## args); } } while (0)
 
 /* macros to cast 64 or 32-bit pointers into 32-bit integer components for Host Trace */
 #define HTBLOG_PTR_BITS_HIGH(p) ((IMG_UINT32)((((IMG_UINT64)((uintptr_t)p))>>32)&0xffffffff))
@@ -94,7 +94,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
                                 number
 */ /**************************************************************************/
 PVRSRV_ERROR
-HTBInit(void);
+HTBInit_Impl(void);
 
 /************************************************************************/ /*!
  @Function      HTBDeInit
@@ -104,7 +104,7 @@ HTBInit(void);
                                 number
 */ /**************************************************************************/
 PVRSRV_ERROR
-HTBDeInit(void);
+HTBDeInit_Impl(void);
 
 /*************************************************************************/ /*!
  @Function      HTBControlKM
@@ -126,7 +126,7 @@ HTBDeInit(void);
                                 number
 */ /**************************************************************************/
 PVRSRV_ERROR
-HTBControlKM(const IMG_UINT32 ui32NumFlagGroups,
+HTBControlKM_Impl(const IMG_UINT32 ui32NumFlagGroups,
 			 const IMG_UINT32 *aui32GroupEnable,
 			 const IMG_UINT32 ui32LogLevel,
 			 const IMG_UINT32 ui32EnablePID,
@@ -142,7 +142,7 @@ HTBControlKM(const IMG_UINT32 ui32NumFlagGroups,
 
 */ /**************************************************************************/
 void
-HTBSyncPartitionMarker(const IMG_UINT32 ui32Marker);
+HTBSyncPartitionMarker_Impl(const IMG_UINT32 ui32Marker);
 
 /*************************************************************************/ /*!
  @Function      HTBSyncPartitionMarkerRpt
@@ -156,7 +156,7 @@ HTBSyncPartitionMarker(const IMG_UINT32 ui32Marker);
 
 */ /**************************************************************************/
 void
-HTBSyncPartitionMarkerRepeat(const IMG_UINT32 ui32Marker,
+HTBSyncPartitionMarkerRepeat_Impl(const IMG_UINT32 ui32Marker,
 							 const IMG_UINT64 ui64SyncOSTS,
 							 const IMG_UINT64 ui64SyncCRTS,
 							 const IMG_UINT32 ui32ClkSpeed);
@@ -177,7 +177,7 @@ HTBSyncPartitionMarkerRepeat(const IMG_UINT32 ui32Marker,
 
 */ /**************************************************************************/
 void
-HTBSyncScale(const IMG_BOOL bLogValues, const IMG_UINT64 ui64OSTS,
+HTBSyncScale_Impl(const IMG_BOOL bLogValues, const IMG_UINT64 ui64OSTS,
 			 const IMG_UINT64 ui64CRTS, const IMG_UINT32 ui32CalcClkSpd);
 
 /*************************************************************************/ /*!
@@ -192,7 +192,7 @@ HTBSyncScale(const IMG_BOOL bLogValues, const IMG_UINT64 ui64OSTS,
 
 */ /**************************************************************************/
 IMG_INTERNAL PVRSRV_ERROR
-HTBLogSimple(IMG_UINT32 SF, ...);
+HTBLogSimple_Impl(IMG_UINT32 SF, ...);
 
 /*  DEBUG log group enable */
 #if !defined(HTB_DEBUG_LOG_GROUP)
@@ -200,6 +200,7 @@ HTBLogSimple(IMG_UINT32 SF, ...);
 #define HTB_LOG_TYPE_DBG    __BUILDERROR__
 #endif
 
+#if defined(PVRSRV_ENABLE_HTB)
 /*************************************************************************/ /*!
  @Function      HTBIsConfigured
  @Description   Determine if HTB stream has been configured
@@ -211,7 +212,29 @@ HTBLogSimple(IMG_UINT32 SF, ...);
 
 */ /**************************************************************************/
 IMG_BOOL
-HTBIsConfigured(void);
+HTBIsConfigured_Impl(void);
+
+#define HTBIsConfigured HTBIsConfigured_Impl
+#define HTBLogSimple HTBLogSimple_Impl
+#define HTBSyncScale(bLogValues, ui64OSTS, ui64CRTS, ui32CalcClkSpd) \
+  HTBSyncScale_Impl((bLogValues), (ui64OSTS), (ui64CRTS), (ui32CalcClkSpd))
+#define HTBSyncPartitionMarkerRepeat(ui32Marker, ui64SyncOSTS, ui64SyncCRTS, ui32ClkSpeed) \
+  HTBSyncPartitionMarkerRepeat_Impl((ui32Marker), (ui64SyncOSTS), (ui64SyncCRTS), (ui32ClkSpeed))
+#define HTBSyncPartitionMarker(a) HTBSyncPartitionMarker_Impl((a))
+#define HTBControlKM(ui32NumFlagGroups, aui32GroupEnable, ui32LogLevel, ui32EnablePID, eLogMode, eOpMode) \
+  HTBControlKM_Impl((ui32NumFlagGroups), (aui32GroupEnable), (ui32LogLevel), (ui32EnablePID), (eLogMode), (eOpMode))
+#define HTBInit() HTBInit_Impl()
+#define HTBDeInit() HTBDeInit_Impl()
+#else	/* !PVRSRV_ENABLE_HTB) */
+#define HTBIsConfigured()  IMG_FALSE
+#define HTBLogSimple(SF, args...)  PVRSRV_OK
+#define HTBSyncScale(a, b, c, d)
+#define HTBSyncPartitionMarkerRepeat(a, b, c, d)
+#define HTBSyncPartitionMarker(a)
+#define HTBControlKM(a, b, c, d, e, f) PVRSRV_OK
+#define HTBDeInit() PVRSRV_OK
+#define HTBInit() PVRSRV_OK
+#endif	/* PVRSRV_ENABLE_HTB */
 #endif /* HTBSERVER_H */
 
 /* EOF */

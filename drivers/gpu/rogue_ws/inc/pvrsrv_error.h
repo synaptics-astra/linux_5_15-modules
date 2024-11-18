@@ -51,15 +51,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 typedef enum PVRSRV_ERROR_TAG
 {
 	PVRSRV_OK,
+
 #define PVRE(x) x,
 #include "pvrsrv_errors.h"
 #undef PVRE
+
 	PVRSRV_ERROR_FORCE_I32 = 0x7fffffff
 
 } PVRSRV_ERROR;
 
 #define IS_ERR_PROBE_DEFER(x) (PTR_ERR(x) == -EPROBE_DEFER)
-
 /*!
  * @Function PVRSRVIsRetryError
  * @Description Checks if error code is one of the errors that require retry

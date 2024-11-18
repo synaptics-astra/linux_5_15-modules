@@ -105,7 +105,7 @@ void DeinitCACHEBridge(void);
 PVRSRV_ERROR InitSMMBridge(void);
 void DeinitSMMBridge(void);
 #endif
-#if !defined(EXCLUDE_HTBUFFER_BRIDGE)
+#if defined(PVRSRV_ENABLE_HTB)
 PVRSRV_ERROR InitHTBUFFERBridge(void);
 void DeinitHTBUFFERBridge(void);
 #endif
@@ -120,10 +120,6 @@ void DeinitDEVICEMEMHISTORYBridge(void);
 #if defined(SUPPORT_VALIDATION_BRIDGE)
 PVRSRV_ERROR InitVALIDATIONBridge(void);
 void DeinitVALIDATIONBridge(void);
-#endif
-#if defined(PVR_TESTING_UTILS)
-PVRSRV_ERROR InitTUTILSBridge(void);
-void DeinitTUTILSBridge(void);
 #endif
 PVRSRV_ERROR InitSYNCTRACKINGBridge(void);
 void DeinitSYNCTRACKINGBridge(void);
@@ -189,7 +185,7 @@ ServerBridgeInit(void)
 	PVR_LOG_IF_ERROR(eError, "InitSMMBridge");
 #endif
 
-#if !defined(EXCLUDE_HTBUFFER_BRIDGE)
+#if defined(PVRSRV_ENABLE_HTB)
 	eError = InitHTBUFFERBridge();
 	PVR_LOG_IF_ERROR(eError, "InitHTBUFFERBridge");
 #endif
@@ -207,10 +203,6 @@ ServerBridgeInit(void)
 	PVR_LOG_IF_ERROR(eError, "InitVALIDATIONBridge");
 #endif
 
-#if defined(PVR_TESTING_UTILS)
-	eError = InitTUTILSBridge();
-	PVR_LOG_IF_ERROR(eError, "InitTUTILSBridge");
-#endif
 
 	eError = InitDEVICEMEMHISTORYBridge();
 	PVR_LOG_IF_ERROR(eError, "InitDEVICEMEMHISTORYBridge");
@@ -321,9 +313,6 @@ void ServerBridgeDeInit(void)
 	DeinitPDUMPBridge();
 #endif
 
-#if defined(PVR_TESTING_UTILS)
-	DeinitTUTILSBridge();
-#endif
 
 #if defined(SUPPORT_DISPLAY_CLASS)
 	DeinitDCBridge();
@@ -335,7 +324,7 @@ void ServerBridgeDeInit(void)
 	DeinitSMMBridge();
 #endif
 
-#if !defined(EXCLUDE_HTBUFFER_BRIDGE)
+#if defined(PVRSRV_ENABLE_HTB)
 	DeinitHTBUFFERBridge();
 #endif
 

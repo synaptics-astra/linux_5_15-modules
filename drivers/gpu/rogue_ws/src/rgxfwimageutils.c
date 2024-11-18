@@ -48,9 +48,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  * Any new code should be built on top of the existing abstraction layer,
  * which should be extended when necessary. */
 #include "rgxfwimageutils.h"
-#include "pvrsrv.h"
 #include "pvrversion.h"
 
+#if defined(CONFIG_ARM64) && defined(__linux__) && defined(SUPPORT_CPUCACHED_FWMEMCTX)
+#include "rgxfwutils.h"
+#endif
 
 /************************************************************************
 * FW layout information
@@ -252,11 +254,13 @@ static void RGXFWConfigureSegMMU(const void       *hPrivate,
 	/* Configure Segment MMU */
 	RGXCommentLog(hPrivate, "********** FW configure Segment MMU **********");
 
+#if defined(RGX_FEATURE_SLC_VIVT_BIT_MASK)
 	if (RGX_DEVICE_HAS_FEATURE(hPrivate, SLC_VIVT))
 	{
 		ui64SegOutAddrTop = RGXFW_SEGMMU_OUTADDR_TOP_VIVT_SLC_CACHED(MMU_CONTEXT_MAPPING_FWPRIV);
 	}
 	else
+#endif
 	{
 		ui64SegOutAddrTop = RGXFW_SEGMMU_OUTADDR_TOP_SLC(MMU_CONTEXT_MAPPING_FWPRIV, RGXFW_SEGMMU_META_BIFDM_ID);
 	}
@@ -508,6 +512,9 @@ PVRSRV_ERROR ProcessLDRCommandStream(const void *hPrivate,
 					           pvWriteAddr,
 					           psL2Block->aui32BlockData,
 					           ui32DataSize);
+#if defined(CONFIG_ARM64) && defined(__linux__) && defined(SUPPORT_CPUCACHED_FWMEMCTX)
+					RGXFwSharedMemCacheOpExec(pvWriteAddr, ui32DataSize, PVRSRV_CACHE_OP_FLUSH);
+#endif
 				}
 
 				break;
@@ -558,6 +565,9 @@ PVRSRV_ERROR ProcessLDRCommandStream(const void *hPrivate,
 				if (pvWriteAddr)
 				{
 					RGXMemSet(hPrivate, pvWriteAddr, 0, ui32ByteCount);
+#if defined(CONFIG_ARM64) && defined(__linux__) && defined(SUPPORT_CPUCACHED_FWMEMCTX)
+					RGXFwSharedMemCacheOpExec(pvWriteAddr, ui32ByteCount, PVRSRV_CACHE_OP_FLUSH);
+#endif
 				}
 
 				break;
@@ -715,6 +725,10 @@ PVRSRV_ERROR ProcessELFCommandStream(const void *hPrivate,
 			          (IMG_PBYTE)pvWriteAddr + psProgramHeader->ui32Pfilesz,
 			          0,
 			          psProgramHeader->ui32Pmemsz - psProgramHeader->ui32Pfilesz);
+
+#if defined(CONFIG_ARM64) && defined(__linux__) && defined(SUPPORT_CPUCACHED_FWMEMCTX)
+			RGXFwSharedMemCacheOpExec(pvWriteAddr, psProgramHeader->ui32Pmemsz, PVRSRV_CACHE_OP_FLUSH);
+#endif
 		}
 	}
 
@@ -791,7 +805,7 @@ PVRSRV_ERROR RGXValidateFWHeaderVersion1(const void *hPrivate,
 		/* Not an error because RGX_FW_INFO_HEADER is now versioned. It can grow
 		 * incrementally and it must be backwards compatible.
 		 */
-		RGXCommentLog(hPrivate, "%s: <==> FW info version mismatch (expected: %u, found: %u)",
+		RGXCommentLog(hPrivate, "%s: FW info version mismatch (expected: %u, found: %u)",
 		              __func__,
 		              (IMG_UINT32) FW_INFO_VERSION,
 		              psInfoHeader->ui32InfoVersion);
@@ -817,7 +831,7 @@ PVRSRV_ERROR RGXValidateFWHeaderVersion2(const void *hPrivate,
 	if (psInfoHeader->ui16PVRVersionMajor != PVRVERSION_MAJ ||
 	    psInfoHeader->ui16PVRVersionMinor != PVRVERSION_MIN)
 	{
-		RGXErrorLog(hPrivate, "%s: -->  KM and FW version mismatch (expected: %u.%u, found: %u.%u)",
+		RGXErrorLog(hPrivate, "%s: KM and FW version mismatch (expected: %u.%u, found: %u.%u)",
 		            __func__,
 		            PVRVERSION_MAJ,
 		            PVRVERSION_MIN,
@@ -1057,12 +1071,14 @@ PVRSRV_ERROR RGXProcessFWImage(const void *hPrivate,
 				*pui32BootConf++ = 0;
 			}
 
+#if defined(RGX_FEATURE_META_DMA_BIT_MASK)
 			if (RGX_DEVICE_HAS_FEATURE(hPrivate, META_DMA))
 			{
 				*pui32BootConf++ = (IMG_UINT32) (puFWParams->sMeta.sFWCorememCodeDevVAddr.uiAddr >> 32);
 				*pui32BootConf++ = (IMG_UINT32) puFWParams->sMeta.sFWCorememCodeDevVAddr.uiAddr;
 			}
 			else
+#endif
 			{
 				*pui32BootConf++ = 0;
 				*pui32BootConf++ = 0;

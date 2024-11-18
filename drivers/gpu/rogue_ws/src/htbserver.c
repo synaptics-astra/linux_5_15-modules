@@ -57,7 +57,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "pvr_notifier.h"
 #include "pvrsrv.h"
 #include "pvrsrv_apphint.h"
-#include "oskm_apphint.h"
+#include "os_apphint.h"
 
 /* size of circular buffer controlling the maximum number of concurrent PIDs logged */
 #define HTB_MAX_NUM_PID 8
@@ -260,7 +260,7 @@ static void _OnTLReaderOpenCallback(void *);
                                 number
 */ /**************************************************************************/
 PVRSRV_ERROR
-HTBInit(void)
+HTBInit_Impl(void)
 {
 	void			*pvAppHintState = NULL;
 	IMG_UINT32		ui32AppHintDefault;
@@ -298,11 +298,11 @@ HTBInit(void)
 	/*
 	 * Now get whatever values have been configured for our AppHints
 	 */
-	OSCreateKMAppHintState(&pvAppHintState);
+	OSCreateAppHintState(&pvAppHintState);
 	ui32AppHintDefault = HTB_TL_BUFFER_SIZE_MIN / 1024;
-	OSGetKMAppHintUINT32(APPHINT_NO_DEVICE, pvAppHintState, HTBufferSizeInKB,
+	OSGetAppHintUINT32(APPHINT_NO_DEVICE, pvAppHintState, HTBufferSizeInKB,
 						 &ui32AppHintDefault, &g_ui32HTBufferSize);
-	OSFreeKMAppHintState(pvAppHintState);
+	OSFreeAppHintState(pvAppHintState);
 
 	ui32BufBytes = g_ui32HTBufferSize * 1024;
 
@@ -349,7 +349,7 @@ HTBInit(void)
                                 number
 */ /**************************************************************************/
 PVRSRV_ERROR
-HTBDeInit( void )
+HTBDeInit_Impl( void )
 {
 	if (!g_sCtrl.bInitDone)
 		return PVRSRV_OK;
@@ -428,11 +428,11 @@ PVRSRV_ERROR _HTBReadOpMode(const PVRSRV_DEVICE_NODE *psDeviceNode,
 	return PVRSRV_OK;
 }
 
+#if defined(PVRSRV_ENABLE_HTB)
 static IMG_BOOL
 _ValidPID( IMG_UINT32 PID )
 {
 	IMG_UINT32 i;
-
 	for (i = 0; i < g_sCtrl.ui32PIDCount; i++)
 	{
 		if ( g_sCtrl.aui32EnablePID[i] == PID )
@@ -442,6 +442,7 @@ _ValidPID( IMG_UINT32 PID )
 	}
 	return IMG_FALSE;
 }
+#endif	/* PVRSRV_ENABLE_HTB */
 
 /*************************************************************************/ /*!
  @Function      HTBLogKM
@@ -470,9 +471,11 @@ HTBLogKM(IMG_UINT32 PID,
 		va_list args
 )
 {
+#if defined(PVRSRV_ENABLE_HTB)
+
 	OS_SPINLOCK_FLAGS uiSpinLockFlags;
 	IMG_UINT32 ui32ReturnFlags = 0;
-	IMG_UINT32 i = 0;
+	IMG_UINT32 ui32CurrentArg = 0;
 
 	/* Local snapshot variables of global counters */
 	IMG_UINT64 ui64OSTSSnap;
@@ -494,8 +497,15 @@ HTBLogKM(IMG_UINT32 PID,
 	IMG_UINT32 ui32RetryCount = HTB_LOG_RETRY_COUNT;
 	IMG_UINT32 * pui32Message = aui32MessageBuffer;
 	IMG_UINT32 ui32NumArgs = HTB_SF_PARAMNUM(SF);
+	IMG_UINT32 ui32StrArg = HTB_SF_STRNUM(SF);
+	IMG_UINT32 ui32CurrentStringArg;
 
 	IMG_UINT32 ui32MessageSize = 4 * (HTB_LOG_HEADER_SIZE+ui32NumArgs);
+
+	if (ui32StrArg > 0)
+	{
+		ui32MessageSize += HTB_LOG_STR_ARG_SIZE - sizeof(IMG_UINT32);
+	}
 
 	PVR_ASSERT(ui32NumArgs <= HTB_LOG_MAX_PARAMS);
 	ui32NumArgs = (ui32NumArgs>HTB_LOG_MAX_PARAMS) ?
@@ -507,9 +517,63 @@ HTBLogKM(IMG_UINT32 PID,
 	/* Needs to be set up here because it's accessed from both `if` blocks below
 	 * and it needs to be pre-populated for both of them (pui32Message case and
 	 * HTB_SF_CTRL_FWSYNC_MARK_SCALE case). */
-	for (i = 0; i < ui32NumArgs; i++)
+
+	while (ui32CurrentArg < ui32NumArgs)
 	{
-		aui32Args[i] = va_arg(args, IMG_UINT32);
+		if (ui32StrArg != 0 && ui32CurrentArg == ui32StrArg - 1)
+		{
+			IMG_CHAR* strArg;
+			strArg = va_arg(args, IMG_CHAR*);
+
+			/* if a string is present, it will need more than one UINT32 words. */
+			ui32NumArgs += HTB_LOG_STR_ARG_NUM_WORDS - 1;
+
+			/* Ignore if filename is not supported. */
+			if (strcmp(strArg, "n/a") == 0)
+			{
+				PVR_DPF((PVR_DBG_MESSAGE, "N/A\n"));
+				return PVRSRV_OK;
+			}
+
+			/* looping through the created string to get the substrings to encode. */
+			for (ui32CurrentStringArg = 0; ui32CurrentStringArg < HTB_LOG_STR_ARG_NUM_WORDS; ui32CurrentStringArg++)
+			{
+				IMG_UINT32 encodedString = 0;
+
+				if (*strArg == '\0')
+				{
+					aui32Args[ui32CurrentArg] = encodedString;
+					ui32CurrentArg++;
+				}
+				else
+				{
+					IMG_UINT32 currentSubstring;
+
+					for (currentSubstring = 0; currentSubstring < sizeof(IMG_UINT32); currentSubstring++)
+					{
+						IMG_UINT32 bitPos = currentSubstring * 8;
+
+						if (*strArg == '\0')
+						{
+							break;
+						}
+						else
+						{
+							encodedString |= (IMG_UINT32) *strArg << bitPos;
+							strArg++;
+						}
+					}
+
+					aui32Args[ui32CurrentArg] = encodedString;
+					ui32CurrentArg++;
+				}
+			}
+		}
+		else
+		{
+			aui32Args[ui32CurrentArg] = va_arg(args, IMG_UINT32);
+			ui32CurrentArg++;
+		}
 	}
 
 	if ( g_hTLStream
@@ -523,12 +587,13 @@ HTBLogKM(IMG_UINT32 PID,
 		*pui32Message++ = TID;
 		*pui32Message++ = ((IMG_UINT32)((ui64TimeStamp>>32)&0xffffffff));
 		*pui32Message++ = ((IMG_UINT32)(ui64TimeStamp&0xffffffff));
-		for (i = 0; i < ui32NumArgs; i++)
+		for (ui32CurrentArg = 0; ui32CurrentArg < ui32NumArgs; ui32CurrentArg++)
 		{
-			pui32Message[i] = aui32Args[i];
+			pui32Message[ui32CurrentArg] = aui32Args[ui32CurrentArg];
 		}
 
 		eError = TLStreamWriteRetFlags( g_hTLStream, (IMG_UINT8*)aui32MessageBuffer, ui32MessageSize, &ui32ReturnFlags );
+
 		while ( PVRSRV_ERROR_NOT_READY == eError && ui32RetryCount-- )
 		{
 			OSReleaseThreadQuanta();
@@ -592,6 +657,16 @@ HTBLogKM(IMG_UINT32 PID,
 
 ReturnError:
 	return eError;
+
+#else
+	/* HTB support is disabled. Just return PVRSRV_OK and do nothing. */
+	PVR_UNREFERENCED_PARAMETER(PID);
+	PVR_UNREFERENCED_PARAMETER(TID);
+	PVR_UNREFERENCED_PARAMETER(ui64TimeStamp);
+	PVR_UNREFERENCED_PARAMETER(SF);
+	PVR_UNREFERENCED_PARAMETER(args);
+	return PVRSRV_OK;
+#endif
 }
 
 /*************************************************************************/ /*!
@@ -661,7 +736,7 @@ _OnTLReaderOpenCallback( void *pvArg )
                                 number
 */ /**************************************************************************/
 PVRSRV_ERROR
-HTBControlKM(
+HTBControlKM_Impl(
 	const IMG_UINT32 ui32NumFlagGroups,
 	const IMG_UINT32 * aui32GroupEnable,
 	const IMG_UINT32 ui32LogLevel,
@@ -683,7 +758,7 @@ HTBControlKM(
 				HTB_STREAM_NAME,
 				g_sCtrl.ui32BufferSize,
 				_LookupFlags(HTB_OPMODE_DROPOLDEST) | g_ui32TLBaseFlags,
-				_OnTLReaderOpenCallback, NULL, NULL, NULL);
+				_OnTLReaderOpenCallback, NULL, NULL, NULL, NULL, NULL);
 		PVR_LOG_RETURN_IF_ERROR(eError, "TLStreamCreate");
 		g_bConfigured = IMG_TRUE;
 	}
@@ -778,7 +853,7 @@ HTBControlKM(
 
 */ /**************************************************************************/
 void
-HTBSyncPartitionMarker(
+HTBSyncPartitionMarker_Impl(
 	const IMG_UINT32 ui32Marker
 )
 {
@@ -814,7 +889,7 @@ HTBSyncPartitionMarker(
 
 */ /**************************************************************************/
 void
-HTBSyncPartitionMarkerRepeat(
+HTBSyncPartitionMarkerRepeat_Impl(
 	const IMG_UINT32 ui32Marker,
 	const IMG_UINT64 ui64SyncOSTS,
 	const IMG_UINT64 ui64SyncCRTS,
@@ -856,7 +931,7 @@ HTBSyncPartitionMarkerRepeat(
 
 */ /**************************************************************************/
 void
-HTBSyncScale(
+HTBSyncScale_Impl(
 	const IMG_BOOL bLogValues,
 	const IMG_UINT64 ui64OSTS,
 	const IMG_UINT64 ui64CRTS,
@@ -892,7 +967,7 @@ HTBSyncScale(
  @Return        PVRSRV_OK       Success.
 */ /**************************************************************************/
 IMG_INTERNAL PVRSRV_ERROR
-HTBLogSimple(IMG_UINT32 SF, ...)
+HTBLogSimple_Impl(IMG_UINT32 SF, ...)
 {
 	PVRSRV_ERROR eError;
 	IMG_UINT64 ui64TimeStamp;

@@ -56,7 +56,6 @@ extern "C" {
 #include "pvrsrv_error.h"
 #include "htbuffer_sf.h"
 #include "htbuffer_types.h"
-#include "htbuffer_init.h"
 
 /*************************************************************************/ /*!
  @Function      HTBControl

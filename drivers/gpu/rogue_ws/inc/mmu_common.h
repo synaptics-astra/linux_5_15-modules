@@ -142,6 +142,8 @@ typedef struct _MMU_PxE_CONFIG_
 	IMG_UINT64	uiPendingEnMask; /*! Entry pending bit mask */
 	IMG_UINT64	uiValidEnMask;   /*! Entry valid bit mask */
 	IMG_UINT8	uiValidEnShift;  /*! Entry valid bit shift */
+	IMG_UINT64	uiParityBitMask;   /*! Entry parity bit mask */
+	IMG_UINT8	uiParityBitShift;  /*! Entry parity bit shift */
 } MMU_PxE_CONFIG;
 
 /*!
@@ -201,12 +203,12 @@ typedef struct _MMU_DEVICEATTRIBS_
 	/*! Address split for the base object */
 	const struct _MMU_DEVVADDR_CONFIG_ *psTopLevelDevVAddrConfig;
 
-	/* Optional, test feature used to generate the pre-mapped page tables in a stand alone MMU driver.*/
-	PVRSRV_ERROR (*pfnTestPremapConfigureMMU)(struct _PVRSRV_DEVICE_NODE_ *psDevNode,
-			MMU_CONTEXT *psMMUContext,
-			IMG_DEV_VIRTADDR sDevVAddrStart,
-			IMG_DEV_VIRTADDR sDevVAddrEnd,
-			IMG_UINT32 ui32Log2PageSize);
+	/*! Supported page sizes validation mask */
+	IMG_UINT32 ui32ValidPageSizeMask;
+
+#if defined(PVRSRV_MMU_PARITY_ON_PTALLOC_AND_PTEUNMAP)
+	IMG_UINT64* pui64PrecomputedAllocParity[2];
+#endif
 
 	/*! Callback for creating protection bits for the page catalogue entry with 8 byte entry */
 	IMG_UINT64 (*pfnDerivePCEProt8)(IMG_UINT32 uiProtFlags, IMG_UINT32 uiLog2DataPageSize);
@@ -349,8 +351,6 @@ MMU_ContextDestroy(MMU_CONTEXT *psMMUContext);
 
 @Input          uSize                   The size of the allocation
 
-@Output         puActualSize            Actual size of allocation
-
 @Input          uiProtFlags             Generic MMU protection flags
 
 @Input          uDevVAddrAlignment      Alignment requirement of the virtual
@@ -365,7 +365,6 @@ MMU_ContextDestroy(MMU_CONTEXT *psMMUContext);
 PVRSRV_ERROR
 MMU_Alloc(MMU_CONTEXT *psMMUContext,
           IMG_DEVMEM_SIZE_T uSize,
-          IMG_DEVMEM_SIZE_T *puActualSize,
           IMG_UINT32 uiProtFlags,
           IMG_DEVMEM_SIZE_T uDevVAddrAlignment,
           IMG_DEV_VIRTADDR *psDevVAddr,
@@ -420,6 +419,13 @@ MMU_Free(MMU_CONTEXT *psMMUContext,
 @Input          uiLog2PageSize          Log2 page size of the pages to map
 
 @Return         PVRSRV_OK if the mapping was successful
+                PVRSRV_ERROR_RETRY if SUPPORT_LINUX_OSPAGE_MIGRATION is
+                enabled and migrate is in progress. Requests to MMU_MapPages
+                may return retry if the target PMR to map is
+                in migrate state. This is because in order for migrate
+                to complete higher locking primitives are required to give
+                way to the migrate path. Expect PVRSRV_ERROR_RETRY return
+                from this function if this give way is required.
 */
 /*****************************************************************************/
 PVRSRV_ERROR
@@ -453,10 +459,10 @@ MMU_MapPages(MMU_CONTEXT *psMMUContext,
 @Input          uiMemAllocFlags         Indicates if the unmapped regions need
                                         to be backed by dummy or zero page
 
-@Return         None
+@Return         PVRSRV_OK if the unmap operation was successful
 */
 /*****************************************************************************/
-void
+PVRSRV_ERROR
 MMU_UnmapPages(MMU_CONTEXT *psMMUContext,
                PVRSRV_MEMALLOCFLAGS_T uiMappingFlags,
                IMG_DEV_VIRTADDR sDevVAddr,
@@ -464,6 +470,29 @@ MMU_UnmapPages(MMU_CONTEXT *psMMUContext,
                IMG_UINT32 *pai32UnmapIndicies,
                IMG_UINT32 uiLog2PageSize,
                PVRSRV_MEMALLOCFLAGS_T uiMemAllocFlags);
+
+/*************************************************************************/ /*!
+@Function       MMUX_MapVRangeToBackingPage
+
+@Description    Map virtual range to a backing page in the MMU.
+                Used in DevmemX calls which don't tie a PMR to a virtual
+                range implicitly.
+
+@Input          psMMUContext            MMU context to operate on
+@Input          uiMappingFlags          Memalloc flags for the mapping
+@Input          sDevVAddrBase           Device virtual address of the 1st page
+@Input          ui32MapPageCount        Number of pages to map
+@Input          uiLog2PageSize          Log2 page size of the pages to map
+
+@Return         PVRSRV_OK if the mapping was successful
+*/
+/*****************************************************************************/
+PVRSRV_ERROR
+MMUX_MapVRangeToBackingPage(MMU_CONTEXT *psMMUContext,
+                            PVRSRV_MEMALLOCFLAGS_T uiMappingFlags,
+                            IMG_DEV_VIRTADDR sDevVAddrBase,
+                            IMG_UINT32 ui32MapPageCount,
+                            IMG_UINT32 uiLog2HeapPageSize);
 
 /*************************************************************************/ /*!
 @Function       MMU_MapPMRFast
@@ -483,13 +512,20 @@ MMU_UnmapPages(MMU_CONTEXT *psMMUContext,
 
 @Input          uiMappingFlags          Memalloc flags for the mapping
 
-@Return         PVRSRV_OK if the PMR was successfully mapped
+@Return         PVRSRV_OK if the PMR was successfully mapped.
+                PVRSRV_ERROR_RETRY if SUPPORT_LINUX_OSPAGE_MIGRATION is
+                enabled and migrate is in progress. Requests to MMU_MapPages
+                may return retry if the target PMR to map is
+                in migrate state. This is because in order for migrate
+                to complete higher locking primitives are required to give
+                way to the migrate path. Expect PVRSRV_ERROR_RETRY return
+                from this function if this give way is required.
 */
 /*****************************************************************************/
 PVRSRV_ERROR
 MMU_MapPMRFast(MMU_CONTEXT *psMMUContext,
                IMG_DEV_VIRTADDR sDevVAddr,
-               const PMR *psPMR,
+               PMR *psPMR,
                IMG_DEVMEM_SIZE_T uiSizeBytes,
                PVRSRV_MEMALLOCFLAGS_T uiMappingFlags,
                IMG_UINT32 uiLog2PageSize);
@@ -508,14 +544,45 @@ MMU_MapPMRFast(MMU_CONTEXT *psMMUContext,
 
 @Input          uiLog2PageSize          log2 size of the page
 
-@Return         None
+@Return         PVRSRV_OK if the PMR was successfully unmapped
 */
 /*****************************************************************************/
-void
+PVRSRV_ERROR
 MMU_UnmapPMRFast(MMU_CONTEXT *psMMUContext,
                  IMG_DEV_VIRTADDR sDevVAddrBase,
                  IMG_UINT32 ui32PageCount,
                  IMG_UINT32 uiLog2PageSize);
+
+#if defined(SUPPORT_LINUX_OSPAGE_MIGRATION)
+/*************************************************************************/ /*!
+@Function       MMU_RemapPage
+
+@Description    Remap a single page from a PMR in place.
+
+@Input          psMMUContext            MMU context to operate on
+
+@Input          uiMappingFlags          Memalloc flags for the mapping
+
+@Input          sDevVAddr               Device virtual address of the page
+
+@Input          uiLog2HeapPageSize      log2 size of the page
+
+@Input          psOriginPMR             PMR to remap
+
+@Input          ui32LogicalPgOffset     Page offset into the PMR of the page
+                                        to remap.
+
+@Return         PVRSRV_OK if the PMR was successfully re-mapped
+*/
+/*****************************************************************************/
+PVRSRV_ERROR
+MMU_RemapPage(MMU_CONTEXT *psMMUContext,
+              PVRSRV_MEMALLOCFLAGS_T uiMappingFlags,
+              IMG_DEV_VIRTADDR sDevVAddr,
+              IMG_UINT32 uiLog2HeapPageSize,
+              PMR *psOriginPMR,
+              IMG_UINT32 ui32LogicalPgOffset);
+#endif
 
 /*************************************************************************/ /*!
 @Function       MMU_AcquireBaseAddr
@@ -633,22 +700,6 @@ void MMU_AppendCacheFlags(MMU_CONTEXT *psMMUContext, IMG_UINT32 ui32NewCacheFlag
 */
 /*****************************************************************************/
 IMG_UINT32 MMU_GetAndResetCacheFlags(MMU_CONTEXT *psMMUContext);
-
-
-/*************************************************************************/ /*!
-@Function       MMU_HasSyncAdvanced
-
-@Description    Checks if given sync advanced to or beyond required value.
-
-@Input          psSync                  SyncPrim
-
-@Input          uiRequiredValue         Required value of the sync
-
-@Return         IMG_TRUE if the sync advanced to or beyond required value,
-                IMG_FALSE otherwise
-*/
-/*****************************************************************************/
-IMG_BOOL MMU_HasSyncAdvanced(PVRSRV_CLIENT_SYNC_PRIM *psSync, IMG_UINT32 uiRequiredValue);
 
 typedef struct _MMU_LEVEL_DATA_
 {
@@ -807,7 +858,7 @@ MMU_PDumpWritePageCatBase(MMU_CONTEXT *psMMUContext,
 /*************************************************************************/ /*!
 @Function       MMU_CacheInvalidateKick
 
-@Description    Kicks the Firmware to invalidate cashes
+@Description    Kicks the Firmware to invalidate caches
 
 @Input          psDeviceNode            Pointer to the device node
 @Output         puiRequiredSyncValue    Value the associated sync prim will be

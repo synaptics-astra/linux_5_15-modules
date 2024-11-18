@@ -53,11 +53,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "rgxdevice.h"
 #include "rgx_hwperf.h"
 #include "rgx_fwif_hwperf.h"
+#if defined(PVR_ARCH_VOLCANIC)
+#include "rgx_hwperf_table.h"
+#endif
+#include "cache_ops.h"
+#include "rgxfwmemctx.h"
 
 /* HWPerf host buffer size constraints in KBs */
 #define HWPERF_HOST_TL_STREAM_SIZE_DEFAULT PVRSRV_APPHINT_HWPERFHOSTBUFSIZEINKB
 #define HWPERF_HOST_TL_STREAM_SIZE_MIN     (32U)
 #define HWPERF_HOST_TL_STREAM_SIZE_MAX     (3072U)
+
+/* Operations on HWPerf filter. */
+typedef enum HWPERF_FILTER_OPERATION_TAG
+{
+	HWPERF_FILTER_OPERATION_SET,
+	HWPERF_FILTER_OPERATION_BIT_CLR,
+	HWPERF_FILTER_OPERATION_BIT_OR,
+} HWPERF_FILTER_OPERATION;
 
 /******************************************************************************
  * RGX HW Performance decode Bvnc Features for HWPerf
@@ -76,8 +89,13 @@ PVRSRV_ERROR PVRSRVRGXGetHWPerfBvncFeatureFlagsKM(CONNECTION_DATA    *psConnecti
 PVRSRV_ERROR RGXHWPerfDataStoreCB(PVRSRV_DEVICE_NODE* psDevInfo);
 
 PVRSRV_ERROR RGXHWPerfInit(PVRSRV_RGXDEV_INFO *psRgxDevInfo);
-PVRSRV_ERROR RGXHWPerfInitOnDemandResources(PVRSRV_RGXDEV_INFO* psRgxDevInfo);
 void RGXHWPerfDeinit(PVRSRV_RGXDEV_INFO *psRgxDevInfo);
+
+PVRSRV_ERROR RGXHWPerfInitOnDemandL1Buffer(PVRSRV_RGXDEV_INFO* psRgxDevInfo);
+PVRSRV_ERROR RGXHWPerfInitOnDemandL2Stream(PVRSRV_RGXDEV_INFO* psRgxDevInfo,
+                                           RGX_HWPERF_L2_STREAM_ID eL2StreamId);
+void RGXHWPerfDeinitL2Stream(PVRSRV_RGXDEV_INFO *psRgxDevInfo,
+                             RGX_HWPERF_L2_STREAM_ID eL2StreamId);
 void RGXHWPerfInitAppHintCallbacks(const PVRSRV_DEVICE_NODE *psDeviceNode);
 void RGXHWPerfClientInitAppHintCallbacks(void);
 
@@ -94,6 +112,7 @@ static INLINE PVRSRV_ERROR RGXAcquireHWPerfCtlCPUAddr(PVRSRV_DEVICE_NODE *psDevN
 
 	eError = DevmemAcquireCpuVirtAddr(psDevInfo->psRGXFWIfHWPerfCountersMemDesc,
 	                                  (void**)ppsHWPerfCtl);
+	RGXFwSharedMemCacheOpPtr(ppsHWPerfCtl, INVALIDATE);
 
 	return eError;
 }
@@ -131,6 +150,17 @@ PVRSRV_ERROR PVRSRVRGXCtrlHWPerfKM(
 	 RGX_HWPERF_STREAM_ID  eStreamId,
 	IMG_BOOL               bToggle,
 	IMG_UINT64             ui64Mask);
+
+PVRSRV_ERROR PVRSRVRGXCtrlHWPerfFW(
+	PVRSRV_DEVICE_NODE      *psDeviceNode,
+	RGX_HWPERF_L2_STREAM_ID  eL2StreamId,
+	IMG_UINT64               ui64Mask,
+	HWPERF_FILTER_OPERATION  eMaskOp);
+
+PVRSRV_ERROR PVRSRVRGXGetHWPerfTimeStampKM(
+		CONNECTION_DATA         *psConnection,
+		PVRSRV_DEVICE_NODE      *psDeviceNode,
+		IMG_UINT64              *pui64TimeStamp);
 
 PVRSRV_ERROR PVRSRVRGXControlHWPerfBlocksKM(
 	CONNECTION_DATA       * psConnection,
@@ -171,6 +201,7 @@ RGXHWPerfConvDeviceHealthReason(PVRSRV_DEVICE_HEALTH_REASON eDeviceHealthReason)
 		case PVRSRV_DEVICE_HEALTH_REASON_IDLING:                return RGX_HWPERF_HOST_DEVICE_HEALTH_REASON_IDLING;
 		case PVRSRV_DEVICE_HEALTH_REASON_RESTARTING:            return RGX_HWPERF_HOST_DEVICE_HEALTH_REASON_RESTARTING;
 		case PVRSRV_DEVICE_HEALTH_REASON_MISSING_INTERRUPTS:    return RGX_HWPERF_HOST_DEVICE_HEALTH_REASON_MISSING_INTERRUPTS;
+		case PVRSRV_DEVICE_HEALTH_REASON_PCI_ERROR:             return RGX_HWPERF_HOST_DEVICE_HEALTH_REASON_PCI_ERROR;
 		default:                                                return RGX_HWPERF_HOST_DEVICE_HEALTH_REASON_UNDEFINED;
 	}
 }
@@ -178,6 +209,10 @@ RGXHWPerfConvDeviceHealthReason(PVRSRV_DEVICE_HEALTH_REASON eDeviceHealthReason)
 PVRSRV_ERROR RGXHWPerfHostInit(PVRSRV_RGXDEV_INFO *psRgxDevInfo, IMG_UINT32 ui32BufSizeKB);
 PVRSRV_ERROR RGXHWPerfHostInitOnDemandResources(PVRSRV_RGXDEV_INFO* psRgxDevInfo);
 void RGXHWPerfHostDeInit(PVRSRV_RGXDEV_INFO	*psRgxDevInfo);
+
+IMG_UINT64 RGXHWPerfFwSetEventFilter(PVRSRV_RGXDEV_INFO *psRgxDevInfo,
+                                     RGX_HWPERF_L2_STREAM_ID eL2StreamId,
+                                     IMG_UINT64 uiFilter);
 
 void RGXHWPerfHostSetEventFilter(PVRSRV_RGXDEV_INFO *psRgxDevInfo,
                                  IMG_UINT32 ui32Filter);
@@ -251,6 +286,25 @@ void RGXHWPerfHostPostClientInfoProcName(PVRSRV_RGXDEV_INFO *psRgxDevInfo,
 									     const IMG_CHAR *psName);
 
 IMG_BOOL RGXHWPerfHostIsEventEnabled(PVRSRV_RGXDEV_INFO *psRgxDevInfo, RGX_HWPERF_HOST_EVENT_TYPE eEvent);
+
+#if defined(PVR_ARCH_VOLCANIC)
+IMG_INTERNAL /*static inline*/ IMG_UINT32
+RGXGetHWPerfBlockConfig(const RGXFW_HWPERF_CNTBLK_TYPE_MODEL **ppsModel);
+
+/*!
+*******************************************************************************
+ @Function    RGXHWPerfMaxDefinedBlks
+
+ @Description Return the number of valid block-IDs for the given device node
+
+ @Input       (PVRSRV_RGXDEV_INFO *)   pvDevice    device-node to query
+
+ @Returns     (IMG_UINT32)             Number of block-IDs (RGX_CNTBLK_ID)
+                                       valid for this device.
+******************************************************************************/
+IMG_INTERNAL IMG_UINT32
+RGXHWPerfMaxDefinedBlks(PVRSRV_RGXDEV_INFO *psDevInfo);
+#endif
 
 #define _RGX_HWPERF_HOST_FILTER(CTX, EV) \
 		(((PVRSRV_RGXDEV_INFO *)CTX->psDeviceNode->pvDevice)->ui32HWPerfHostFilter \

@@ -84,13 +84,13 @@ PvzClientMapDevPhysHeap(PVRSRV_DEVICE_CONFIG *psDevConfig)
 	eError = PhysHeapGetDevPAddr(psFwPhysHeap, &sDevPAddr);
 
 #if defined(PVR_PMR_TRANSLATE_UMA_ADDRESSES)
-{
-	IMG_DEV_PHYADDR sDevPAddrTranslated;
+	{
+		IMG_DEV_PHYADDR sDevPAddrTranslated;
 
-	/* If required, perform a software translation between CPU and Device physical addresses. */
-	PhysHeapCpuPAddrToDevPAddr(psFwPhysHeap, 1, &sDevPAddrTranslated, (IMG_CPU_PHYADDR *)&sDevPAddr);
-	sDevPAddr.uiAddr = sDevPAddrTranslated.uiAddr;
-}
+		/* If required, perform a software translation between CPU and Device physical addresses. */
+		PhysHeapCpuPAddrToDevPAddr(psFwPhysHeap, 1, &sDevPAddrTranslated, (IMG_CPU_PHYADDR *)&sDevPAddr);
+		sDevPAddr.uiAddr = sDevPAddrTranslated.uiAddr;
+	}
 #endif
 
 	PVR_LOG_RETURN_IF_ERROR(eError, "PhysHeapGetDevPAddr");

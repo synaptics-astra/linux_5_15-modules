@@ -639,15 +639,6 @@ PVRSRV_ERROR DevmemValidateParams(IMG_DEVMEM_SIZE_T uiSize,
 		return PVRSRV_ERROR_INVALID_PARAMS;
 	}
 
-	if ((*puiFlags & PVRSRV_MEMALLOCFLAG_DEFER_PHYS_ALLOC) &&
-			(*puiFlags & PVRSRV_MEMALLOCFLAG_PHYS_ALLOC_NOW))
-	{
-		PVR_DPF((PVR_DBG_ERROR,
-				"%s: Defer Alloc and Alloc Now are mutually exclusive.",
-				__func__));
-		return PVRSRV_ERROR_INVALID_PARAMS;
-	}
-
 	if (uiAlign & (uiAlign-1))
 	{
 		PVR_DPF((PVR_DBG_ERROR,
@@ -1022,31 +1013,32 @@ PVRSRV_ERROR DevmemImportStructDevMap(DEVMEM_HEAP *psHeap,
 		}
 		else
 		{
+			PVRSRV_MEMALLOCFLAGS_T uiFlags;
+			uiFlags = psImport->uiFlags & PVRSRV_MEMALLOCFLAGS_PERMAPPINGFLAGSMASK;
 			if (bMap)
 			{
-				PVRSRV_MEMALLOCFLAGS_T uiMapFlags;
-				uiMapFlags = psImport->uiFlags & PVRSRV_MEMALLOCFLAGS_PERMAPPINGFLAGSMASK;
-
 				eError = BridgeDevmemIntReserveRangeAndMapPMR(GetBridgeHandle(psHeap->psCtx->hDevConnection),
-						psHeap->hDevMemServerHeap,
-						sBase,
-						uiAllocatedSize,
-						psImport->hPMR,
-						uiMapFlags,
-						&psDeviceImport->hMapping);
+				                                              psHeap->hDevMemServerHeap,
+				                                              sBase,
+				                                              uiAllocatedSize,
+				                                              psImport->hPMR,
+				                                              uiFlags,
+				                                              &psDeviceImport->hReservation);
+
+				psDeviceImport->hMapping = LACK_OF_MAPPING_POISON;
 				PVR_GOTO_IF_ERROR(eError, failReserve);
 
-				psDeviceImport->hReservation = LACK_OF_RESERVATION_POISON;
 				psDeviceImport->bMapped = IMG_TRUE;
 			}
 			else
 			{
 				/* Setup page tables for the allocated VM space */
 				eError = BridgeDevmemIntReserveRange(GetBridgeHandle(psHeap->psCtx->hDevConnection),
-						psHeap->hDevMemServerHeap,
-						sBase,
-						uiAllocatedSize,
-						&psDeviceImport->hReservation);
+				                                     psHeap->hDevMemServerHeap,
+				                                     sBase,
+				                                     uiAllocatedSize,
+				                                     uiFlags,
+				                                     &psDeviceImport->hReservation);
 				PVR_GOTO_IF_ERROR(eError, failReserve);
 			}
 		}
@@ -1117,25 +1109,11 @@ IMG_BOOL DevmemImportStructDevUnmap(DEVMEM_IMPORT *psImport)
 
 		if (!psHeap->bPremapped)
 		{
-			if (psDeviceImport->bMapped)
-			{
-				PVR_ASSERT(psDeviceImport->hReservation == LACK_OF_RESERVATION_POISON);
-
-				eError = DestroyServerResource(psImport->hDevConnection,
-				                               NULL,
-				                               BridgeDevmemIntUnreserveRangeAndUnmapPMR,
-				                               psDeviceImport->hMapping);
-				PVR_ASSERT(eError == PVRSRV_OK);
-			}
-			else
-			{
-				eError = DestroyServerResource(psImport->hDevConnection,
-											NULL,
-											BridgeDevmemIntUnreserveRange,
-											psDeviceImport->hReservation);
-				PVR_ASSERT(eError == PVRSRV_OK);
-			}
-
+			eError = DestroyServerResource(psImport->hDevConnection,
+			                               NULL,
+			                               BridgeDevmemIntUnreserveRange,
+			                               psDeviceImport->hReservation);
+			PVR_ASSERT(eError == PVRSRV_OK);
 		}
 
 		psDeviceImport->bMapped = IMG_FALSE;

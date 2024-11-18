@@ -139,46 +139,6 @@ static const IMG_UINT8 gui8Patterns[] = {
 	0x6cU,
 };
 
-
-/* Following function does minimal required initialisation for mem test using dummy device node */
-static PVRSRV_ERROR
-PhysMemTestInit(PVRSRV_DEVICE_NODE **ppsDeviceNode, PVRSRV_DEVICE_CONFIG *psDevConfig)
-{
-	PVRSRV_DEVICE_NODE *psDeviceNode;
-	PVRSRV_ERROR eError;
-
-	/* Dummy device node */
-	psDeviceNode = OSAllocZMem(sizeof(*psDeviceNode));
-	PVR_LOG_RETURN_IF_NOMEM(psDeviceNode, "OSAllocZMem");
-
-	psDeviceNode->eDevState = PVRSRV_DEVICE_STATE_CREATED;
-	psDeviceNode->psDevConfig = psDevConfig;
-	psDeviceNode->eCurrentSysPowerState = PVRSRV_SYS_POWER_STATE_ON;
-
-	/* Initialise Phys mem heaps */
-	eError = PhysHeapInitDeviceHeaps(psDeviceNode, psDevConfig);
-	PVR_LOG_GOTO_IF_ERROR(eError, "PhysHeapInitDeviceHeaps", ErrorSysDevDeInit);
-
-	*ppsDeviceNode = psDeviceNode;
-
-	return PVRSRV_OK;
-
-ErrorSysDevDeInit:
-	psDevConfig->psDevNode = NULL;
-	OSFreeMem(psDeviceNode);
-	return eError;
-}
-
-/* Undo initialisation done for mem test */
-static void
-PhysMemTestDeInit(PVRSRV_DEVICE_NODE *psDeviceNode)
-{
-	/* Deinitialise Phys mem heaps */
-	PhysHeapDeInitDeviceHeaps(psDeviceNode);
-
-	OSFreeMem(psDeviceNode);
-}
-
 static PVRSRV_ERROR
 PMRContiguousSparseMappingTest(PVRSRV_DEVICE_NODE *psDeviceNode, PVRSRV_MEMALLOCFLAGS_T uiFlags)
 {
@@ -236,7 +196,7 @@ PMRContiguousSparseMappingTest(PVRSRV_DEVICE_NODE *psDeviceNode, PVRSRV_MEMALLOC
 	PVR_LOG_GOTO_IF_NOMEM(pcReadBuffer, eError, ErrorFreeWriteBuffer);
 
 	/* Allocate Sparse PMR with SPARSE | READ | WRITE | UNCACHED_WC attributes */
-	uiFlags |= PVRSRV_MEMALLOCFLAG_SPARSE_NO_DUMMY_BACKING |
+	uiFlags |= PVRSRV_MEMALLOCFLAG_SPARSE_NO_SCRATCH_BACKING |
 				PVRSRV_MEMALLOCFLAG_CPU_READABLE |
 				PVRSRV_MEMALLOCFLAG_CPU_WRITEABLE |
 				PVRSRV_MEMALLOCFLAG_CPU_UNCACHED_WC;
@@ -345,7 +305,7 @@ PMRContiguousSparseMappingTest(PVRSRV_DEVICE_NODE *psDeviceNode, PVRSRV_MEMALLOC
 		}
 
 		/* Get the Device physical addresses of the pages */
-		eError = PMR_DevPhysAddr(psPMR, OSGetPageShift(), ui32NumOfPages, 0, apsDevPAddr, pbValid);
+		eError = PMR_DevPhysAddr(psPMR, OSGetPageShift(), ui32NumOfPages, 0, apsDevPAddr, pbValid, CPU_USE);
 		if (eError != PVRSRV_OK)
 		{
 			PVR_DPF((PVR_DBG_ERROR, "Failed to map PMR pages into device physical addresses"));
@@ -540,7 +500,7 @@ PMRValidationTest(PVRSRV_DEVICE_NODE *psDeviceNode, PVRSRV_MEMALLOCFLAGS_T uiFla
 	}
 
 	/* Allocate Sparse PMR with SPARSE | READ | WRITE | UNCACHED_WC attributes */
-	uiFlags |= PVRSRV_MEMALLOCFLAG_SPARSE_NO_DUMMY_BACKING |
+	uiFlags |= PVRSRV_MEMALLOCFLAG_SPARSE_NO_SCRATCH_BACKING |
 				PVRSRV_MEMALLOCFLAG_CPU_READABLE |
 				PVRSRV_MEMALLOCFLAG_CPU_WRITEABLE |
 				PVRSRV_MEMALLOCFLAG_CPU_UNCACHED_WC;
@@ -577,7 +537,7 @@ PMRValidationTest(PVRSRV_DEVICE_NODE *psDeviceNode, PVRSRV_MEMALLOCFLAGS_T uiFla
 	}
 
 	/* Get the Device physical addresses of the pages */
-	eError = PMR_DevPhysAddr(psPMR, OSGetPageShift(), ui32NumOfPages, 0, apsDevPAddr, pbValid);
+	eError = PMR_DevPhysAddr(psPMR, OSGetPageShift(), ui32NumOfPages, 0, apsDevPAddr, pbValid, CPU_USE);
 	if (eError != PVRSRV_OK)
 	{
 		PVR_DPF((PVR_DBG_ERROR, "Failed to map PMR pages into device physical addresses"));
@@ -989,49 +949,44 @@ PhysMemTestRun(PVRSRV_DEVICE_NODE *psDeviceNode, PVRSRV_MEMALLOCFLAGS_T uiFlags,
 }
 
 PVRSRV_ERROR
-PhysMemTest(void *pvDevConfig, IMG_UINT32 ui32MemTestPasses)
+PhysMemTest(PVRSRV_DEVICE_NODE *psDeviceNode, void *pvDevConfig, IMG_UINT32 ui32MemTestPasses)
 {
-	PVRSRV_DEVICE_NODE *psDeviceNode;
 	PVRSRV_DEVICE_CONFIG *psDevConfig = pvDevConfig;
-	PHYS_HEAP_CONFIG *psHeapConfig;
 	IMG_UINT32 i;
-	PVRSRV_ERROR eError;
+	PVRSRV_ERROR eError = PVRSRV_OK;
 
 	/* validate memtest passes requested */
 	ui32MemTestPasses = (ui32MemTestPasses > PHYSMEM_TEST_PASSES_MAX)? PHYSMEM_TEST_PASSES_MAX : ui32MemTestPasses;
 
-	/* Do minimal initialisation before test */
-	eError = PhysMemTestInit(&psDeviceNode, psDevConfig);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: Test failed to initialize", __func__));
-		return eError;
-	}
-
 	for (i = 0; i < psDevConfig->ui32PhysHeapCount; i++)
 	{
-		psHeapConfig = &psDevConfig->pasPhysHeaps[i];
-		if (psHeapConfig->ui32UsageFlags & PVRSRV_MEMALLOCFLAG_PHYS_HEAP_HINT(GPU_LOCAL))
+		PHYS_HEAP_CONFIG *psHeapConfig = &psDevConfig->pasPhysHeaps[i];
+
+		if (psHeapConfig->ui32UsageFlags & PHYS_HEAP_USAGE_GPU_LOCAL)
 		{
 			/* GPU local mem (should be only up to 1 heap) */
-			eError = PhysMemTestRun(psDeviceNode, PVRSRV_MEMALLOCFLAG_PHYS_HEAP_HINT(GPU_LOCAL), ui32MemTestPasses);
-			PVR_LOG_GOTO_IF_ERROR(eError, "GPU local memory test failed!", ErrorPhysMemTestDeinit);
+			eError = PhysMemTestRun(psDeviceNode, PHYS_HEAP_USAGE_GPU_LOCAL, ui32MemTestPasses);
+			PVR_LOG_GOTO_IF_ERROR(eError, "GPU local memory test failed!", ErrorPhysMemTestEnd);
 		}
-		if (psHeapConfig->ui32UsageFlags & PVRSRV_MEMALLOCFLAG_PHYS_HEAP_HINT(CPU_LOCAL))
+
+		if (psHeapConfig->ui32UsageFlags & PHYS_HEAP_USAGE_CPU_LOCAL)
 		{
 			/* CPU local mem (should be only up to 1 heap) */
-			eError = PhysMemTestRun(psDeviceNode, PVRSRV_MEMALLOCFLAG_PHYS_HEAP_HINT(CPU_LOCAL), ui32MemTestPasses);
-			PVR_LOG_GOTO_IF_ERROR(eError, "CPU local memory test failed!", ErrorPhysMemTestDeinit);
+			eError = PhysMemTestRun(psDeviceNode, PHYS_HEAP_USAGE_CPU_LOCAL, ui32MemTestPasses);
+			PVR_LOG_GOTO_IF_ERROR(eError, "CPU local memory test failed!", ErrorPhysMemTestEnd);
 		}
 	}
 
-	PVR_LOG(("PhysMemTest: Passed."));
-	goto PhysMemTestPassed;
 
-ErrorPhysMemTestDeinit:
-	PVR_DPF((PVR_DBG_ERROR, "PhysMemTest: Failed."));
-PhysMemTestPassed:
-	PhysMemTestDeInit(psDeviceNode);
+ErrorPhysMemTestEnd:
+	if (eError != PVRSRV_OK)
+	{
+		PVR_DPF((PVR_DBG_ERROR, "PhysMemTest: Failed."));
+	}
+	else
+	{
+		PVR_LOG(("PhysMemTest: Passed."));
+	}
 
 	return eError;
 }

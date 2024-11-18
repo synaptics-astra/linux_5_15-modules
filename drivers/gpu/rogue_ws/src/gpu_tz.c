@@ -6,7 +6,6 @@
 
 #include "tee_client_api.h"
 #include "gpu_tz.h"
-#include "ion_support.h"
 //#include "vz_support.h"
 #include "interrupt_support.h"
 #include "rgx_bvnc_defs_km.h"
@@ -20,6 +19,7 @@
 #include <linux/dma-heap.h>
 #endif
 #ifdef CONFIG_ION
+#include "ion_support.h"
 #include <linux/ion.h>
 #endif
 
@@ -63,7 +63,7 @@ static struct dma_buf_attachment       *fw_buf_attach;
 static struct sg_table                 *fw_src_table;
 static struct sg_table                 *fw_table;
 
-phys_addr_t getFWSecureHeapPaddr(struct sg_table *fw_table)
+static phys_addr_t getFWSecureHeapPaddr(struct sg_table *fw_table)
 {
 	unsigned long ori = (unsigned long)PFN_PHYS(page_to_pfn(sg_page(fw_table->sgl)));
 
@@ -154,7 +154,7 @@ static unsigned long ion_dmabuf_get_phy(struct dma_buf *dmabuf)
 	return (unsigned long)PFN_PHYS(page_to_pfn(page));
 }
 
-phys_addr_t getFWSecureHeapPaddr(void)
+static phys_addr_t getFWSecureHeapPaddr(void)
 {
 	unsigned long ori = ion_dmabuf_get_phy(fw_dma_buf);
 
@@ -359,7 +359,7 @@ cleanupContext:
 	return res;
 }
 
-void deinit_tz()
+void deinit_tz(void)
 {
 	if(fw_dma_buf != NULL) {
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
@@ -381,7 +381,7 @@ void deinit_tz()
 	}
 }
 
-PVRSRV_ERROR syna_PFN_TD_SEND_FW_IMAGE(IMG_HANDLE hSysData, PVRSRV_TD_FW_PARAMS *psTDFWParams)
+PVRSRV_ERROR syna_PFN_TD_SEND_FW_IMAGE(IMG_HANDLE hSysData, PVRSRV_FW_PARAMS *psTDFWParams)
 {
 	TEEC_Operation operation;
 	TEEC_SharedMemory srcShm;

@@ -162,4 +162,14 @@ IMG_UINT64 SysRestrictGpuLocalPhysheap(IMG_UINT64 uiHeapSize);
 */ /***************************************************************************/
 IMG_BOOL SysRestrictGpuLocalAddPrivateHeap(void);
 
+/**************************************************************************/ /*!
+@Function       SysDefaultToCpuLocalHeap
+@Description    Determine if the Default Heap should be CPU_LOCAL
+                Can only be used on TC_MEMORY_HYBRID systems.
+
+@Return         IMG_BOOL        IMG_TRUE if the Default heap apphint has been
+                                set.
+*/ /***************************************************************************/
+IMG_BOOL SysDefaultToCpuLocalHeap(void);
+
 #endif /* !defined(SYSCOMMON_H) */

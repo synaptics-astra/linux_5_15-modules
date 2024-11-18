@@ -52,7 +52,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "srvkm.h"
 #include "physheap.h"
 #include "sync_internal.h"
-#include "sysinfo.h"
 #include "dllist.h"
 
 #include "rgx_bvnc_defs_km.h"
@@ -77,6 +76,7 @@ struct _CONNECTION_DATA_;
 
  @Input         psDeviceNode          Pointer to device node to allocate
                                       the UFO for.
+ @Input         ui32RequestedSize     Minimum size of allocation requested
  @Output        ppsMemDesc            Pointer to pointer for the memdesc of
                                       the allocation
  @Output        pui32SyncAddr         FW Base address of the UFO block
@@ -85,9 +85,10 @@ struct _CONNECTION_DATA_;
  @Return        PVRSRV_OK if allocation was successful
 */ /**************************************************************************/
 typedef PVRSRV_ERROR (*AllocUFOBlockCallback)(struct _PVRSRV_DEVICE_NODE_ *psDeviceNode,
-														DEVMEM_MEMDESC **ppsMemDesc,
-														IMG_UINT32 *pui32SyncAddr,
-														IMG_UINT32 *puiSyncPrimBlockSize);
+											  IMG_UINT32 ui32RequestedSize,
+											  DEVMEM_MEMDESC **ppsMemDesc,
+											  IMG_UINT32 *pui32SyncAddr,
+											  IMG_UINT32 *puiSyncPrimBlockSize);
 
 /*************************************************************************/ /*!
  @Function      FreeUFOBlockCallback
@@ -139,36 +140,61 @@ typedef struct __DEFAULT_PAGE__
 #endif
 } PVRSRV_DEF_PAGE;
 
+#define PVRSRV_DEVICE_STATE_LIST \
+	X(UNDEFINED)                 \
+	X(CREATING)                  \
+	X(CREATED)                   \
+	X(ACTIVE)                    \
+	X(FROZEN)                    \
+	X(DEINIT)                    \
+	X(DESTRUCTING)               \
+	X(BAD)                       \
+	X(PCI_ERROR)                 \
+	X(LAST)                      \
+
 typedef enum _PVRSRV_DEVICE_STATE_
 {
-	PVRSRV_DEVICE_STATE_UNDEFINED = 0,
-	PVRSRV_DEVICE_STATE_CREATING,
-	PVRSRV_DEVICE_STATE_CREATED,
-	PVRSRV_DEVICE_STATE_ACTIVE,
-	PVRSRV_DEVICE_STATE_DEINIT,
-	PVRSRV_DEVICE_STATE_BAD,
+#define X(_name) PVRSRV_DEVICE_STATE_ ## _name,
+	PVRSRV_DEVICE_STATE_LIST
+#undef X
+
 } PVRSRV_DEVICE_STATE;
+
+#define PVRSRV_DEVICE_HEALTH_STATUS_LIST \
+	X(UNDEFINED)                         \
+	X(OK)                                \
+	X(NOT_RESPONDING)                    \
+	X(DEAD)                              \
+	X(FAULT)                             \
+	X(LAST)                              \
 
 typedef enum _PVRSRV_DEVICE_HEALTH_STATUS_
 {
-	PVRSRV_DEVICE_HEALTH_STATUS_UNDEFINED = 0,
-	PVRSRV_DEVICE_HEALTH_STATUS_OK,
-	PVRSRV_DEVICE_HEALTH_STATUS_NOT_RESPONDING,
-	PVRSRV_DEVICE_HEALTH_STATUS_DEAD,
-	PVRSRV_DEVICE_HEALTH_STATUS_FAULT
+#define X(_name) PVRSRV_DEVICE_HEALTH_STATUS_ ## _name,
+	PVRSRV_DEVICE_HEALTH_STATUS_LIST
+#undef X
+
 } PVRSRV_DEVICE_HEALTH_STATUS;
+
+#define PVRSRV_DEVICE_HEALTH_REASON_LIST \
+	X(NONE)                              \
+	X(ASSERTED)                          \
+	X(POLL_FAILING)                      \
+	X(TIMEOUTS)                          \
+	X(QUEUE_CORRUPT)                     \
+	X(QUEUE_STALLED)                     \
+	X(IDLING)                            \
+	X(RESTARTING)                        \
+	X(MISSING_INTERRUPTS)                \
+	X(PCI_ERROR)                         \
+	X(LAST)                              \
 
 typedef enum _PVRSRV_DEVICE_HEALTH_REASON_
 {
-	PVRSRV_DEVICE_HEALTH_REASON_NONE = 0,
-	PVRSRV_DEVICE_HEALTH_REASON_ASSERTED,
-	PVRSRV_DEVICE_HEALTH_REASON_POLL_FAILING,
-	PVRSRV_DEVICE_HEALTH_REASON_TIMEOUTS,
-	PVRSRV_DEVICE_HEALTH_REASON_QUEUE_CORRUPT,
-	PVRSRV_DEVICE_HEALTH_REASON_QUEUE_STALLED,
-	PVRSRV_DEVICE_HEALTH_REASON_IDLING,
-	PVRSRV_DEVICE_HEALTH_REASON_RESTARTING,
-	PVRSRV_DEVICE_HEALTH_REASON_MISSING_INTERRUPTS
+#define X(_name) PVRSRV_DEVICE_HEALTH_REASON_ ## _name,
+	PVRSRV_DEVICE_HEALTH_REASON_LIST
+#undef X
+
 } PVRSRV_DEVICE_HEALTH_REASON;
 
 typedef enum _PVRSRV_DEVICE_DEBUG_DUMP_STATUS_
@@ -203,16 +229,13 @@ typedef struct _PVRSRV_DEVICE_DEBUG_INFO_
 	DI_ENTRY *psFWGCOVEntry;
 #endif
 	DI_ENTRY *psFWMappingsEntry;
-#if defined(SUPPORT_VALIDATION) || defined(SUPPORT_RISCV_GDB)
+#if  defined(SUPPORT_RISCV_GDB)
 	DI_ENTRY *psRiscvDmiDIEntry;
 	IMG_UINT64 ui64RiscvDmi;
 #endif
 	DI_ENTRY *psDevMemEntry;
 	IMG_HANDLE hGpuUtilUserDebugFS;
 #endif /* SUPPORT_RGX */
-#ifdef SUPPORT_VALIDATION
-	DI_ENTRY *psRGXRegsEntry;
-#endif /* SUPPORT_VALIDATION */
 #ifdef SUPPORT_POWER_SAMPLING_VIA_DEBUGFS
 	DI_ENTRY *psPowerDataEntry;
 #endif
@@ -223,8 +246,11 @@ typedef struct _PVRSRV_DEVICE_DEBUG_INFO_
 	DI_GROUP *psVZGroup;
 	DI_GROUP *apsVZDriverGroups[RGX_NUM_DRIVERS_SUPPORTED];
 	DI_ENTRY *apsVZDriverPriorityDIEntries[RGX_NUM_DRIVERS_SUPPORTED];
+	DI_ENTRY *apsVZDriverTimeSliceDIEntries[RGX_NUM_DRIVERS_SUPPORTED];
+	DI_ENTRY *psVZDriverTimeSliceIntervalDIEntry;
 	DI_ENTRY *apsVZDriverIsolationGroupDIEntries[RGX_NUM_DRIVERS_SUPPORTED];
 	DI_VZ_DATA *apsVZDriverData[RGX_NUM_DRIVERS_SUPPORTED];
+	DI_ENTRY *psVZDriverConnectionCooldownPeriodDIEntry;
 #endif
 } PVRSRV_DEVICE_DEBUG_INFO;
 
@@ -253,12 +279,13 @@ typedef struct _LISR_EXECUTION_INFO_
 	IMG_UINT64 ui64Clockns;
 } LISR_EXECUTION_INFO;
 
+#if !defined(__CHECKER__)
 #define UPDATE_LISR_DBG_STATUS(status)		\
 	do { \
 		psDeviceNode->sLISRExecutionInfo.ui32Status = (status); \
 		if ((status > RGX_LISR_INIT) && (status < RGX_LISR_PROCESSED)) \
 		{ \
-			PVR_DPF((PVR_DBG_ERROR, "%s: IRQ %llu rejected: %s", __func__, psDeviceNode->ui64nLISR, #status)); \
+			PVR_DPF((PVR_DBG_ERROR, "%s: IRQ %" IMG_UINT64_FMTSPEC " rejected: %s", __func__, psDeviceNode->ui64nLISR, #status)); \
 		} \
 	} while (0)
 
@@ -266,7 +293,14 @@ typedef struct _LISR_EXECUTION_INFO_
 #define UPDATE_LISR_DBG_TIMESTAMP()			psDeviceNode->sLISRExecutionInfo.ui64Clockns = OSClockns64()
 #define UPDATE_LISR_DBG_COUNTER()			psDeviceNode->ui64nLISR++
 #define UPDATE_MISR_DBG_COUNTER()			psDeviceNode->ui64nMISR++
-#else
+#else /*!defined(__CHECKER__) */
+#define UPDATE_LISR_DBG_STATUS(status)
+#define UPDATE_LISR_DBG_SNAPSHOT(idx, val)
+#define UPDATE_LISR_DBG_TIMESTAMP()
+#define UPDATE_LISR_DBG_COUNTER()
+#define UPDATE_MISR_DBG_COUNTER()
+#endif /* !defined(__CHECKER__) */
+#else /* defined(PVRSRV_DEBUG_LISR_EXECUTION) */
 #define UPDATE_LISR_DBG_STATUS(status)
 #define UPDATE_LISR_DBG_SNAPSHOT(idx, val)
 #define UPDATE_LISR_DBG_TIMESTAMP()
@@ -277,8 +311,7 @@ typedef struct _LISR_EXECUTION_INFO_
 typedef struct _PVRSRV_DEVICE_NODE_
 {
 	PVRSRV_DEVICE_IDENTIFIER	sDevId;
-
-	PVRSRV_DEVICE_STATE			eDevState;
+	PVRSRV_DEVICE_STATE			eDevState; /* Set using PVRSRVDeviceSetState, not directly. */
 	PVRSRV_DEVICE_FABRIC_TYPE	eDevFabricType;
 
 	ATOMIC_T					eHealthStatus; /* Holds values from PVRSRV_DEVICE_HEALTH_STATUS */
@@ -299,6 +332,20 @@ typedef struct _PVRSRV_DEVICE_NODE_
 	POS_LOCK				hPowerLock;
 	IMG_PID                 uiPwrLockOwnerPID; /* Only valid between lock and corresponding unlock
 	                                              operations of hPowerLock */
+#if defined(DEBUG)
+	struct
+	{
+		const char        *pszFile;			    /* Power lock acquired location (File) */
+		IMG_UINT32         ui32LineNum;		    /* Power lock acquired location (Line number) */
+		IMG_UINT64         ui64Timestamp;       /* Power lock acquired timestamp */
+	} sPowerLockOwner;
+#endif
+
+#if defined(SUPPORT_PMR_DEFERRED_FREE) || defined(SUPPORT_MMU_DEFERRED_FREE)
+	IMG_UINT32              uiPowerOffCounter; /* Counts how many times the device has been powered
+	                                              off. Incremented in PVRSRVSetDeviceCurrentPowerState().*/
+	IMG_UINT32              uiPowerOffCounterNext; /* Value of next update to uiPowerOffCounter. */
+#endif
 
 	/* current system device power state */
 	PVRSRV_SYS_POWER_STATE	eCurrentSysPowerState;
@@ -377,6 +424,8 @@ typedef struct _PVRSRV_DEVICE_NODE_
 
 	MMU_DEVICEATTRIBS* (*pfnGetMMUDeviceAttributes)(struct _PVRSRV_DEVICE_NODE_ *psDevNode, IMG_BOOL bKernelMemoryCtx);
 
+	PVRSRV_DEVICE_SNOOP_MODE (*pfnGetDeviceSnoopMode)(struct _PVRSRV_DEVICE_NODE_ *psDevNode);
+
 	PVRSRV_DEVICE_CONFIG	*psDevConfig;
 
 	/* device post-finalise compatibility check */
@@ -386,7 +435,7 @@ typedef struct _PVRSRV_DEVICE_NODE_
 	PVRSRV_ERROR			(*pfnPhysMemDeviceHeapsInit) (struct _PVRSRV_DEVICE_NODE_ *);
 
 	/* determining the appropriate LMA allocation policy */
-	PHYS_HEAP_POLICY		(*pfnPhysHeapGetLMAPolicy) (PHYS_HEAP_USAGE_FLAGS);
+	PHYS_HEAP_POLICY		(*pfnPhysHeapGetLMAPolicy) (PHYS_HEAP_USAGE_FLAGS, struct _PVRSRV_DEVICE_NODE_ *psDevNode);
 
 	/* initialise fw mmu, if FW not using GPU mmu, NULL otherwise. */
 	PVRSRV_ERROR			(*pfnFwMMUInit) (struct _PVRSRV_DEVICE_NODE_ *);
@@ -503,16 +552,20 @@ typedef struct _PVRSRV_DEVICE_NODE_
 	 */
 	IMG_UINT32              ui32Non4KPageSizeLog2;
 
-	PVRSRV_DEF_PAGE			sDummyPage;
+	PVRSRV_DEF_PAGE			sScratchPage;
 	PVRSRV_DEF_PAGE			sDevZeroPage;
 
-	POSWR_LOCK				hMemoryContextPageFaultNotifyListLock;
+	/* Lock protects access to sMemoryContextPageFaultNotifyListHead and
+	 * per memory context DEVMEMINT_CTX::sProcessNotifyListHead lists. */
+	POSWR_LOCK				hPageFaultNotifyLock;
 	DLLIST_NODE				sMemoryContextPageFaultNotifyListHead;
 
-	/* System DMA capability */
-	IMG_BOOL				bHasSystemDMA;
+	/* System DMA channels */
+	IMG_UINT32				ui32RefCountDMA;
 	IMG_HANDLE				hDmaTxChan;
 	IMG_HANDLE				hDmaRxChan;
+	POS_LOCK				hDmaTxLock;
+	POS_LOCK				hDmaRxLock;
 
 #if defined(PDUMP)
 	/*
@@ -545,9 +598,6 @@ typedef struct _PVRSRV_DEVICE_NODE_
 
 #endif
 
-#if defined(SUPPORT_VALIDATION)
-	POS_LOCK			hValidationLock;
-#endif
 
 	/* Members for linking which connections are open on this device */
 	POS_LOCK                hConnectionsLock;    /*!< Lock protecting sConnections */
@@ -563,15 +613,26 @@ typedef struct _PVRSRV_DEVICE_NODE_
 	IMG_BOOL                bEnablePFDebug;      /*!< EnablePageFaultDebug AppHint setting for device */
 
 	DLLIST_NODE             sCleanupThreadWorkList; /*!< List of work for the cleanup thread associated with the device */
+	ATOMIC_T                i32NumCleanupItems;   /*!< Number of cleanup thread work items. Includes items being freed. */
 #if defined(SUPPORT_PMR_DEFERRED_FREE)
 	/* Data for the deferred freeing of a PMR physical pages for a given device */
 	DLLIST_NODE             sPMRZombieList;       /*!< List of PMRs to free */
 	POS_LOCK                hPMRZombieListLock;   /*!< List lock */
-#if defined(DEBUG) || defined(PVR_TESTING_UTILS)
 	IMG_UINT32              uiPMRZombieCount;     /*!< Number of elements in the list */
 	IMG_UINT32              uiPMRZombieCountInCleanup; /*!< Number of elements in cleanup items */
-#endif
 #endif /* defined(SUPPORT_PMR_DEFERRED_FREE) */
+	ATOMIC_T                eFrozen;              /*< Frozen / Unfrozen indicator */
+	IMG_HANDLE              hDeviceThreadEvObj;   /*< Event Object for Freeze indicator */
+	IMG_HANDLE              hDeviceFreezeThaw;    /*< Event handle for Freeze/Thaw */
+	POS_LOCK                hFreezeThawLock;      /*< Freeze/Thaw lock */
+	ATOMIC_T                iFreezeCount;         /*< Number of blocked on frozen tasks */
+	ATOMIC_T                iTotalFreezes;        /*< Total number of times device frozen */
+	ATOMIC_T                iThreadsActive;       /*< Number of threads active on this device */
+	IMG_UINT64              ui64LastDeviceOffTimestamp; /* Last device power off timestamp */
+	IMG_UINT64              ui64LastDeviceOffHostTimestampNs; /* Last device power off host timestamp */
+#if defined(PVRSRV_ANDROID_TRACE_GPU_WORK_PERIOD)
+	IMG_BOOL bGPUWorkPeriodFTraceEnabled;
+#endif
 } PVRSRV_DEVICE_NODE;
 
 /*
@@ -591,6 +652,27 @@ PVRSRV_ERROR PVRSRVDevInitCompatCheck(PVRSRV_DEVICE_NODE *psDeviceNode);
 
 PVRSRV_ERROR RGXClientConnectCompatCheck_ClientAgainstFW(PVRSRV_DEVICE_NODE * psDeviceNode, IMG_UINT32 ui32ClientBuildOptions);
 
+void PVRSRVDeviceSetState(PVRSRV_DEVICE_NODE *psDeviceNode, PVRSRV_DEVICE_STATE eNewDevState);
+
+#define PVRSRVIsStatusRecoverable(eStatus) \
+	(((eStatus == PVRSRV_DEVICE_HEALTH_STATUS_DEAD)) ? \
+	 IMG_FALSE : IMG_TRUE)
+
+#if defined(SUPPORT_PMR_DEFERRED_FREE) || defined(SUPPORT_MMU_DEFERRED_FREE)
+/* Determines if a 32-bit `uiCurrent` counter advanced to or beyond
+ * `uiRequired` value. The function takes into consideration that the
+ * counter could have wrapped around. */
+static INLINE IMG_BOOL PVRSRVHasCounter32Advanced(IMG_UINT32 uiCurrent,
+                                                  IMG_UINT32 uiRequired)
+{
+	return uiCurrent >= uiRequired ?
+	    /* ... with the counter wrapped around ...
+	     * There can't be ~4 billion transactions completed, so consider wrapped */
+	    (((uiCurrent - uiRequired) > 0xF0000000UL) ? IMG_FALSE : IMG_TRUE) :
+	    /* There can't be ~4 billion transactions pending, so consider wrapped */
+	    (((uiRequired - uiCurrent) > 0xF0000000UL) ? IMG_TRUE : IMG_FALSE);
+}
+#endif
 
 #endif /* DEVICE_H */
 
