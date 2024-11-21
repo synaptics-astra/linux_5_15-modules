@@ -176,6 +176,33 @@ u32 vip_dhub_cfg_2nd_dma(struct syna_hrx_v4l2_dev *hrx_dev, VIP_DHUB_CFG_2NDDMA_
 	return RetVal;
 }
 
+static int process_buffer_task(void *param)
+{
+	int ret = 0;
+	struct syna_hrx_v4l2_dev *hrx_dev = (struct syna_hrx_v4l2_dev *)param;
+	void *frame_descr;
+	while (!kthread_should_stop()) {
+		ret = down_interruptible(&hrx_dev->process_buffer_sem);
+		if (unlikely(ret < 0))
+			goto exit;
+
+		if (hrx_dev->vip_status == VIP_STATUS_EXIT) {
+			goto exit;
+		}
+
+		if (!kfifo_is_empty(&hrx_dev->processed_buffer_queue)) {
+			ret = kfifo_out(&hrx_dev->processed_buffer_queue, &frame_descr, sizeof(void *));
+			vb2_buffer_done((struct vb2_buffer *)frame_descr, VB2_BUF_STATE_DONE);
+		}
+	}
+
+exit:
+	// Emptying Queue
+	while (!kfifo_is_empty(&hrx_dev->processed_buffer_queue))
+		ret = kfifo_out(&hrx_dev->processed_buffer_queue, &frame_descr, sizeof(void *));
+	return ret;
+}
+
 
 int vip_isr_service(struct syna_hrx_v4l2_dev *hrx_dev)
 {
@@ -651,14 +678,36 @@ int vip_create_isr_task(struct syna_hrx_v4l2_dev *hrx_dev)
 	ret = AMPMsgQ_Init(&hrx_dev->vip_msg_queue, HRX_ISR_MSGQ_SIZE);
 	if (unlikely(ret != S_OK)) {
 		HRX_LOG(VIP_ERROR, "vip_msg_queue init: failed, err:%8x\n", ret);
-		return -1;
+		goto exit;
 	}
 
 	hrx_dev->vip_isr_task = kthread_run(vip_isr_task, hrx_dev, "VIP ISR Thread");
 	if (IS_ERR(hrx_dev->vip_isr_task))
-		return -1;
+		goto exit1;
+
+	sema_init(&hrx_dev->process_buffer_sem, 0);
+	hrx_dev->process_buffer_task = kthread_run(process_buffer_task, hrx_dev, "Process Buffer Thread");
+	if (IS_ERR(hrx_dev->process_buffer_task))
+		goto exit2;
+
+	ret = kfifo_alloc(&hrx_dev->processed_buffer_queue, 16 * sizeof(void *), GFP_KERNEL);
+	if (ret) {
+		HRX_LOG(VIP_ERROR, "Failed to allocate memory for kfifo\n");
+		goto exit3;
+	}
 
 	return 0;
+
+exit3:
+	up(&hrx_dev->process_buffer_sem);
+	kthread_stop(hrx_dev->process_buffer_task);
+exit2:
+	up(&hrx_dev->vip_sem);
+	kthread_stop(hrx_dev->vip_isr_task);
+exit1:
+	AMPMsgQ_Destroy(&hrx_dev->vip_msg_queue);
+exit:
+	return -1;
 }
 
 void vip_stop_isr_task(struct syna_hrx_v4l2_dev *hrx_dev)
@@ -668,6 +717,10 @@ void vip_stop_isr_task(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	up(&hrx_dev->vip_sem);
 	kthread_stop(hrx_dev->vip_isr_task);
+
+	up(&hrx_dev->process_buffer_sem);
+	kthread_stop(hrx_dev->process_buffer_task);
+	kfifo_free(&hrx_dev->processed_buffer_queue);
 
 	do {
 		ret = AMPMsgQ_DequeueRead(&hrx_dev->vip_msg_queue, &msg);

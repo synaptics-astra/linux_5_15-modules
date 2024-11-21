@@ -15,6 +15,7 @@
 #include <linux/sched/rt.h>
 #include <linux/sched/types.h>
 #include <linux/videodev2.h>
+#include <linux/kfifo.h>
 #include <media/v4l2-device.h>
 #include <media/videobuf2-core.h>
 #include <uapi/linux/sched/types.h>
@@ -576,6 +577,7 @@ struct syna_hrx_v4l2_dev {
 	spinlock_t				queued_lock;
 	spinlock_t				aip_spinlock;
 
+	struct semaphore process_buffer_sem;
 	struct semaphore vip_sem;
 	struct semaphore hrx_sem;
 	struct semaphore aip_sem;
@@ -585,7 +587,9 @@ struct syna_hrx_v4l2_dev {
 	AMPMsgQ_t hrx_msg_queue;
 	AMPMsgQ_t aip_msg_queue;
 	AMPMsgQ_t aip_main_msg_queue;
+	struct kfifo processed_buffer_queue;
 
+	struct task_struct *process_buffer_task;
 	struct task_struct *hrx_isr_task;
 	struct task_struct *vip_isr_task;
 	struct task_struct *vip_watcher_task;

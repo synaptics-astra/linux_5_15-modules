@@ -203,12 +203,19 @@ struct vb2_buffer *syna_hrx_get_free_buf(struct syna_hrx_v4l2_dev *hrx_dev)
 
 void syna_hrx_buf_processed(struct syna_hrx_v4l2_dev *hrx_dev, struct vb2_buffer *buf)
 {
+	void *pBuffer = (void *)buf;
 	if((hrx_dev->display_frame_index == 0) || ((hrx_dev->frame_count % hrx_dev->display_frame_index) == 0))
 	{
 		/* Don't submit the reserved buffer */
 		if(hrx_dev->reserved_buf != buf) {
 			count--;
-			vb2_buffer_done(buf,  VB2_BUF_STATE_DONE);
+			if (!kfifo_is_full(&hrx_dev->processed_buffer_queue))
+			{
+				kfifo_in(&hrx_dev->processed_buffer_queue, &pBuffer, sizeof(void *));
+				up(&(hrx_dev->process_buffer_sem));
+			}
+			else
+				syna_hrx_buf_unused(hrx_dev, buf);
 		}
 	}
 	else
