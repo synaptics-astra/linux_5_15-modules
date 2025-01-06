@@ -211,8 +211,7 @@ void aip_stop(struct syna_hrx_v4l2_dev *hrx_dev)
 	i2s_rx_mic3_flush(I2S_HDMIRX_BASE);
 
     /* reset dma commnad fifo */
-	if (&hrx_dev->aip_fifo)
-		aip_dma_cmd_fifo_reset(hrx_dev->aip_fifo.pDmaCmdFifo);
+	aip_dma_cmd_fifo_reset(hrx_dev->aip_fifo.pDmaCmdFifo);
 
     /* clear internal buffer */
 	aip_buffer_reset(&hrx_dev->aip_buf);
