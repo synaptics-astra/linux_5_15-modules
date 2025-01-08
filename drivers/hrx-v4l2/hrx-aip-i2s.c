@@ -134,6 +134,11 @@ void i2s_rx_mic3_start(unsigned long regBase, int dbg_mode, I2SConfigType *pI2sC
 	{
 		T32PRIAUD_CTRL reg;
 		T32PRIAUD_CTRL1 reg1;
+		unsigned char mic3TDMChCnt;
+
+		mic3TDMChCnt = (NumofChannel == 2) ? PRIAUD_CTRL_TDMCHCNT_CHCNT_2
+										: ((NumofChannel == 6) ? PRIAUD_CTRL_TDMCHCNT_CHCNT_6
+										: PRIAUD_CTRL_TDMCHCNT_CHCNT_8);
 
 		BFM_HOST_Bus_Read32((I2S_MIC3_PRIAUD_CTRL(regBase)), &(reg.u32));
 		reg.uCTRL_TDM = pI2sConfig->Mic3AudTDM;
@@ -144,7 +149,7 @@ void i2s_rx_mic3_start(unsigned long regBase, int dbg_mode, I2SConfigType *pI2sC
 		reg.uCTRL_TDMWSHIGH = pI2sConfig->Mic3TDMHigh;
 		reg.uCTRL_INVCLK = pI2sConfig->Mic3INVCLK;
 		reg.uCTRL_TDMMODE = pI2sConfig->Mic3TDMMode;
-		reg.uCTRL_TDMCHCNT = pI2sConfig->Mic3TDMChCnt;
+		reg.uCTRL_TDMCHCNT = mic3TDMChCnt;
 		reg.uCTRL_TLSB = pI2sConfig->Mic3TLSB;
 
 		{

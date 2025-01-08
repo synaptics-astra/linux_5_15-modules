@@ -2541,8 +2541,8 @@ struct aip_shm {
     void *p;
 };
 
-#define DEFAULT_BURST_SIZE	(8192 << 3)
-#define PCM_BURST_SIZE		(1024 << 3)
+#define DEFAULT_BURST_SIZE		(AIP_DEFAULT_CHUNK_SIZE << 3)
+#define PCM_BURST_SIZE			(1024 << 3)
 #define DOLBY_AC3_BURST_SIZE	(1536 << 3)
 #define DOLBY_PLUS_BURST_SIZE	(6144 << 3)
 #define DOLBY_MAT_BURST_SIZE	(7680 << 3)
