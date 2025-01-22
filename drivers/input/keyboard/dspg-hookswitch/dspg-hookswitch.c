@@ -1,23 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Hookswitch driver for DSPG models
- *
  *  Copyright (c) 2013 DSP Group Hong Kong Limited, Simon Lam
- *
- *  Based on corgikbd.c, which is based on xtkbd.c/locomkbd.c
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or
- * (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ *  Copyright (c) 2025 Synaptics, Inc.
  */
 
 #include <linux/delay.h>
@@ -256,7 +240,7 @@ dspg_hookswitch_probe(struct platform_device *pdev)
 	/* Init Keyboard rescan timer */
 	timer_setup(&hookswitch->timer, dspg_hookswitch_scankey, 0);
 
-	input_dev->name = "DSPG hookswitch";
+	input_dev->name = "Synaptics hookswitch";
 	input_dev->phys = pdev->name;
 	input_dev->id.bustype = BUS_HOST;
 	input_dev->id.vendor = 0x0001;
@@ -294,7 +278,7 @@ dspg_hookswitch_probe(struct platform_device *pdev)
 	/* Setup sense interrupts - RisingEdge Detect, sense lines as inputs */
 	ret = request_irq(hookswitch->irq, dspg_hookswitch_interrupt,
 			  IRQF_TRIGGER_RISING|IRQF_TRIGGER_FALLING,
-			  "dspg_hookswitch", hookswitch);
+			  "syna_hookswitch", hookswitch);
 	if (ret < 0) {
 		dev_err(&pdev->dev, "cannot get irq\n");
 		goto out_irq_request_failed;
@@ -370,6 +354,5 @@ static void __exit dspg_hookswitch_exit(void)
 module_init(dspg_hookswitch_init);
 module_exit(dspg_hookswitch_exit);
 
-MODULE_AUTHOR("Simon Lam <simon.lam@dspg.com>");
-MODULE_DESCRIPTION("DSPG hookswitch driver");
-MODULE_LICENSE("GPL");
+MODULE_DESCRIPTION("Synaptics Hookswitch Driver");
+MODULE_LICENSE("GPL v2");

@@ -1,23 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- *  Keyboard driver for DSPG keypad controller
- *
  *  Copyright (c) 2018 DSPG Technologies GmbH
- *
- *  Based on corgikbd.c, which is based on xtkbd.c/locomkbd.c
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or
- * (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ *  Copyright (c) 2025 Synaptics, Inc.
  */
 
 #include <linux/delay.h>
@@ -355,7 +339,7 @@ dspg_keypad_probe(struct platform_device *pdev)
 	/* Init Keyboard rescan timer */
 	timer_setup(&dspg_keypad->timer, dspg_keypad_scankeyboard, 0);
 
-	input_dev->name = "DSPG keypad";
+	input_dev->name = "Synaptics keypad";
 	input_dev->phys = pdev->name;
 	input_dev->id.bustype = BUS_HOST;
 	input_dev->id.vendor = 0x0001;
@@ -388,7 +372,7 @@ dspg_keypad_probe(struct platform_device *pdev)
 	/* Setup sense interrupts - RisingEdge Detect, sense lines as inputs */
 	ret = devm_request_irq(&pdev->dev, dspg_keypad->irq,
 			       dspg_keypad_interrupt, IRQF_TRIGGER_HIGH,
-			       "dspg_keypad", dspg_keypad);
+			       "syna_keypad", dspg_keypad);
 	if (ret < 0) {
 		dev_err(&pdev->dev, "cannot get irq\n");
 		goto out;
@@ -439,6 +423,6 @@ static struct platform_driver dspg_keypad_driver = {
 };
 module_platform_driver_probe(dspg_keypad_driver, dspg_keypad_probe);
 
-MODULE_AUTHOR("Andreas Weissel <andreas.weissel@dspg.com>");
-MODULE_DESCRIPTION("DSPG Keypad Driver");
-MODULE_LICENSE("GPL");
+MODULE_AUTHOR("Andreas Weissel <andreas.weissel@synaptics.com>");
+MODULE_DESCRIPTION("Synaptics Keypad Driver");
+MODULE_LICENSE("GPL v2");
