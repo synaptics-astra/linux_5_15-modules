@@ -27,6 +27,8 @@ EXTERN_INC_PATH += -I$(srctree)/drivers/soc/berlin/modules/berlin_inc
 
 VPP_ABS_PATH := $(srctree)/drivers/soc/berlin/modules/vpp
 VPP_INC_PATH += -I$(VPP_ABS_PATH)/include
+VPP_MEM_ABS_PATH := $(srctree)/drivers/soc/berlin/modules/vpp_mem
+VPP_MEM_INC_PATH += -I$(VPP_MEM_ABS_PATH)/include
 
 ALSA_ABS_PATH := $(srctree)/sound/soc/syna
 ALSA_INC_PATH += -I$(ALSA_ABS_PATH)/inc
@@ -34,6 +36,7 @@ ALSA_INC_PATH += -I$(ALSA_ABS_PATH)/inc
 HEADER_PATH +=  $(AVIO_INC_PATH)    \
 				$(EXTERN_INC_PATH)  \
 				$(VPP_INC_PATH)	\
+				$(VPP_MEM_INC_PATH)	\
 				$(ALSA_INC_PATH) \
 
 ccflags-y += $(HEADER_PATH)
