@@ -155,18 +155,11 @@ syna_hwmon_is_visible(const void *data, enum hwmon_sensor_types type,
 	}
 }
 
-static const u32 syna_hwmon_temp_config[] = {
-	HWMON_T_INPUT,
-	0
-};
-
-static const struct hwmon_channel_info syna_hwmon_temp = {
-	.type = hwmon_temp,
-	.config = syna_hwmon_temp_config,
-};
-
 static const struct hwmon_channel_info *syna_hwmon_info[] = {
-	&syna_hwmon_temp,
+	HWMON_CHANNEL_INFO(chip,
+			HWMON_C_REGISTER_TZ),
+	HWMON_CHANNEL_INFO(temp,
+			HWMON_T_INPUT),
 	NULL
 };
 
