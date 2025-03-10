@@ -381,7 +381,6 @@ static const struct of_device_id berlin_pcie_of_match[] = {
 };
 MODULE_DEVICE_TABLE(of, berlin_pcie_of_match);
 
-#ifdef CONFIG_PM_SLEEP
 static void berlin_pcie_wait_l2(struct berlin_pcie *priv)
 {
 	int ret;
@@ -421,6 +420,7 @@ static int berlin_pcie_suspend_noirq(struct device *dev)
 	return 0;
 }
 
+#ifdef CONFIG_PM_SLEEP
 static int berlin_pcie_resume_noirq(struct device *dev)
 {
 	struct berlin_pcie *priv = dev_get_drvdata(dev);
@@ -436,6 +436,11 @@ static const struct dev_pm_ops berlin_pcie_pmops = {
 	.suspend_noirq = berlin_pcie_suspend_noirq,
 };
 #endif
+
+static void berlin_pcie_shutdown(struct platform_device *pdev)
+{
+	berlin_pcie_suspend_noirq(&pdev->dev);
+}
 
 static int berlin_pcie_probe(struct platform_device *pdev)
 {
@@ -541,6 +546,7 @@ static int berlin_pcie_remove(struct platform_device *pdev)
 static struct platform_driver berlin_pcie_driver = {
 	.probe = berlin_pcie_probe,
 	.remove = berlin_pcie_remove,
+	.shutdown = berlin_pcie_shutdown,
 	.driver = {
 		.name = "berlin-pcie",
 		.suppress_bind_attrs = true,
