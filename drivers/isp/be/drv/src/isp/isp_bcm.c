@@ -342,24 +342,27 @@ int isp_bcm_commit(void *buf, bool is_immediate)
 		return -1;
 
 	mutex_lock(&pBcmCtx->bcm_lock);
-	if (is_immediate) {
-		//ISPSS_BCMBUF_LogPrint(pBcmBuf);
-		ISPSS_BCMBUF_HardwareTrans(pBcmBuf, 0x0C);
-		isp_bcm_reset(pCoreBcmBuf);
-	} else {
-		d_bcm_cfgQ = pCoreBcmBuf->core_bcm_cfgQ;
-		if (ISPSS_BCMBUF_To_CFGQ(pBcmBuf, d_bcm_cfgQ) != ISPSS_OK)
-			pr_err("ISPSS_BCMBUF_To_CFGQ error!!!\n");
 
-		//ISPSS_BCMBUF_LogPrint(pBcmBuf);
-		//ISPSS_CFGQ_LogPrint(d_bcm_cfgQ);
-		if (ISPSS_BCMDHUB_CFGQ_Commit(d_bcm_cfgQ, CPCB_1, qid, 1) != ISPSS_OK) {
-			isp_bcm_reset(pCoreBcmBuf);
-			pr_err("ISPSS_BCMDHUB_CFGQ_Commit error!!!\n");
-		} else {
-			isp_bcm_reset(pCoreBcmBuf);
-			pr_debug("Commit queue success...qid[%d]\n", qid);
-		}
+	if (is_immediate) {
+		qid = BCM_SCHED_Q12;
+	}
+
+	d_bcm_cfgQ = pCoreBcmBuf->core_bcm_cfgQ;
+	ret = ISPSS_BCMBUF_To_CFGQ(pBcmBuf, d_bcm_cfgQ);
+	if (ret != ISPSS_OK) {
+		pr_err("ISPSS_BCMBUF_To_CFGQ error ret %d!!!\n", ret);
+		pr_err("Error buff: %p. size 0x%x\n", pBcmBuf, pBcmBuf->size);
+	}
+
+	//ISPSS_BCMBUF_LogPrint(pBcmBuf);
+	//ISPSS_CFGQ_LogPrint(d_bcm_cfgQ);
+	ret = ISPSS_BCMDHUB_CFGQ_Commit(d_bcm_cfgQ, CPCB_1, qid, 1);
+	if (ret != ISPSS_OK) {
+		isp_bcm_reset(pCoreBcmBuf);
+		pr_err("ISPSS_BCMDHUB_CFGQ_Commit error ret %d!!!\n", ret);
+	} else {
+		isp_bcm_reset(pCoreBcmBuf);
+		pr_debug("Commit queue success...qid[%d]\n", qid);
 	}
 	mutex_unlock(&pBcmCtx->bcm_lock);
 	return ret;

@@ -74,7 +74,11 @@
 #define VVCAM_ISP_WIDTH_MIN 32
 #define VVCAM_ISP_HEIGHT_MIN 16
 
+#ifdef DOLPHIN
+#define VVCAM_ISP_PORT_NR  2
+#else
 #define VVCAM_ISP_PORT_NR  4
+#endif
 enum vvcam_isp_port_pad_e {
     VVCAM_ISP_PORT_PAD_SINK = 0,
     VVCAM_ISP_PORT_PAD_SOURCE_MP,
@@ -169,6 +173,9 @@ struct vvcam_isp_dev {
     struct device *alloc_dev[MAX_MEMORY_DEVICE];
     struct isp_dma_buf *dnr3_buf;
     struct work_struct  isp_work;
+    struct task_struct *task;
+    wait_queue_head_t wq;
+    uint8_t process_done;
 #endif
 };
 

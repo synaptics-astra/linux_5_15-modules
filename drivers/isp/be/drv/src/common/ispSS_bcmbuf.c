@@ -292,10 +292,9 @@ static void ISPSS_BCMBUF_Commit_To_CFGQ(int intrType,
 			ispDhubChMap_TSB_BCM_R1, (INT)phy_start,
 			(INT)size, 0, 0, 0, 1, bcm_sched_cmd);
 
-	while (!(index =
-				BCM_SCHED_PushCmd(BCM_SCHED_Q13,
+	while (!(index = BCM_SCHED_PushCmd(BCM_SCHED_Q13,
 					bcm_sched_cmd, cfgQ->addr + cfgQ->len)))
-		;
+        usleep_range(2, 5);
 
 	cfgQ->len += index;
 
@@ -313,8 +312,10 @@ int ISPSS_BCMBUF_To_CFGQ(struct BCMBUF *pbcmbuf, struct DHUB_CFGQ *cfgQ)
 	UINT64 *start, *phy_start;
 	INT32 size, shm_offset;
 
-	if (!pbcmbuf)
+	if (!pbcmbuf) {
+		pr_err("%s: pbcmbuf is NULL\n", __func__);
 		return ISPSS_EBADPARAM;
+	}
 
 	if (pbcmbuf->subID == CPCB_1) {
 		start = pbcmbuf->dv1_head;
@@ -329,8 +330,10 @@ int ISPSS_BCMBUF_To_CFGQ(struct BCMBUF *pbcmbuf, struct DHUB_CFGQ *cfgQ)
 
 	size = (UINT64)pbcmbuf->writer-(UINT64)start;
 
-	if (size <= 0)
+	if (size <= 0) {
+		pr_err("%s: size is %d\n", __func__, size);
 		return ISPSS_EBADPARAM;
+	}
 
 	if (bcm_buffer_dummy_write(pbcmbuf, size/4)) {
 		// If dummy entry added then size inc by 8 (8 bytes per dummy entry)
@@ -461,6 +464,7 @@ int ISPSS_BCMDHUB_CFGQ_Commit(struct DHUB_CFGQ *cfgQ, int cpcbID, int intrType, 
 
 	do {
 		BCM_SCHED_GetFullSts(sched_qid, &FullSts);
+		usleep_range(2, 5);
 	} while (FullSts);
 
 	if (block) {
@@ -481,7 +485,7 @@ int ISPSS_BCMDHUB_CFGQ_Commit(struct DHUB_CFGQ *cfgQ, int cpcbID, int intrType, 
 			semaphore_clr_full(pSemHandle, dhubID);
 
 			status = semaphore_chk_full(pSemHandle, dhubID);
-			udelay(1);
+			usleep_range(5, 10);
 			counter++;
 			if (counter % 20000l == 0) {
 				ret = ISPSS_EBCMBUFFULL;
@@ -496,7 +500,7 @@ int ISPSS_BCMDHUB_CFGQ_Commit(struct DHUB_CFGQ *cfgQ, int cpcbID, int intrType, 
 			(UINT64)cfgQ->phy_addr, (INT)cfgQ->len*8, 0, 0, 0, 1, bcm_sched_cmd);
 
 	while (!BCM_SCHED_PushCmd(sched_qid, bcm_sched_cmd, NULL))
-		;
+		usleep_range(2, 10);
 	counter = 0;
 	if (block) {
 		pSemHandle = dhub_semaphore(&(pDhubHandle->dhub));
@@ -505,7 +509,7 @@ int ISPSS_BCMDHUB_CFGQ_Commit(struct DHUB_CFGQ *cfgQ, int cpcbID, int intrType, 
 
 		while (!status) {
 			status = semaphore_chk_full(pSemHandle, dhubID);
-			udelay(1);
+			usleep_range(5, 10);
 			counter++;
 			if (counter % 30000 == 0) {
 				pr_err("%s %d: sem full: %X qnum %d\n", __func__, __LINE__,
@@ -514,7 +518,6 @@ int ISPSS_BCMDHUB_CFGQ_Commit(struct DHUB_CFGQ *cfgQ, int cpcbID, int intrType, 
 				break;
 			}
 		}
-
 		semaphore_pop(pSemHandle, dhubID, 1);
 		semaphore_clr_full(pSemHandle, dhubID);
 	}

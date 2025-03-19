@@ -106,7 +106,16 @@ struct vvcam_isp_event_pkg {
     uint8_t data[2048];
 };
 
+#ifdef DOLPHIN
+struct vvcam_pad_mtr_update {
+    uint32_t port;
+};
+#endif
+
 #define VVCAM_ISP_IOC_BUFDONE    _IOWR('I',  BASE_VIDIOC_PRIVATE + 0, struct vvcam_isp_buf)
+#ifdef DOLPHIN
+#define VVCAM_ISP_IOC_MTR_UPDATE _IOW('I',  BASE_VIDIOC_PRIVATE + 1, struct vvcam_pad_mtr_update)
+#endif
 
 #ifdef __KERNEL__
 #include "vvcam_isp_driver.h"
