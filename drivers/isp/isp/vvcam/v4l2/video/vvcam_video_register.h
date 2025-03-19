@@ -65,8 +65,9 @@ enum vvcam_video_port_pad_e {
 	VVCAM_VIDEO_PORT_PAD_RAW,
 	VVCAM_VIDEO_PORT_PAD_NR,
 };
-#define VVCAM_VIDEO_CID_IOMMU_ENABLED      (VVCAM_VIDEO_CID_IOMMU_BASE + 0x0000)
-
+#define VVCAM_VIDEO_CID_IOMMU_ENABLED     (VVCAM_VIDEO_CID_VIDEO_BASE + 0x0000)
+#define VVCAM_VIDEO_CID_MIN_CAP_BUF_NUM   (VVCAM_VIDEO_CID_VIDEO_BASE + 0x0001)
+#define VVCAM_VIDEO_CID_VIDEO_MAX         (VVCAM_VIDEO_CID_VIDEO_BASE + 0x0010)
 #endif
 
 int vvcam_video_register(struct vvcam_media_dev *vvcam_mdev, int port);

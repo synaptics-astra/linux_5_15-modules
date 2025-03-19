@@ -865,7 +865,8 @@ static int vvcam_vidioc_g_ctrl(struct file *file, void *fh,
     int ret;
 
 #ifdef DOLPHIN
-    if (a->id == VVCAM_VIDEO_CID_IOMMU_ENABLED) {
+    if (a->id >= VVCAM_VIDEO_CID_VIDEO_BASE &&
+            a->id <= VVCAM_VIDEO_CID_VIDEO_MAX ) {
         ret = v4l2_g_ctrl(&vvcam_vdev->ctrl_handler, a);
     } else {
 #endif
@@ -901,7 +902,8 @@ static int vvcam_vidioc_s_ctrl(struct file *file, void *fh,
     int ret;
 
 #ifdef DOLPHIN
-    if (a->id == VVCAM_VIDEO_CID_IOMMU_ENABLED) {
+    if (a->id >= VVCAM_VIDEO_CID_VIDEO_BASE &&
+            a->id <= VVCAM_VIDEO_CID_VIDEO_MAX ) {
         ret = v4l2_s_ctrl(NULL, &vvcam_vdev->ctrl_handler, a);
     } else {
 #endif
@@ -938,12 +940,19 @@ static int vvcam_vidioc_g_ext_ctrls(struct file *file, void *fh,
     int ret;
 
 #ifdef DOLPHIN
-    if (a->controls->id == VVCAM_VIDEO_CID_IOMMU_ENABLED) {
-        ret = v4l2_g_ext_ctrls(&vvcam_vdev->ctrl_handler, vvcam_vdev->video,
-                            &vvcam_vdev->vvcam_mdev->mdev, a);
-    } else {
+    bool isp_ctrl = true;
+    switch(a->controls->id) {
+        case VVCAM_VIDEO_CID_IOMMU_ENABLED:
+        case VVCAM_VIDEO_CID_MIN_CAP_BUF_NUM:
+            isp_ctrl = false;
+            ret = v4l2_g_ext_ctrls(&vvcam_vdev->ctrl_handler, vvcam_vdev->video,
+                    &vvcam_vdev->vvcam_mdev->mdev, a);
+            break;
+    }
+    if (isp_ctrl) {
 #endif
         subdev = vvcam_video_remote_subdev(vvcam_vdev);
+
         if (subdev) {
     #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)
             pad = media_pad_remote_pad_first(&vvcam_vdev->pad);
@@ -975,10 +984,16 @@ static int vvcam_vidioc_s_ext_ctrls(struct file *file, void *fh,
     int ret;
 
 #ifdef DOLPHIN
-    if (a->controls->id == VVCAM_VIDEO_CID_IOMMU_ENABLED) {
-        ret = v4l2_s_ext_ctrls(NULL, &vvcam_vdev->ctrl_handler, vvcam_vdev->video,
-                                      &vvcam_vdev->vvcam_mdev->mdev, a);
-    } else {
+    bool isp_ctrl = true;
+    switch (a->controls->id) {
+        case VVCAM_VIDEO_CID_IOMMU_ENABLED:
+        case VVCAM_VIDEO_CID_MIN_CAP_BUF_NUM:
+            isp_ctrl = false;
+            ret = v4l2_s_ext_ctrls(NULL, &vvcam_vdev->ctrl_handler, vvcam_vdev->video,
+                    &vvcam_vdev->vvcam_mdev->mdev, a);
+            break;
+    }
+    if (isp_ctrl) {
 #endif
         subdev = vvcam_video_remote_subdev(vvcam_vdev);
         if (subdev) {
@@ -1226,7 +1241,7 @@ static int vvcam_video_vb2_queue_setup(struct vb2_queue *queue,
         return -EINVAL;
     }
 #ifdef DOLPHIN
-    *num_buffers = 8;
+    *num_buffers = vvcam_vdev->min_cap_buf_num;
 #endif
     return 0;
 }
@@ -1474,7 +1489,7 @@ static const struct media_entity_operations vvcam_video_entity_ops = {
 };
 
 #ifdef DOLPHIN
-static int vvcam_video_iommu_s_ctrl(struct v4l2_ctrl *ctrl)
+static int vvcam_video_s_ctrl(struct v4l2_ctrl *ctrl)
 {
     int ret = 0;
     struct vvcam_video_dev *vvcam_vdev =
@@ -1492,16 +1507,19 @@ static int vvcam_video_iommu_s_ctrl(struct v4l2_ctrl *ctrl)
             vvcam_vdev->mmu_enabled = ctrl->val;
         }
         break;
-        default:
-            dev_err(vvcam_vdev->vvcam_mdev->dev, "Unknown v4l2 ctrl id %d\n", ctrl->id);
-            return -EACCES;
+    case VVCAM_VIDEO_CID_MIN_CAP_BUF_NUM:
+        vvcam_vdev->min_cap_buf_num = ctrl->val;
+        break;
+    default:
+        dev_err(vvcam_vdev->vvcam_mdev->dev, "Unknown v4l2 ctrl id %d\n", ctrl->id);
+        return -EACCES;
     }
 
     return ret;
 
 }
 
-static int vvcam_video_iommu_g_ctrl(struct v4l2_ctrl *ctrl)
+static int vvcam_video_g_ctrl(struct v4l2_ctrl *ctrl)
 {
     int ret = 0;
     struct vvcam_video_dev *vvcam_vdev =
@@ -1512,7 +1530,10 @@ static int vvcam_video_iommu_g_ctrl(struct v4l2_ctrl *ctrl)
         ctrl->val = vvcam_vdev->mmu_enabled;
         ret = 0;
         break;
-
+    case VVCAM_VIDEO_CID_MIN_CAP_BUF_NUM:
+        ctrl->val = vvcam_vdev->min_cap_buf_num;
+        ret = 0;
+        break;
     default:
         dev_err(vvcam_vdev->vvcam_mdev->dev, "Unknown v4l2 ctrl id %d\n", ctrl->id);
         return -EACCES;
@@ -1520,13 +1541,13 @@ static int vvcam_video_iommu_g_ctrl(struct v4l2_ctrl *ctrl)
     return ret;
 }
 
-static const struct v4l2_ctrl_ops vvcam_video_iommu_ctrl_ops = {
-    .s_ctrl = vvcam_video_iommu_s_ctrl,
-    .g_volatile_ctrl = vvcam_video_iommu_g_ctrl,
+static const struct v4l2_ctrl_ops vvcam_video_ctrl_ops = {
+    .s_ctrl = vvcam_video_s_ctrl,
+    .g_volatile_ctrl = vvcam_video_g_ctrl,
 };
 
 const struct v4l2_ctrl_config vvcam_video_iommu_ctrl = {
-    .ops   = &vvcam_video_iommu_ctrl_ops,
+    .ops   = &vvcam_video_ctrl_ops,
     .id    = VVCAM_VIDEO_CID_IOMMU_ENABLED,
     .type  = V4L2_CTRL_TYPE_BOOLEAN,
     .flags = V4L2_CTRL_FLAG_VOLATILE | V4L2_CTRL_FLAG_EXECUTE_ON_WRITE,
@@ -1537,17 +1558,36 @@ const struct v4l2_ctrl_config vvcam_video_iommu_ctrl = {
     .def   = 1,
 };
 
+const struct v4l2_ctrl_config vvcam_video_min_cap_buf_num_ctrl = {
+    .ops   = &vvcam_video_ctrl_ops,
+    .id    = VVCAM_VIDEO_CID_MIN_CAP_BUF_NUM,
+    .type  = V4L2_CTRL_TYPE_INTEGER,
+    .flags = V4L2_CTRL_FLAG_VOLATILE | V4L2_CTRL_FLAG_EXECUTE_ON_WRITE,
+    .name  = "min_cap_buf_num",
+    .step  = 1,
+    .min   = 5,
+    .max   = 12,
+    .def   = 8,
+};
+
 int vvcam_video_iommu_ctrl_count(void)
 {
     //return ARRAY_SIZE(vvcam_video_iommu_ctrl);
     return 1;
 }
 
-int vvcam_video_iommu_ctrl_create(struct vvcam_video_dev *vvcam_vdev, int port)
+int vvcam_video_create_ctrls(struct vvcam_video_dev *vvcam_vdev, int port)
 {
     uint8_t pad_index = vvcam_vdev->port_num % VVCAM_VIDEO_PORT_PAD_NR;
 
+    /* IOMMU control */
     v4l2_ctrl_new_custom(&vvcam_vdev->ctrl_handler, &vvcam_video_iommu_ctrl, NULL);
+
+    if (vvcam_vdev->ctrl_handler.error) {
+        dev_err(vvcam_vdev->vvcam_mdev->dev, "IOMMU Control creation failed %d\n",
+                           vvcam_vdev->ctrl_handler.error);
+        return vvcam_vdev->ctrl_handler.error;
+    }
 
     if (pad_index == VVCAM_VIDEO_PORT_PAD_SP1 ||
             pad_index == VVCAM_VIDEO_PORT_PAD_RAW)
@@ -1555,11 +1595,17 @@ int vvcam_video_iommu_ctrl_create(struct vvcam_video_dev *vvcam_vdev, int port)
     else
         vvcam_vdev->mmu_enabled = vvcam_video_iommu_ctrl.def;
 
+    /* min_cap_buf control */
+    v4l2_ctrl_new_custom(&vvcam_vdev->ctrl_handler, &vvcam_video_min_cap_buf_num_ctrl, NULL);
+
     if (vvcam_vdev->ctrl_handler.error) {
-        dev_err(vvcam_vdev->vvcam_mdev->dev, "IOMMU Control creation failed %d\n",
+        dev_err(vvcam_vdev->vvcam_mdev->dev, "min_cap_buf control creation failed %d\n",
                            vvcam_vdev->ctrl_handler.error);
         return vvcam_vdev->ctrl_handler.error;
     }
+
+    vvcam_vdev->min_cap_buf_num = vvcam_video_min_cap_buf_num_ctrl.def;
+
     return 0;
 }
 #endif
@@ -1648,7 +1694,7 @@ int vvcam_video_register(struct vvcam_media_dev *vvcam_mdev, int port)
                                           vvcam_vdev->ctrl_handler.error);
         return vvcam_vdev->ctrl_handler.error;
     }
-    vvcam_video_iommu_ctrl_create(vvcam_vdev, port);
+    vvcam_video_create_ctrls(vvcam_vdev, port);
 #endif
     return 0;
 
