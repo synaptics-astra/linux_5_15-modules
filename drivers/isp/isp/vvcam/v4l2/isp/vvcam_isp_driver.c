@@ -513,19 +513,42 @@ static int vvcam_isp_pad_s_stream(struct v4l2_subdev *sd, void *arg)
     struct vvcam_pad_stream_status *pad_stream = (struct vvcam_pad_stream_status *)arg;
     struct vvcam_isp_dev *isp_dev = v4l2_get_subdevdata(sd);
     int ret = 0;
-
 #ifdef DOLPHIN
-    isp_dev->pad_data[pad_stream->pad].stream = pad_stream->param.status;
+    struct vvcam_isp_pad_data *cur_pad;
+    struct vvcam_vb2_buffer *pos =  NULL, *next = NULL;
+
+    cur_pad = &isp_dev->pad_data[pad_stream->pad];
+    cur_pad->stream = pad_stream->param.status;
     if (!pad_stream->param.status) {
         ret = vvcam_isp_pad_stream_off(isp_dev, pad_stream->pad,
                 pad_stream->param.iommu_ctx.iommu_enabled);
-        INIT_LIST_HEAD(&isp_dev->pad_data[pad_stream->pad].queue);
+        mutex_lock(&cur_pad->q_lock);
+        INIT_LIST_HEAD(&cur_pad->queue);
+        mutex_unlock(&cur_pad->q_lock);
     } else {
         ret = vvcam_isp_pad_stream_on(isp_dev, pad_stream->pad,
                 pad_stream->param.iommu_ctx.iommu_enabled);
     }
+
     if (!ret)
         ret = vvcam_isp_s_stream_event(isp_dev, pad_stream->pad, &pad_stream->param);
+    /* driver can return an error if hardware fails, in that
+     * case all buffers that have been already given by
+     * the @buf_queue callback are to be returned by the driver
+     * by calling vb2_buffer_done() with %VB2_BUF_STATE_QUEUED.
+     */
+    if (ret && pad_stream->param.status) {
+        mutex_lock(&cur_pad->q_lock);
+        if (!list_empty(&cur_pad->queue)) {
+            list_for_each_entry_safe(pos, next, &cur_pad->queue, list) {
+                if (pos) {
+                    vb2_buffer_done(&pos->vb.vb2_buf, VB2_BUF_STATE_QUEUED);
+                    list_del(&pos->list);
+                }
+            }
+        }
+        mutex_unlock(&cur_pad->q_lock);
+    }
 #else
     isp_dev->pad_data[pad_stream->pad].stream = pad_stream->status;
     if (pad_stream->status == 0)
