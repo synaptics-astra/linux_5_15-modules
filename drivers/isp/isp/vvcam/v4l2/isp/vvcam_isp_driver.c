@@ -82,6 +82,7 @@
 #endif
 #ifdef DOLPHIN
 #include "mtr_isp_wrap.h"
+#include "ispSS_shm.h"
 #include "isp_bcm.h"
 #include "ispbe_api.h"
 #include "isp_dma_heap.h"
@@ -97,6 +98,7 @@
 #ifdef DOLPHIN
 #define VVCAM_ISP_DEFAULT_I2C_BUS_ID   3
 #define VVCAM_ISP_DEFAULT_MIPI_ID   0
+#define RAW_4K_MAX_SIZE (3840*2160*2) // 4k 16bit bayer
 #endif
 
 struct vvcam_isp_mbus_fmt vvcam_isp_mp_fmts[] = {
@@ -209,6 +211,36 @@ static void get_pad_range(int port_id, uint8_t *pad_start, uint8_t *pad_end)
     }
 }
 
+static int process_3dnr_buffers(struct vvcam_isp_dev *isp_dev, void *bcm_buf, int port_id)
+{
+    int ret = 0;
+    uint32_t mtr_write_path = ISPSS_MTR_PATH_TDNR0_WR + port_id;
+    uint32_t mtr_read_path = ISPSS_MTR_PATH_TDNR0_RD + port_id;
+
+    ret = ISPSS_MTR_ConfigureMtr(NULL, // TDNR path doesn't need format to be passed
+                                    isp_dev->dnr3_buf[port_id].phy_address,
+                                    (unsigned long)NULL,
+                                    mtr_write_path,
+                                    bcm_buf);
+    if (ret == -1) {
+        pr_err("%s: 3DNR MTR Write configuration failed\n", __func__);
+        goto out; // Do not configure read path if write path fails
+    }
+
+    ret = ISPSS_MTR_ConfigureMtr(NULL, // TDNR path doesn't need format to be passed
+                                    isp_dev->dnr3_buf[port_id].phy_address,
+                                    (unsigned long)NULL,
+                                    mtr_read_path,
+                                    bcm_buf);
+    if (ret == -1) {
+        pr_err("%s: 3DNR MTR Read configuration failed\n", __func__);
+        goto out;
+    }
+
+out:
+    return ret;
+}
+
 static int process_pad_buffers(struct vvcam_isp_pad_data *cur_pad,
                         uint8_t pad, void *bcm_buf)
 {
@@ -241,12 +273,30 @@ static int process_pad_buffers(struct vvcam_isp_pad_data *cur_pad,
     return found ? ret : -1;
 }
 
+static uint8_t get_streaming_port(struct vvcam_isp_dev *isp_dev, uint8_t pad_start, uint8_t pad_end)
+{
+    uint8_t pad;
+    uint8_t port_id;
+
+    for (pad = pad_start; pad < pad_end; pad++) {
+        if (isp_dev->pad_data[pad].stream)
+            break;
+    }
+    if (pad < VVCAM_ISP_PORT_PAD_NR)
+        port_id = 0;
+    else
+        port_id = 1;
+
+    return port_id;
+}
+
 static int push_buf(struct vvcam_isp_dev *isp_dev, int port_id)
 {
     void *bcm_buf;
     uint8_t pad_start, pad_end, pad;
     int ret = -1;
     bool is_bcm_immediate = (isp_dev->mcm_mode == ISP_MCM_MODE_ENABLED) ? true : false;
+    uint8_t cur_stream_port;
 
     /* Check the BCM Queue to be used whether its free
      * Only for non MCM interrupt based Queue ise used
@@ -279,6 +329,17 @@ static int push_buf(struct vvcam_isp_dev *isp_dev, int port_id)
             break;
     }
 
+    if (isp_dev->dnr3_mmu_enable) {
+        if (port_id == -1)
+            cur_stream_port = get_streaming_port(isp_dev, pad_start, pad_end);
+        else
+            cur_stream_port = port_id;
+
+        ret = process_3dnr_buffers(isp_dev, bcm_buf, cur_stream_port);
+        if (ret != 0)
+            pr_err("%s: process_3dnr_buffers err\n", __func__);
+    }
+
     if(ret) {
         /* Since there is nothing needed to be done as,
          * no IOMMU is enabled or some error.
@@ -290,7 +351,10 @@ static int push_buf(struct vvcam_isp_dev *isp_dev, int port_id)
     /* Submit the configured BCM buffer with all possible,
      * IOMMU enabled pad's physical address for MTR cofig
      */
-    ret = isp_bcm_commit(bcm_buf, is_bcm_immediate);
+    mutex_lock(&isp_dev->mlock);
+    if (isp_dev->mtr_state != ISP_MTR_IDLE_STATE)
+        ret = isp_bcm_commit(bcm_buf, is_bcm_immediate);
+    mutex_unlock(&isp_dev->mlock);
     if (ret)
         pr_err("%s: BCM commit failed\n", __func__);
 
@@ -338,6 +402,74 @@ static int vvcam_isp_pad_buf_queue(struct v4l2_subdev *sd, void *arg)
 }
 
 #ifdef DOLPHIN
+static int isp_allocate_3dnr_buffer(struct vvcam_isp_3dnr_buffer *pIsp3dnrBuf)
+{
+    SHM_HANDLE shm_handle;
+
+    if (ispSS_SHM_Allocate(SHM_NONSECURE, RAW_4K_MAX_SIZE, 32,
+            &shm_handle, SHM_NONSECURE_NON_CONTIG) != SUCCESS) {
+        pr_err("Failed to allocate memory\n");
+        return -ENOMEM;
+    }
+    pIsp3dnrBuf->shm_handle = shm_handle;
+    ispSS_SHM_GetPageTableAddress(shm_handle, (void *)&pIsp3dnrBuf->phy_address);
+
+    return 0;
+}
+
+static void isp_free_3dnr_buffer(struct vvcam_isp_3dnr_buffer *pIsp3dnrBuf)
+{
+    if (pIsp3dnrBuf->phy_address)
+        ispSS_SHM_Release(pIsp3dnrBuf->shm_handle);
+    pIsp3dnrBuf->phy_address = 0;
+}
+
+static int vvcam_isp_create_3dnr_buffer(struct vvcam_isp_dev *isp_dev)
+{
+    int ret = 0;
+
+    ret = isp_allocate_3dnr_buffer(&isp_dev->dnr3_buf[0]);
+    if (ret != 0) {
+        pr_err("Failed to create denoise buffer-0\n");
+        return -ENOMEM;
+    }
+
+    // If MCM Mode is enabled allocate one more buffer
+    if (isp_dev->mcm_mode == ISP_MCM_MODE_ENABLED) {
+        ret = isp_allocate_3dnr_buffer(&isp_dev->dnr3_buf[1]);
+        if (ret != 0) {
+            pr_err("Failed to create denoise buffer-1\n");
+            isp_free_3dnr_buffer(&isp_dev->dnr3_buf[0]); // Free the 0th buffer
+            return -ENOMEM;
+        }
+    }
+
+    return 0;
+}
+
+static void vvcam_isp_destroy_3dnr_buffer(struct vvcam_isp_dev *isp_dev)
+{
+    isp_free_3dnr_buffer(&isp_dev->dnr3_buf[0]);
+
+    if (isp_dev->mcm_mode == ISP_MCM_MODE_ENABLED)
+        isp_free_3dnr_buffer(&isp_dev->dnr3_buf[1]);
+}
+
+static int vvcam_init_3dnr(struct vvcam_isp_dev *isp_dev)
+{
+    int ret = 0;
+
+    if (isp_dev->mcm_mode == ISP_MCM_MODE_ENABLED) {
+        // Currently 3DNR is disabled for MCM Mode
+        isp_dev->dnr3_mmu_enable = 0;
+    } else {
+        isp_dev->dnr3_mmu_enable = isp_dev->dnr3_mmu_ctrl_tmp;
+        if (isp_dev->dnr3_mmu_enable)
+            ret = vvcam_isp_create_3dnr_buffer(isp_dev);
+    }
+    return ret;
+}
+
 static void vvcam_enable_mtr_clock(void)
 {
     ISPSS_CA_ClockGateSharedResources(ISPSS_CLK_STATE_ENABLE);
@@ -357,6 +489,7 @@ static int vvcam_isp_pad_stream_on(struct vvcam_isp_dev *isp_dev, int pad,
     int ret = 0;
     struct vvcam_isp_pad_data *cur_pad = &isp_dev->pad_data[pad];
     struct device *dev =  isp_dev->dev;
+    uint8_t en_3dnr = 0;
 
     /* Skip the function when MMU is disabled and non MCM mode
      * For MCM mode BCM clock is needed irrespctive of MMU enable or not
@@ -384,6 +517,7 @@ static int vvcam_isp_pad_stream_on(struct vvcam_isp_dev *isp_dev, int pad,
         if (!isp_dev->mcm_ref_count) {
             vvcam_enable_mtr_clock();
             isp_dev->mtr_state = ISP_MTR_RUNNING_STATE;
+            en_3dnr = 1;
         }
         isp_dev->mcm_ref_count++;
         if (isp_dev->mcm_ref_count >= U8_MAX) {
@@ -404,6 +538,7 @@ static int vvcam_isp_pad_stream_on(struct vvcam_isp_dev *isp_dev, int pad,
             vvcam_enable_mtr_clock();
             isp_dev->mtr_state = ISP_MTR_RUNNING_STATE;
             isp_bcm_configure(path);
+            en_3dnr = 1;
         } else {
             /* Subsequent cases, only mux needs to be modified
             */
@@ -414,8 +549,18 @@ static int vvcam_isp_pad_stream_on(struct vvcam_isp_dev *isp_dev, int pad,
             if (isp_dev->bcm_conf_ref_count >= U8_MAX) {
                 dev_err(dev, "bcm_conf_ref_count variable overflow\n");
                 ret = -EINVAL;
+                goto unlock;
             }
         }
+    }
+
+    /* Enable 3DNR Buffer IOMMU based on control value received on first stream open.
+     * The control value from second stream open is ignored.
+     */
+    if (en_3dnr) {
+        ret = vvcam_init_3dnr(isp_dev);
+        if (!ret)
+            goto unlock;
     }
 
 unlock:
@@ -487,9 +632,14 @@ static int vvcam_isp_pad_stream_off(struct vvcam_isp_dev *isp_dev, int pad,
     }
 
     if (is_stop_bcm_clock) {
-        vvcam_disable_mtr_clock();
         isp_dev->mtr_state = ISP_MTR_IDLE_STATE;
+        if (isp_dev->dnr3_mmu_enable) {
+            vvcam_isp_destroy_3dnr_buffer(isp_dev);
+        }
+        vvcam_disable_mtr_clock();
     }
+    // Reset 3DNR MMU Flag
+    isp_dev->dnr3_mmu_enable = 0;
 
     for (pad_index = 0; pad_index < VVCAM_ISP_PAD_NR; pad_index++) {
         if (isp_dev->pad_data[pad_index].stream) {
@@ -518,8 +668,11 @@ static int vvcam_isp_pad_s_stream(struct v4l2_subdev *sd, void *arg)
     struct vvcam_vb2_buffer *pos =  NULL, *next = NULL;
 
     cur_pad = &isp_dev->pad_data[pad_stream->pad];
-    cur_pad->stream = pad_stream->param.status;
     if (!pad_stream->param.status) {
+        /* cur_pad->stream should be disabled even before stream OFF, so process_pad_buffers/
+         * ISPSS_MTR_ConfigureMtr is not called during stream_off.
+         */
+        cur_pad->stream = pad_stream->param.status;
         ret = vvcam_isp_pad_stream_off(isp_dev, pad_stream->pad,
                 pad_stream->param.iommu_ctx.iommu_enabled);
         mutex_lock(&cur_pad->q_lock);
@@ -528,6 +681,11 @@ static int vvcam_isp_pad_s_stream(struct v4l2_subdev *sd, void *arg)
     } else {
         ret = vvcam_isp_pad_stream_on(isp_dev, pad_stream->pad,
                 pad_stream->param.iommu_ctx.iommu_enabled);
+        /* cur_pad->stream should be enabled after stream ON, so process_pad_buffers/
+         * ISPSS_MTR_ConfigureMtr is not called until stream ON execution is complete
+         */
+        cur_pad->stream = pad_stream->param.status;
+        pad_stream->param.iommu_ctx.dnr3_mmu_en = isp_dev->dnr3_mmu_enable;
     }
 
     if (!ret)
@@ -1387,6 +1545,10 @@ static int vvcam_isp_probe(struct platform_device *pdev)
                                 VVCAM_ISP_PAD_NR, isp_dev->pads);
     if (ret)
        return ret;
+
+#ifdef DOLPHIN
+    isp_dev->dnr3_mmu_enable = 0;
+#endif
 
     ret = vvcam_isp_async_notifier(isp_dev);
     if (ret)

@@ -80,6 +80,11 @@ static int vvcam_isp_3dnr_s_ctrl(struct v4l2_ctrl *ctrl)
         case VVCAM_ISP_CID_3DNR_MANU_DELTA:
             ret = vvcam_isp_s_ctrl_event(isp_dev, isp_dev->ctrl_pad, ctrl);
             break;
+#ifdef DOLPHIN
+        case VVCAM_ISP_CID_3DNR_IOMMU_ENABLE:
+            isp_dev->dnr3_mmu_ctrl_tmp = ctrl->val;
+            break;
+#endif
 
         default:
             dev_err(isp_dev->dev, "unknow v4l2 ctrl id %d\n", ctrl->id);
@@ -113,6 +118,11 @@ static int vvcam_isp_3dnr_g_ctrl(struct v4l2_ctrl *ctrl)
         case VVCAM_ISP_CID_3DNR_STAT_DELTA:
             ret = vvcam_isp_g_ctrl_event(isp_dev, isp_dev->ctrl_pad, ctrl);
             break;
+#ifdef DOLPHIN
+        case VVCAM_ISP_CID_3DNR_IOMMU_ENABLE:
+            ctrl->val = isp_dev->dnr3_mmu_enable;
+            break;
+#endif
 
         default:
             dev_err(isp_dev->dev, "unknow v4l2 ctrl id %d\n", ctrl->id);
@@ -282,6 +292,19 @@ const struct v4l2_ctrl_config vvcam_isp_3dnr_ctrls[] = {
         .max  = 1023,
         .dims = {1, 0, 0, 0},
     },
+#ifdef DOLPHIN
+    {
+        .ops  = &vvcam_isp_3dnr_ctrl_ops,
+        .id   = VVCAM_ISP_CID_3DNR_IOMMU_ENABLE,
+        .type = V4L2_CTRL_TYPE_BOOLEAN,
+        .flags = V4L2_CTRL_FLAG_VOLATILE | V4L2_CTRL_FLAG_EXECUTE_ON_WRITE,
+        .name = "isp_3dnr_iommu_enable",
+        .step = 1,
+        .min  = 0,
+        .max  = 1,
+        .def  = 1,
+    },
+#endif
 };
 
 int vvcam_isp_3dnr_ctrl_count(void)
@@ -301,6 +324,14 @@ int vvcam_isp_3dnr_ctrl_create(struct vvcam_isp_dev *isp_dev)
                 vvcam_isp_3dnr_ctrls[i].name, isp_dev->ctrl_handler.error);
         }
     }
+
+#ifdef DOLPHIN
+    /* Update only the tmp receive control variable here. The actual control variable
+     * will be updated during stream_on.
+     */
+    isp_dev->dnr3_mmu_ctrl_tmp =
+        vvcam_isp_3dnr_ctrls[VVCAM_ISP_CID_3DNR_IOMMU_ENABLE - VVCAM_ISP_CID_3DNR_BASE].def;
+#endif
 
     return 0;
 

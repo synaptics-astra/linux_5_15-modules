@@ -88,7 +88,8 @@ INT32 ISPSS_MTR_ConfigureMtr(struct v4l2_format *f, uint32_t  YBaseAddr,
 	uint32_t out_width, out_height;
 	uint32_t bitDepth = 8;
 
-	if (path != ISPSS_MTR_PATH_TDNR0_WR) {
+	if (!((path == ISPSS_MTR_PATH_TDNR0_WR) || (path == ISPSS_MTR_PATH_TDNR1_WR)
+		|| (path == ISPSS_MTR_PATH_TDNR0_RD) || (path == ISPSS_MTR_PATH_TDNR1_RD))) {
 		if (f == NULL) {
 			pr_err("Input parameter is NULL\n");
 			return -1;
@@ -137,7 +138,8 @@ INT32 ISPSS_MTR_ConfigureMtr(struct v4l2_format *f, uint32_t  YBaseAddr,
 	// TODO - Revisit when MTR enabled
 	//ISPSS_MTR_Reset(&mtrConfigParam.ispMtrObj, NULL);
 	/* Set Mtr specific parameters */
-	if (path != ISPSS_MTR_PATH_TDNR0_WR) {
+	if (!((path == ISPSS_MTR_PATH_TDNR0_WR) || (path == ISPSS_MTR_PATH_TDNR1_WR)
+		|| (path == ISPSS_MTR_PATH_TDNR0_RD) || (path == ISPSS_MTR_PATH_TDNR1_RD))) {
 		switch (f->fmt.pix_mp.pixelformat) {
 		case V4L2_PIX_FMT_NV12:
 		case V4L2_PIX_FMT_NV12M:
@@ -152,7 +154,7 @@ INT32 ISPSS_MTR_ConfigureMtr(struct v4l2_format *f, uint32_t  YBaseAddr,
 			break;
 			//TODO:: add bayer format support
 		default:
-			pr_err("Format not supported\n");
+			pr_err("%s: Format not supported\n", __func__);
 			ret = ISPSS_MTR_PARAM_ERROR;
 			break;
 		}
@@ -215,8 +217,10 @@ INT32 ISPSS_MTR_StartThread(struct ISPSS_MTR_CONFIG_PARAM *mtrConfigParam, struc
 {
 	int ret = SUCCESS;
 	int isYuv = 1;
+	uint32_t path = mtrConfigParam->ispMtrObj.path;
 
-	if (f != NULL) {
+	if (f != NULL && (!((path == ISPSS_MTR_PATH_TDNR0_WR) || (path == ISPSS_MTR_PATH_TDNR1_WR)
+		|| (path == ISPSS_MTR_PATH_TDNR0_RD) || (path == ISPSS_MTR_PATH_TDNR1_RD)))) {
 		switch (f->fmt.pix_mp.pixelformat) {
 		case V4L2_PIX_FMT_NV12:
 		case V4L2_PIX_FMT_NV12M:
@@ -230,7 +234,7 @@ INT32 ISPSS_MTR_StartThread(struct ISPSS_MTR_CONFIG_PARAM *mtrConfigParam, struc
 			break;
 			//TODO:: add bayer format support
 		default:
-			pr_err("Format not supported\n");
+			pr_err("%s: Format not supported.\n", __func__);
 			ret = ISPSS_MTR_PARAM_ERROR;
 			break;
 		}

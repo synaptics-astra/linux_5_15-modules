@@ -76,7 +76,7 @@ struct vvcam_vb2_buffer {
 #ifdef DOLPHIN
 struct isp_iommu_context {
     u32 iommu_enabled;
-    u64 dnr3_pa;
+    u32 dnr3_mmu_en;
 };
 
 struct vvcam_stream_param {

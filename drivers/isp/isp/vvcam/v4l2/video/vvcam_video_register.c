@@ -79,6 +79,7 @@
 #include "mtr_isp_wrap.h"
 #include "isp_bcm.h"
 #include "ispSS_reg.h"
+#include "vvcam_isp_3dnr.h"
 #endif
 
 #ifdef DOLPHIN

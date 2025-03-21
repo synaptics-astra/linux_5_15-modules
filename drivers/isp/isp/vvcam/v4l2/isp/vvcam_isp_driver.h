@@ -66,6 +66,10 @@
 #include <media/videobuf2-dma-contig.h>
 #include "vvcam_v4l2_common.h"
 
+#ifdef DOLPHIN
+#include "ispSS_shm.h"
+#endif
+
 #define VVCAM_ISP_NAME "vvcam-isp-subdev"
 
 #define MAX_MEMORY_DEVICE       2
@@ -141,6 +145,13 @@ struct vvcam_isp_sensor_info {
 #endif
 };
 
+#ifdef DOLPHIN
+struct vvcam_isp_3dnr_buffer {
+    SHM_HANDLE shm_handle;
+    uint32_t phy_address;
+};
+#endif
+
 struct vvcam_isp_dev {
     phys_addr_t paddr;
     uint32_t regs_size;
@@ -175,11 +186,17 @@ struct vvcam_isp_dev {
     uint8_t mcm_ref_count;
     enum vvcam_isp_mtr_state_e mtr_state;
     struct device *alloc_dev[MAX_MEMORY_DEVICE];
-    struct isp_dma_buf *dnr3_buf;
     struct work_struct  isp_work;
     struct task_struct *task;
     wait_queue_head_t wq;
     uint8_t process_done;
+    struct vvcam_isp_3dnr_buffer dnr3_buf[VVCAM_ISP_PORT_NR];
+    /* 3DNR Control variables. 'dnr3_mmu_ctrl_tmp' receives the control from v4l2.
+     * 'dnr3_mmu_enable' is the actual control variable, which gets updated after checking
+     * the necessary conditions in stream_on.
+     */
+    uint8_t dnr3_mmu_ctrl_tmp; // Temp variable to receive control.
+    uint8_t dnr3_mmu_enable; // Actual control variable.
 #endif
 };
 
