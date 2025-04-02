@@ -1110,7 +1110,7 @@ static void hrx_load_default_settings(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	hrx_dev->tmds_valid_wait_count = 20;
 	hrx_dev->has_clock_wait_ms = 0;
-	hrx_dev->video_stable_wait_ms = 200;
+	hrx_dev->video_stable_wait_ms = 300;
 
 	syna_hrx_set_hpd(hrx_dev, 0);
 	syna_hrx_write_default_edid(hrx_dev);
