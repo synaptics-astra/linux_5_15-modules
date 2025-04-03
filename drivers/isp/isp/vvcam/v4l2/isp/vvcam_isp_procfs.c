@@ -100,12 +100,33 @@ static int vvcam_isp_procfs_info_show(struct seq_file *sfile, void *offset)
 #ifdef DOLPHIN
             seq_printf(sfile, "i2c_bus_id: %d\n", isp_dev->sensor_info[port].i2c_bus_id);
             seq_printf(sfile, "mipi_id   : %d\n", isp_dev->sensor_info[port].mipi_id);
+            seq_printf(sfile, "csi_clock_rate: %d\n", isp_dev->sensor_info[port].csi_clk_rate);
 #endif
             seq_printf(sfile, "*********************************\n");
         }
     }
 
     mutex_unlock(&isp_proc->lock);
+
+    return 0;
+}
+
+static int vvcam_isp_procfs_set_csi_clock(struct vvcam_isp_procfs *isp_proc,
+    int port, uint32_t clock_rate)
+{
+    struct vvcam_isp_dev *isp_dev;
+    uint32_t max_clock_rate = 0;
+
+    isp_dev = isp_proc->isp_dev;
+    max_clock_rate = (port == 0) ?
+        VVCAM_ISP_DEFAULT_CSI0_CLOCK_RATE : VVCAM_ISP_DEFAULT_CSI1_CLOCK_RATE;
+
+    if (clock_rate <= max_clock_rate) {
+        isp_dev->sensor_info[port].csi_clk_rate = clock_rate;
+    } else {
+        pr_err("%s: Error setting CSI%d clock ! Clock set to MAX\n", __func__, port);
+        isp_dev->sensor_info[port].csi_clk_rate = max_clock_rate;
+    }
 
     return 0;
 }
@@ -190,6 +211,12 @@ static int32_t vvcam_isp_proc_process(struct seq_file *sfile,
                 val = strsep(&kv_cur, kv_delim);
                 if (val && isdigit(*val)) {
                     isp_dev->sensor_info[port].mipi_id = (uint32_t)simple_strtoul(val, &end, 0);
+                }
+            } else if (strcmp(val, "csi_clock_rate") == 0) {
+                val = strsep(&kv_cur, kv_delim);
+                if (val && isdigit(*val)) {
+                    vvcam_isp_procfs_set_csi_clock(isp_proc, port,
+                        (uint32_t)simple_strtoul(val, &end, 0));
                 }
             }
 #endif

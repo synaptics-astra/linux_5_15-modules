@@ -75,6 +75,9 @@
 #define VVCAM_ISP_HEIGHT_MIN 16
 
 #ifdef DOLPHIN
+#define VVCAM_ISP_DEFAULT_CSI0_CLOCK_RATE 600000000
+#define VVCAM_ISP_DEFAULT_CSI1_CLOCK_RATE 300000000
+
 #define VVCAM_ISP_PORT_NR  2
 #else
 #define VVCAM_ISP_PORT_NR  4
@@ -134,6 +137,7 @@ struct vvcam_isp_sensor_info {
 #ifdef DOLPHIN
    uint8_t i2c_bus_id;
    uint8_t mipi_id;
+   uint32_t csi_clk_rate;
 #endif
 };
 

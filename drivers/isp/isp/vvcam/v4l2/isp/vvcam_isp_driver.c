@@ -1328,6 +1328,11 @@ static int vvcam_isp_parse_params(struct vvcam_isp_dev *isp_dev,
 #ifdef DOLPHIN
         isp_dev->sensor_info[port].i2c_bus_id = VVCAM_ISP_DEFAULT_I2C_BUS_ID;
         isp_dev->sensor_info[port].mipi_id = VVCAM_ISP_DEFAULT_MIPI_ID;
+
+        if (port == 0)
+            isp_dev->sensor_info[port].csi_clk_rate = VVCAM_ISP_DEFAULT_CSI0_CLOCK_RATE;
+        else
+            isp_dev->sensor_info[port].csi_clk_rate = VVCAM_ISP_DEFAULT_CSI1_CLOCK_RATE;
 #endif
     }
     fwnode_property_read_u32(of_fwnode_handle(pdev->dev.of_node),
