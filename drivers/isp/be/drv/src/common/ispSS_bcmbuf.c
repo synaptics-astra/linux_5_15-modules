@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2021 - 2023 Synaptics Incorporated
+ * Copyright (C) 2023 Synaptics Incorporated
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
+
 #include <linux/mutex.h>
 #include <linux/delay.h>
 
@@ -14,6 +15,8 @@
 #include "ispSS_api_dhub.h"
 #include "ispSS_shm.h"
 #include "ispbe_err.h"
+
+#define ISPSS_BE_TILE_WR 4
 
 extern struct HDL_dhub2d ISPSS_TSB_dhubHandle;
 static struct mutex gBCM_SUBMIT_lock;
@@ -43,7 +46,7 @@ INT ISPSS_BCMBUF_Create(struct BCMBUF *pbcmbuf, int size)
 
 	/* allocate memory for the buffer */
 	if (ispSS_SHM_Allocate(SHM_NONSECURE, size, 32, &pbcmbuf->handle,
-			SHM_NONSECURE_CONTIG) != SUCCESS)
+				SHM_NONSECURE_CONTIG) != SUCCESS)
 		return ISPSS_ENOMEM;
 
 	pbcmbuf->size = size;
@@ -295,7 +298,7 @@ static void ISPSS_BCMBUF_Commit_To_CFGQ(int intrType,
 
 	while (!(index = BCM_SCHED_PushCmd(BCM_SCHED_Q13,
 					bcm_sched_cmd, cfgQ->addr + cfgQ->len)))
-        usleep_range(2, 5);
+		usleep_range(2, 5);
 
 	cfgQ->len += index;
 
@@ -533,7 +536,7 @@ int ISPSS_BCMDHUB_CFGQ_Commit(struct DHUB_CFGQ *cfgQ, int cpcbID, int intrType, 
 			counter++;
 			if (counter % 30000 == 0) {
 				pr_err("%s %d: sem full: %X qnum %d\n", __func__, __LINE__,
-					status, intrType);
+						status, intrType);
 				ret = ISPSS_EBCMBUFFULL;
 				break;
 			}
@@ -563,7 +566,7 @@ INT ISPSS_CFGQ_Create(struct DHUB_CFGQ *pCfgQ, int size)
 {
 	//Allocate CfgQ
 	if (ispSS_SHM_Allocate(SHM_NONSECURE, size, 32, &pCfgQ->handle,
-			SHM_NONSECURE_CONTIG) != ISPSS_OK)
+				SHM_NONSECURE_CONTIG) != ISPSS_OK)
 		return (ISPSS_ENOMEM);
 
 	pCfgQ->len = 0;
@@ -584,3 +587,22 @@ INT ISPSS_CFGQ_Destroy(struct DHUB_CFGQ *pCfgQ)
 	return ISPSS_EBADCALL;
 }
 EXPORT_SYMBOL(ISPSS_CFGQ_Destroy);
+
+INT ISPSS_BCMBuffer_Full(int path)
+{
+	unsigned int qid = BCM_SCHED_Q8;
+	UNSG32 FullSts;
+
+	switch (path) {
+	case ISPSS_BE_TILE_WR:
+		qid = BCM_SCHED_Q8;
+		break;
+	default:
+		break;
+	}
+
+	BCM_SCHED_GetFullSts(qid, &FullSts);
+
+	return FullSts;
+}
+EXPORT_SYMBOL(ISPSS_BCMBuffer_Full);

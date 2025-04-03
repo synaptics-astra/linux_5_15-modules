@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2021 - 2023 Synaptics Incorporated
+ * Copyright (C) 2023 Synaptics Incorporated
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
+
 #include "ispbe_err.h"
 #include "ispSS_clkrst.h"
 #include "common.h"
@@ -227,6 +228,7 @@ INT ISPBE_CA_DeInitialize(void)
 
 	g_ispbe_ca_ctx.isrTaskExitFlag = 1;
 	ispss_enable_dhub_sem_intr(ISP_DHUBSEM_TSB_Scldn_intr1, 0);
+	ispss_enable_dhub_sem_intr(ISP_DHUBSEM_TSB_tile_intr, 0);
 	kthread_stop(g_ispbe_ca_ctx.ispbe_isr_handler_task);
 
 	g_ispbe_ca_ctx.is_created = 0;
@@ -255,22 +257,6 @@ INT ISPBE_MODULE_Init(enum ISPBE_MODULES module, struct ISPBE_CA_DRV_CTX module_
 
 	if (drv_ctx->fops.module_init != NULL) {
 		Ret = drv_ctx->fops.module_init();
-
-		if (module == ISPBE_MODULE_TILER) {
-			mutex_lock(&clkgate_ctx->ispbe_clkgate_mutex);
-			//TODO verify with tiler
-			ISPSS_CA_ClockGateSharedResources(ISPSS_CLK_STATE_ENABLE);
-			if (clkgate_ctx->ispbe_clkgate_module_refcnt[module] == 0) {
-				ISPSS_CLKRST_ISPBeModuleSetClockGateState(module,
-						ISPSS_CLKRST_CLK_STATE_ENABLE);
-				Ret = ispss_enable_dhub_sem_intr(drv_ctx->sem_id, 1);
-			}
-			clkgate_ctx->ispbe_clkgate_module_refcnt[module] += 1;
-			mutex_unlock(&clkgate_ctx->ispbe_clkgate_mutex);
-
-			//TODO Fix Client ID ?
-			drv_ctx->client_cb[0] = client_cb;
-		}
 	} else {
 		pr_err("%s: module_init fops doesn't exist !!\n", __func__);
 		Ret = ISPSS_EBADCALL;
@@ -295,23 +281,10 @@ INT ISPBE_MODULE_Destroy(enum ISPBE_MODULES module)
 	drv_ctx = &g_ispbe_ca_ctx.drv_ctx[module];
 	clkgate_ctx = &g_ispbe_ca_ctx.clkgate_ctx;
 
-	if (drv_ctx->fops.module_destroy != NULL) {
+	if (drv_ctx->fops.module_destroy != NULL)
 		Ret = drv_ctx->fops.module_destroy();
-		if (module == ISPBE_MODULE_TILER) {
-			mutex_lock(&clkgate_ctx->ispbe_clkgate_mutex);
-			if (clkgate_ctx->ispbe_clkgate_module_refcnt[module] > 0)
-				clkgate_ctx->ispbe_clkgate_module_refcnt[module] -= 1;
-			if (clkgate_ctx->ispbe_clkgate_module_refcnt[module] == 0) {
-				Ret = ispss_enable_dhub_sem_intr(drv_ctx->sem_id, 0);
-				ISPSS_CLKRST_ISPBeModuleSetClockGateState(module,
-						ISPSS_CLKRST_CLK_STATE_DISABLE);
-			}
-			mutex_unlock(&clkgate_ctx->ispbe_clkgate_mutex);
-			ISPSS_CA_ClockGateSharedResources(ISPSS_CLK_STATE_DISABLE);
-		}
-	} else {
+	else
 		Ret = ISPSS_EBADCALL;
-	}
 
 	return Ret;
 }
@@ -445,6 +418,7 @@ INT ISPBE_MODULE_PopRequest(enum ISPBE_MODULES module, INT clientID,
 
 	return Ret;
 }
+EXPORT_SYMBOL(ISPBE_MODULE_PopRequest);
 
 INT ISPBE_MODULE_ReleaseRequest(enum ISPBE_MODULES module, INT iClientId,
 		struct ISP_BE_RQST_MSG **pstRqstMsg)

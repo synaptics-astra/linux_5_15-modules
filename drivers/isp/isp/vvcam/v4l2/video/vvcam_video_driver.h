@@ -67,14 +67,14 @@
 #include <media/videobuf2-dma-contig.h>
 
 #ifdef VVCAM_SUBDEV_PLATFORM_REGISTER
- struct vvcam_v4l2_link {
+struct vvcam_v4l2_link {
     struct v4l2_subdev **local_subdev;
     bool local_is_video;
     uint32_t video_index;
     int local_pad;
     struct v4l2_subdev **remote_subdev;
     int remote_pad;
- };
+};
 #endif
 
 #define VVCAM_VIDEO_NAME "vvcam-video"
@@ -102,7 +102,7 @@ typedef enum {
     VVCAM_VIDEO_STATE_IDLE,
     VVCAM_VIDEO_STATE_STREAMING_STARTED,
     VVCAM_VIDEO_STATE_STREAMING_STOPPING,
-}VVCAM_VIDEO_STATE;
+} VVCAM_VIDEO_STATE;
 
 struct vvcam_video_dev {
     struct vvcam_video_params video_params;
@@ -118,10 +118,12 @@ struct vvcam_video_dev {
     struct v4l2_ctrl_handler ctrl_handler;
     uint8_t is_first_buffer;
     uint8_t mmu_enabled;
+    uint8_t tiler_enable;
     uint8_t port_num;
     uint8_t min_cap_buf_num;
     uint8_t sensor_out_state;
     VVCAM_VIDEO_STATE vvcam_video_state;
+    uint8_t tiler_started;
 #endif
 };
 

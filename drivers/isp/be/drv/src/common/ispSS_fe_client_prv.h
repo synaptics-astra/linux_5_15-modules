@@ -1,11 +1,12 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2021 - 2023 Synaptics Incorporated
+ * Copyright (C) 2023 Synaptics Incorporated
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
+
 #ifndef _ISPISS_FE_CLIENT_PRV_H_
 #define _ISPISS_FE_CLIENT_PRV_H_
 
@@ -14,6 +15,7 @@
 #include "ispSS_fe_client.h"
 #include "ovpdnSclWrap.h"
 #include "ispBE_common.h"
+#include "tileproc.h"
 
 #define INVALID_PACK_SEL -1
 #define baseAddr_OVPDNSCL   (MEMMAP_ISP_REG_BASE + ISPSS_MEMMAP_DNSCL_REG_BASE)
@@ -59,14 +61,16 @@ const INT rdClientPackSel[ISPSS_SRCFMT_MAX][ISP_CHANNEL_MAX][BIT_DEPTH_MAX] = {
 const INT wrClientAddress[ISP_WR_CHANNEL_MAX] = {
 	baseAddr_OVPDNSCL + RA_OVPDNSCLWRAP_OVPSCL_WR0,
 	baseAddr_OVPDNSCL+RA_OVPDNSCLWRAP_OVPSCL_WR1,
-	0, 0, 0, 0, 0, 0
+	baseAddr_TILE+RA_TILEPROC_TILEWRAP+RA_TILEWRAP_WR0,
+	baseAddr_TILE+RA_TILEPROC_TILEWRAP+RA_TILEWRAP_WR1,
+	0, 0, 0, 0
 };
-
 
 const INT rdClientAddress[ISP_RD_CHANNEL_MAX] = {
 	baseAddr_OVPDNSCL,
 	baseAddr_OVPDNSCL,
-	0, 0, 0, 0, 0, 0
+	baseAddr_TILE+RA_TILEPROC_ClientIFm,
+	baseAddr_TILE+RA_TILEPROC_ClientIFm,
+	0, 0, 0, 0
 };
-
 #endif

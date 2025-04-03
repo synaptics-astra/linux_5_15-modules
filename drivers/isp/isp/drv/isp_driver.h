@@ -1,11 +1,12 @@
-/* SPDX-License-Identifier: GPL-2.0 */
-/*
- * Copyright (C) 2021 - 2023 Synaptics Incorporated
+/* SPDX-License-Identifier: GPL-2.0
+ *
+ * Copyright (C) 2023 Synaptics Incorporated
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
+
 #ifndef __ISP_DRIVER_H__
 #define __ISP_DRIVER_H__
 
@@ -20,9 +21,9 @@
 #define ISP_DEVICE_NAME			"syna-isp"
 
 #define isp_module_err_str(retVal)                  \
-		(retVal ? "Failed" : "Done")
+	(retVal ? "Failed" : "Done")
 #define isp_module_is_invalid(mod)                  \
-		((mod < 0 || mod >= ISP_MODULE_MAX))
+	((mod < 0 || mod >= ISP_MODULE_MAX))
 
 typedef enum isp_module_names {
 	ISP_MODULE_CORE,
@@ -67,7 +68,7 @@ typedef struct isp_data_t {
 
 typedef int (*isp_mod_gen_fops)(isp_device *isp_dev, isp_module_ctx *mod_ctx);
 typedef long (*isp_mod_ioctl)(isp_device *isp_dev, isp_module_ctx *mod_ctx,
-			unsigned int cmd, unsigned long arg);
+		unsigned int cmd, unsigned long arg);
 
 typedef struct _isp_module_fops_t {
 	isp_mod_gen_fops probe;
@@ -86,6 +87,7 @@ typedef enum isp_ioctls_t {
 	ISP_SELECT_SENSOR,
 	ISP_SET_POWER,
 	ISP_MODULE_IOCTL,
+	ISP_GET_CLK,
 } ISP_IOCTLS;
 
 typedef isp_module_fops* (*isp_mod_get_fops)(void);

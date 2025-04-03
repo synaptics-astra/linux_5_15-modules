@@ -40,7 +40,8 @@ HEADER_PATH +=  $(ISP_INC_PATH)    \
 		-I$(src)/be/drv/src/common \
 		-I$(src)/be/drv/inc \
 		-I$(src)/be/v4l2/memops \
-		-I$(src)/be/v4l2/scaler
+		-I$(src)/be/v4l2/scaler \
+		-I$(src)/be/drv/src/tiler
 
 isp_be-objs += be/drv/src/intf/ispbe_api.o \
 		be/drv/src/common/ispSS_shm.o \
@@ -73,7 +74,8 @@ HEADER_PATH += -I$(src)/isp/vvcam/common \
 		-I$(src)/isp/vvcam/v4l2/isp/isp_ctrl \
 		-I$(src)/isp/vvcam/v4l2/isp \
 		-I$(src)/isp/vvcam/v4l2/common/ \
-		-I$(src)/be/v4lsubdev
+		-I$(src)/be/v4lsubdev \
+		-I$(src)/be/v4lsubdev/isp
 
 ccflags-y += $(HEADER_PATH)
 
@@ -90,7 +92,11 @@ vvcam_vb-objs += isp/vvcam/vb/vvcam_vb_driver.o \
 vvcam_isp_subdev-objs += isp/vvcam/v4l2/isp/vvcam_isp_driver.o \
 		isp/vvcam/v4l2/isp/vvcam_isp_event.o \
 		isp/vvcam/v4l2/isp/vvcam_isp_procfs.o \
-		isp/vvcam/v4l2/isp/isp_ctrl/vvcam_isp_ctrl.o
+		isp/vvcam/v4l2/isp/isp_ctrl/vvcam_isp_ctrl.o \
+		be/drv/src/tiler/ISP_BE_tile_api.o \
+		be/drv/src/tiler/ISP_BE_tile_apifuncs.o \
+		be/v4lsubdev/isp/tiler_drv_api.o \
+		be/v4lsubdev/isp/tiler_dbg.o
 
 vvcam_video-objs += isp/vvcam/v4l2/video/vvcam_video_driver.o \
 		isp/vvcam/v4l2/video/vvcam_video_register.o \

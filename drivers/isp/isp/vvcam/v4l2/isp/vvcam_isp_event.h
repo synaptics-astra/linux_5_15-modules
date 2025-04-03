@@ -67,6 +67,7 @@ enum vvcam_isp_vevent_id {
     VVCAM_ISP_EVENT_STREAMOFF,
     VVCAM_ISP_EVENT_S_CTRL,
     VVCAM_ISP_EVENT_G_CTRL,
+    VVCAM_ISP_EVENT_TILER_INTR,
     VVCAM_ISP_EVENT_MAX,
 };
 
@@ -124,6 +125,7 @@ int vvcam_isp_s_stream_event(struct vvcam_isp_dev *isp_dev, int pad,
 #endif
 int vvcam_isp_s_ctrl_event(struct vvcam_isp_dev *isp_dev, int pad, struct v4l2_ctrl *ctrl);
 int vvcam_isp_g_ctrl_event(struct vvcam_isp_dev *isp_dev, int pad, struct v4l2_ctrl *ctrl);
+int vvcam_isp_tiler_intr_event(struct vvcam_isp_dev *isp_dev, int pad);
 
 #endif
 

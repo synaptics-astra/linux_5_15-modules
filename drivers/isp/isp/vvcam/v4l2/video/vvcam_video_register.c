@@ -81,6 +81,7 @@
 #include "ispSS_reg.h"
 #include "vvcam_isp_3dnr.h"
 #include "mcm_event.h"
+#include "tiler_drv_api.h"
 #endif
 
 #ifdef DOLPHIN
@@ -336,6 +337,14 @@ static int vvcam_video_s_ctrl(struct v4l2_ctrl *ctrl)
             vvcam_vdev_pass_sensor_out_state(vvcam_vdev);
         }
         break;
+    case VVCAM_VIDEO_CID_TILER_ENABLED:
+        if ((pad_index == VVCAM_VIDEO_PORT_PAD_SP1)) {
+            vvcam_vdev->tiler_enable = ctrl->val;
+        } else {
+            vvcam_vdev->tiler_enable = 0;
+            ctrl->val = 0;
+        }
+        break;
     default:
         dev_err(vvcam_vdev->vvcam_mdev->dev, "Unknown v4l2 ctrl id %d\n", ctrl->id);
         return -EACCES;
@@ -362,6 +371,10 @@ static int vvcam_video_g_ctrl(struct v4l2_ctrl *ctrl)
         break;
     case VVCAM_VIDEO_CID_SENSOR_OUT_ENABLE:
         ctrl->val = vvcam_vdev->sensor_out_state;
+        ret = 0;
+        break;
+    case VVCAM_VIDEO_CID_TILER_ENABLED:
+        ctrl->val = vvcam_vdev->tiler_enable;
         ret = 0;
         break;
     default:
@@ -410,6 +423,17 @@ const struct v4l2_ctrl_config vvcam_video_ctrls[] = {
         .max   = 1,
         .def   = 0,
     },
+    {
+        .ops   = &vvcam_video_ctrl_ops,
+        .id    = VVCAM_VIDEO_CID_TILER_ENABLED,
+        .type  = V4L2_CTRL_TYPE_BOOLEAN,
+        .flags = V4L2_CTRL_FLAG_VOLATILE | V4L2_CTRL_FLAG_EXECUTE_ON_WRITE,
+        .name  = "tiler_enable",
+        .step  = 1,
+        .min   = 0,
+        .max   = 1,
+        .def   = 0,
+    },
 };
 
 int vvcam_video_ctrl_count(void)
@@ -442,6 +466,8 @@ int vvcam_video_create_ctrls(struct vvcam_video_dev *vvcam_vdev, int port)
         vvcam_video_ctrls[VVCAM_VIDEO_CID_MIN_CAP_BUF_NUM - VVCAM_VIDEO_CID_VIDEO_BASE].def;
     vvcam_vdev->sensor_out_state =
         vvcam_video_ctrls[VVCAM_VIDEO_CID_SENSOR_OUT_ENABLE - VVCAM_VIDEO_CID_VIDEO_BASE].def;
+    vvcam_vdev->tiler_enable =
+         vvcam_video_ctrls[VVCAM_VIDEO_CID_TILER_ENABLED - VVCAM_VIDEO_CID_VIDEO_BASE].def;
 
     return 0;
 }
@@ -493,7 +519,7 @@ static int vvcam_video_fourcc_to_mbus(uint32_t fourcc, uint32_t *mbus)
 
 #ifdef DOLPHIN
 static int vvcam_video_vfmt_to_mfmt(struct v4l2_format *f, struct v4l2_subdev_format *mfmt,
-            uint8_t mmu_enabled)
+        uint8_t mmu_enabled)
 #else
 static int vvcam_video_vfmt_to_mfmt(struct v4l2_format *f, struct v4l2_subdev_format *mfmt)
 #endif
@@ -571,7 +597,7 @@ static const struct v4l2_format_info *vvcam_video_vfmt_info(u32 format)
 }
 
 static int vvcam_video_mfmt_to_vfmt(struct v4l2_subdev_format *mfmt, struct v4l2_format *f,
-            uint8_t mmu_enabled)
+        uint8_t mmu_enabled)
 {
     int ret;
     const struct v4l2_format_info *info = NULL;
@@ -724,7 +750,7 @@ static int vvcam_video_destroy_pipeline(struct vvcam_video_dev *vvcam_vdev)
 }
 
 static int vvcam_videoc_querycap(struct file *file, void *priv,
-                                struct v4l2_capability *cap)
+        struct v4l2_capability *cap)
 {
     struct vvcam_video_dev *vvcam_vdev = video_drvdata(file);
     strlcpy(cap->driver, vvcam_vdev->video->name, sizeof(cap->driver));
@@ -736,7 +762,7 @@ static int vvcam_videoc_querycap(struct file *file, void *priv,
 }
 
 static int vvcam_videoc_enum_fmt_vid_cap(struct file *file, void *priv,
-                                        struct v4l2_fmtdesc *f)
+        struct v4l2_fmtdesc *f)
 {
     struct vvcam_video_dev *vvcam_vdev = video_drvdata(file);
     struct media_pad *pad;
@@ -783,9 +809,11 @@ static int vvcam_videoc_enum_fmt_vid_cap(struct file *file, void *priv,
 #ifdef DOLPHIN
 static int vvcam_video_try_size(struct v4l2_subdev_format *format)
 {
-    if ((format->pad > VVCAM_ISP_PORT_PAD_SOURCE_MP && format->pad < VVCAM_ISP_PORT_PAD_SOURCE_RAW)
+    int pad_index = format->pad % VVCAM_ISP_PORT_PAD_NR;
+
+    if ((pad_index > VVCAM_ISP_PORT_PAD_SOURCE_MP && pad_index < VVCAM_ISP_PORT_PAD_SOURCE_RAW)
             && (format->format.width > VVCAM_ISP_SECONDARY_PATH_WIDTH_MAX ||
-             format->format.height > VVCAM_ISP_SECONDARY_PATH_HEIGHT_MAX)) {
+                format->format.height > VVCAM_ISP_SECONDARY_PATH_HEIGHT_MAX)) {
         return -EINVAL;
     }
 
@@ -794,7 +822,7 @@ static int vvcam_video_try_size(struct v4l2_subdev_format *format)
 #endif
 
 static int vvcam_videoc_try_fmt_vid_cap(struct file *file, void *priv,
-                                        struct v4l2_format *f)
+        struct v4l2_format *f)
 {
     struct vvcam_video_dev *vvcam_vdev = video_drvdata(file);
     struct media_pad *pad;
@@ -809,9 +837,9 @@ static int vvcam_videoc_try_fmt_vid_cap(struct file *file, void *priv,
 #ifdef DOLPHIN
     if (f->type != V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE)
 #else
-    if (f->type != V4L2_BUF_TYPE_VIDEO_CAPTURE)
+        if (f->type != V4L2_BUF_TYPE_VIDEO_CAPTURE)
 #endif
-        return -EINVAL;
+            return -EINVAL;
 
     ret = vvcam_video_try_create_pipeline(vvcam_vdev);
     if (ret) {
@@ -846,8 +874,11 @@ static int vvcam_videoc_try_fmt_vid_cap(struct file *file, void *priv,
     if (ret) {
         return ret;
     }
+    /* SP1 has 4k support for tiler */
+    if (!(((sd_fmt.pad % VVCAM_ISP_PORT_PAD_NR) == VVCAM_ISP_PORT_PAD_SOURCE_SP1)
+                && vvcam_vdev->tiler_enable))
+        ret = vvcam_video_try_size(&sd_fmt);
 
-    ret = vvcam_video_try_size(&sd_fmt);
 #else
     ret = vvcam_video_mfmt_to_vfmt(&sd_fmt, f);
 #endif
@@ -856,7 +887,7 @@ static int vvcam_videoc_try_fmt_vid_cap(struct file *file, void *priv,
 }
 
 static int vvcam_videoc_s_fmt_vid_cap(struct file *file, void *priv,
-                                    struct v4l2_format *f)
+        struct v4l2_format *f)
 {
     struct vvcam_video_dev *vvcam_vdev = video_drvdata(file);
     struct vb2_queue *queue = &vvcam_vdev->queue;
@@ -878,9 +909,9 @@ static int vvcam_videoc_s_fmt_vid_cap(struct file *file, void *priv,
     //since RGB IOMMU feature is not ready disabling IOMMU for RGB
     if ((f->fmt.pix_mp.pixelformat == V4L2_PIX_FMT_BGR24) ||
             (f->fmt.pix_mp.pixelformat == V4L2_PIX_FMT_RGB24)) {
-            vvcam_vdev->mmu_enabled = 0;
-            pr_info("%s: mmu is disabled for format %s \n",
-                    __func__, (char *)&f->fmt.pix_mp.pixelformat);
+        vvcam_vdev->mmu_enabled = 0;
+        pr_info("%s: mmu is disabled for format %s \n",
+                __func__, (char *)&f->fmt.pix_mp.pixelformat);
     }
 #endif
     ret = vvcam_videoc_try_fmt_vid_cap(file, priv, f);
@@ -901,6 +932,10 @@ static int vvcam_videoc_s_fmt_vid_cap(struct file *file, void *priv,
 
 #ifdef DOLPHIN
     vvcam_video_vfmt_to_mfmt(f, &sd_fmt, vvcam_vdev->mmu_enabled);
+    v4l2_format_pad.pad = pad->index;
+    v4l2_format_pad.v4l2_format = *f;
+    v4l2_format_pad.tiler_enable = vvcam_vdev->tiler_enable;
+    v4l2_subdev_call(subdev, core, ioctl, VVCAM_PAD_SET_FORMAT, &v4l2_format_pad);
 #else
     vvcam_video_vfmt_to_mfmt(f, &sd_fmt);
 #endif
@@ -915,16 +950,11 @@ static int vvcam_videoc_s_fmt_vid_cap(struct file *file, void *priv,
             f->fmt.pix.sizeimage, (char *)&f->fmt.pix.pixelformat);
     print_v4l2_pix_format_mplane(&f->fmt.pix_mp);
 
-#ifdef DOLPHIN
-    v4l2_format_pad.pad = pad->index;
-    v4l2_format_pad.v4l2_format = *f;
-    v4l2_subdev_call(subdev, core, ioctl, VVCAM_PAD_SET_FORMAT, &v4l2_format_pad);
-#endif
     return 0;
 }
 
 static int vvcam_videoc_g_fmt_vid_cap(struct file *file, void *fh,
-                                struct v4l2_format *f)
+        struct v4l2_format *f)
 {
     struct vvcam_video_dev *vvcam_vdev = video_drvdata(file);
     int ret;
@@ -932,9 +962,9 @@ static int vvcam_videoc_g_fmt_vid_cap(struct file *file, void *fh,
 #ifdef DOLPHIN
     if (f->type != V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE)
 #else
-    if (f->type != V4L2_BUF_TYPE_VIDEO_CAPTURE)
+        if (f->type != V4L2_BUF_TYPE_VIDEO_CAPTURE)
 #endif
-        return -EINVAL;
+            return -EINVAL;
 
     ret = vvcam_video_try_create_pipeline(vvcam_vdev);
     if (ret) {
@@ -947,7 +977,7 @@ static int vvcam_videoc_g_fmt_vid_cap(struct file *file, void *fh,
 }
 
 static int vvcam_videoc_reqbufs(struct file *file, void *priv,
-            struct v4l2_requestbuffers *p)
+        struct v4l2_requestbuffers *p)
 {
     struct vvcam_video_dev *vvcam_vdev = video_drvdata(file);
     struct media_pad *pad;
@@ -981,7 +1011,7 @@ static int vvcam_videoc_reqbufs(struct file *file, void *priv,
 }
 
 static int vvcam_videoc_enum_input(struct file *file, void *fh,
-                                struct v4l2_input *input)
+        struct v4l2_input *input)
 {
     if (input->index > 0)
         return -EINVAL;
@@ -1004,7 +1034,7 @@ static int vvcam_videoc_s_input(struct file *file, void *fh, unsigned int input)
 }
 
 static int vvcam_videoc_queryctrl(struct file *file, void *fh,
-                struct v4l2_queryctrl *a)
+        struct v4l2_queryctrl *a)
 {
     struct vvcam_video_dev *vvcam_vdev = video_drvdata(file);
     struct media_pad *pad;
@@ -1026,7 +1056,7 @@ static int vvcam_videoc_queryctrl(struct file *file, void *fh,
         pad_query_ctrl.pad = pad->index;
         pad_query_ctrl.query_ctrl = a;
         ret = v4l2_subdev_call(subdev, core, ioctl,
-                        VVCAM_PAD_QUERYCTRL, &pad_query_ctrl);
+                VVCAM_PAD_QUERYCTRL, &pad_query_ctrl);
 
     } else {
         return -ENOTTY;
@@ -1041,7 +1071,7 @@ static int vvcam_videoc_queryctrl(struct file *file, void *fh,
 }
 
 static int vvcam_videoc_query_ext_ctrl(struct file *file, void *fh,
-                struct v4l2_query_ext_ctrl *a)
+        struct v4l2_query_ext_ctrl *a)
 {
     struct vvcam_video_dev *vvcam_vdev = video_drvdata(file);
     struct media_pad *pad;
@@ -1063,7 +1093,7 @@ static int vvcam_videoc_query_ext_ctrl(struct file *file, void *fh,
         pad_query_ext_ctrl.pad = pad->index;
         pad_query_ext_ctrl.query_ext_ctrl = a;
         ret = v4l2_subdev_call(subdev, core, ioctl,
-                        VVCAM_PAD_QUERY_EXT_CTRL, &pad_query_ext_ctrl);
+                VVCAM_PAD_QUERY_EXT_CTRL, &pad_query_ext_ctrl);
 
     } else {
         return -ENOTTY;
@@ -1078,7 +1108,7 @@ static int vvcam_videoc_query_ext_ctrl(struct file *file, void *fh,
 }
 
 static int vvcam_vidioc_g_ctrl(struct file *file, void *fh,
-            struct v4l2_control *a)
+        struct v4l2_control *a)
 {
     struct vvcam_video_dev *vvcam_vdev = video_drvdata(file);
     struct media_pad *pad;
@@ -1095,15 +1125,15 @@ static int vvcam_vidioc_g_ctrl(struct file *file, void *fh,
         subdev = vvcam_video_remote_subdev(vvcam_vdev);
         if (subdev) {
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)
-        pad = media_pad_remote_pad_first(&vvcam_vdev->pad);
+            pad = media_pad_remote_pad_first(&vvcam_vdev->pad);
 #else
-        pad = media_entity_remote_pad(&vvcam_vdev->pad);
+            pad = media_entity_remote_pad(&vvcam_vdev->pad);
 #endif
-        memset(&pad_control, 0, sizeof(pad_control));
-        pad_control.pad = pad->index;
-        pad_control.control = a;
-        ret = v4l2_subdev_call(subdev, core, ioctl,
-                        VVCAM_PAD_G_CTRL, &pad_control);
+            memset(&pad_control, 0, sizeof(pad_control));
+            pad_control.pad = pad->index;
+            pad_control.control = a;
+            ret = v4l2_subdev_call(subdev, core, ioctl,
+                    VVCAM_PAD_G_CTRL, &pad_control);
 
         } else {
             return -ENOTTY;
@@ -1115,7 +1145,7 @@ static int vvcam_vidioc_g_ctrl(struct file *file, void *fh,
 }
 
 static int vvcam_vidioc_s_ctrl(struct file *file, void *fh,
-                 struct v4l2_control *a)
+        struct v4l2_control *a)
 {
     struct vvcam_video_dev *vvcam_vdev = video_drvdata(file);
     struct media_pad *pad;
@@ -1131,16 +1161,16 @@ static int vvcam_vidioc_s_ctrl(struct file *file, void *fh,
 #endif
         subdev = vvcam_video_remote_subdev(vvcam_vdev);
         if (subdev) {
-    #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)
             pad = media_pad_remote_pad_first(&vvcam_vdev->pad);
-    #else
+#else
             pad = media_entity_remote_pad(&vvcam_vdev->pad);
-    #endif
+#endif
             memset(&pad_control, 0, sizeof(pad_control));
             pad_control.pad = pad->index;
             pad_control.control = a;
             ret = v4l2_subdev_call(subdev, core, ioctl,
-                            VVCAM_PAD_S_CTRL, &pad_control);
+                    VVCAM_PAD_S_CTRL, &pad_control);
 
         } else {
             return -ENOTTY;
@@ -1153,7 +1183,7 @@ static int vvcam_vidioc_s_ctrl(struct file *file, void *fh,
 }
 
 static int vvcam_vidioc_g_ext_ctrls(struct file *file, void *fh,
-                struct v4l2_ext_controls *a)
+        struct v4l2_ext_controls *a)
 {
     struct vvcam_video_dev *vvcam_vdev = video_drvdata(file);
     struct media_pad *pad;
@@ -1168,23 +1198,23 @@ static int vvcam_vidioc_g_ext_ctrls(struct file *file, void *fh,
             a->controls->id <= VVCAM_VIDEO_CID_VIDEO_MAX) {
         isp_ctrl = false;
         ret = v4l2_g_ext_ctrls(&vvcam_vdev->ctrl_handler, vvcam_vdev->video,
-                    &vvcam_vdev->vvcam_mdev->mdev, a);
+                &vvcam_vdev->vvcam_mdev->mdev, a);
     }
     if (isp_ctrl) {
 #endif
         subdev = vvcam_video_remote_subdev(vvcam_vdev);
 
         if (subdev) {
-    #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)
             pad = media_pad_remote_pad_first(&vvcam_vdev->pad);
-    #else
+#else
             pad = media_entity_remote_pad(&vvcam_vdev->pad);
-    #endif
+#endif
             memset(&pad_ext_controls, 0, sizeof(pad_ext_controls));
             pad_ext_controls.pad = pad->index;
             pad_ext_controls.ext_controls = a;
             ret = v4l2_subdev_call(subdev, core, ioctl,
-                            VVCAM_PAD_G_EXT_CTRLS, &pad_ext_controls);
+                    VVCAM_PAD_G_EXT_CTRLS, &pad_ext_controls);
         } else {
             return -ENOTTY;
         }
@@ -1196,7 +1226,7 @@ static int vvcam_vidioc_g_ext_ctrls(struct file *file, void *fh,
 }
 
 static int vvcam_vidioc_s_ext_ctrls(struct file *file, void *fh,
-               struct v4l2_ext_controls *a)
+        struct v4l2_ext_controls *a)
 {
     struct vvcam_video_dev *vvcam_vdev = video_drvdata(file);
     struct media_pad *pad;
@@ -1211,22 +1241,22 @@ static int vvcam_vidioc_s_ext_ctrls(struct file *file, void *fh,
             a->controls->id <= VVCAM_VIDEO_CID_VIDEO_MAX) {
         isp_ctrl = false;
         ret = v4l2_s_ext_ctrls(NULL, &vvcam_vdev->ctrl_handler, vvcam_vdev->video,
-                    &vvcam_vdev->vvcam_mdev->mdev, a);
+                &vvcam_vdev->vvcam_mdev->mdev, a);
     }
     if (isp_ctrl) {
 #endif
         subdev = vvcam_video_remote_subdev(vvcam_vdev);
         if (subdev) {
-    #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)
             pad = media_pad_remote_pad_first(&vvcam_vdev->pad);
-    #else
+#else
             pad = media_entity_remote_pad(&vvcam_vdev->pad);
-    #endif
+#endif
             memset(&pad_ext_controls, 0, sizeof(pad_ext_controls));
             pad_ext_controls.pad = pad->index;
             pad_ext_controls.ext_controls = a;
             ret = v4l2_subdev_call(subdev, core, ioctl,
-                            VVCAM_PAD_S_EXT_CTRLS, &pad_ext_controls);
+                    VVCAM_PAD_S_EXT_CTRLS, &pad_ext_controls);
 
         } else {
             return -ENOTTY;
@@ -1239,7 +1269,7 @@ static int vvcam_vidioc_s_ext_ctrls(struct file *file, void *fh,
 }
 
 static int vvcam_vidioc_try_ext_ctrls(struct file *file, void *fh,
-                struct v4l2_ext_controls *a)
+        struct v4l2_ext_controls *a)
 {
     struct vvcam_video_dev *vvcam_vdev = video_drvdata(file);
     struct media_pad *pad;
@@ -1258,7 +1288,7 @@ static int vvcam_vidioc_try_ext_ctrls(struct file *file, void *fh,
         pad_ext_controls.pad = pad->index;
         pad_ext_controls.ext_controls = a;
         ret = v4l2_subdev_call(subdev, core, ioctl,
-                        VVCAM_PAD_TRY_EXT_CTRLS, &pad_ext_controls);
+                VVCAM_PAD_TRY_EXT_CTRLS, &pad_ext_controls);
 
     } else {
         return -ENOTTY;
@@ -1268,7 +1298,7 @@ static int vvcam_vidioc_try_ext_ctrls(struct file *file, void *fh,
 }
 
 static int vvcam_vidioc_querymenu(struct file *file, void *fh,
-                struct v4l2_querymenu *a)
+        struct v4l2_querymenu *a)
 {
     struct vvcam_video_dev *vvcam_vdev = video_drvdata(file);
     struct media_pad *pad;
@@ -1287,7 +1317,7 @@ static int vvcam_vidioc_querymenu(struct file *file, void *fh,
         pad_querymenu.pad = pad->index;
         pad_querymenu.querymenu = a;
         ret = v4l2_subdev_call(subdev, core, ioctl,
-                        VVCAM_PAD_QUERYMENU, &pad_querymenu);
+                VVCAM_PAD_QUERYMENU, &pad_querymenu);
 
     } else {
         return -ENOTTY;
@@ -1297,7 +1327,7 @@ static int vvcam_vidioc_querymenu(struct file *file, void *fh,
 }
 
 static int vvcam_videoc_subscribe_event(struct v4l2_fh *fh,
-                                const struct v4l2_event_subscription *sub)
+        const struct v4l2_event_subscription *sub)
 {
     int ret;
     switch (sub->type) {
@@ -1342,11 +1372,11 @@ static const struct v4l2_ioctl_ops vvcam_video_ioctl_ops = {
     .vidioc_g_input             = vvcam_videoc_g_input,
     .vidioc_s_input             = vvcam_videoc_s_input,
     /*.vidioc_g_selection         = vvcam_videoc_g_selection,
-    .vidioc_s_selection         = vvcam_videoc_s_selection,
-    .vidioc_g_parm              = vvcam_videoc_g_parm,
-    .vidioc_s_parm              = vvcam_videoc_s_parm,
-    .vidioc_enum_framesizes     = vvcam_videoc_enum_framesizes,
-    .vidioc_enum_frameintervals = vvcam_videoc_enum_frmaeintervals,*/
+      .vidioc_s_selection         = vvcam_videoc_s_selection,
+      .vidioc_g_parm              = vvcam_videoc_g_parm,
+      .vidioc_s_parm              = vvcam_videoc_s_parm,
+      .vidioc_enum_framesizes     = vvcam_videoc_enum_framesizes,
+      .vidioc_enum_frameintervals = vvcam_videoc_enum_frmaeintervals,*/
     .vidioc_queryctrl           = vvcam_videoc_queryctrl,
     .vidioc_query_ext_ctrl      = vvcam_videoc_query_ext_ctrl,
     .vidioc_g_ctrl              = vvcam_vidioc_g_ctrl,
@@ -1360,7 +1390,7 @@ static const struct v4l2_ioctl_ops vvcam_video_ioctl_ops = {
 };
 
 static __poll_t vvcam_video_poll(struct file *file,
-                        struct poll_table_struct *wait)
+        struct poll_table_struct *wait)
 {
     struct v4l2_fh *fh = file->private_data;
     if (!list_empty(&fh->subscribed)) {
@@ -1377,12 +1407,12 @@ static int vvcam_video_mmap(struct file *file, struct vm_area_struct *vma)
     int ret;
 
     if (vvcam_vdev->video->queue->owner &&
-        (vvcam_vdev->video->queue->owner == fh)) {
-       return vb2_fop_mmap(file, vma);
+            (vvcam_vdev->video->queue->owner == fh)) {
+        return vb2_fop_mmap(file, vma);
     } else {
         ret = remap_pfn_range(vma, vma->vm_start, vma->vm_pgoff,
-                            vma->vm_end - vma->vm_start,
-                            vma->vm_page_prot);
+                vma->vm_end - vma->vm_start,
+                vma->vm_page_prot);
         return ret;
     }
 }
@@ -1442,10 +1472,10 @@ static const struct v4l2_file_operations vvcam_video_fops = {
 };
 
 static int vvcam_video_vb2_queue_setup(struct vb2_queue *queue,
-                                    unsigned int *num_buffers,
-                                    unsigned int *num_planes,
-                                    unsigned int sizes[],
-                                    struct device *alloc_devs[])
+        unsigned int *num_buffers,
+        unsigned int *num_planes,
+        unsigned int sizes[],
+        struct device *alloc_devs[])
 {
     struct vvcam_video_dev *vvcam_vdev = queue->drv_priv;
     struct vvcam_media_dev *vvcam_mdev = vvcam_vdev->vvcam_mdev;
@@ -1546,6 +1576,9 @@ static int vvcam_video_vb2_buf_prepare(struct vb2_buffer *vb)
             buf->planes[i].size     = format->fmt.pix_mp.plane_fmt[i].sizeimage;
 
             buf->is_pushed_queue = 0;
+#ifdef DOLPHIN
+            buf->is_pushed_tiler = 0;
+#endif
             vb2_set_plane_payload(vb, i, buf->planes[i].size);
         }
 #ifdef DOLPHIN
@@ -1556,6 +1589,7 @@ static int vvcam_video_vb2_buf_prepare(struct vb2_buffer *vb)
                         buf->planes[1].dma_addr,
                         vvcam_isp_get_mtr_path(pad->index), NULL);
                 buf->is_pushed_queue = 1;
+                buf->is_pushed_tiler = 0;
             }
             if (!vvcam_vdev->is_first_buffer)
                 vvcam_vdev->is_first_buffer++;
@@ -1573,7 +1607,7 @@ static void vvcam_video_vb2_buf_queue(struct vb2_buffer *vb)
     struct vvcam_video_dev *vvcam_vdev = vb->vb2_queue->drv_priv;
     struct vb2_v4l2_buffer *vbuf = to_vb2_v4l2_buffer(vb);
     struct vvcam_vb2_buffer *buf = container_of(vbuf,
-                        struct vvcam_vb2_buffer, vb);
+            struct vvcam_vb2_buffer, vb);
     struct media_pad *pad;
     struct v4l2_subdev *subdev;
     struct vvcam_pad_buf pad_buf;
@@ -1588,6 +1622,7 @@ static void vvcam_video_vb2_buf_queue(struct vb2_buffer *vb)
 #endif
         memset(&pad_buf, 0, sizeof(pad_buf));
         pad_buf.pad = pad->index;
+        pad_buf.tiler_enable = vvcam_vdev->tiler_enable;
         pad_buf.buf = buf;
         v4l2_subdev_call(subdev, core, ioctl, VVCAM_PAD_BUF_QUEUE, &pad_buf);
     }
@@ -1597,9 +1632,9 @@ static void vvcam_video_vb2_buf_queue(struct vb2_buffer *vb)
 
 
 static int vvcam_video_vb2_start_streaming(struct vb2_queue *queue,
-                                        unsigned int count)
+        unsigned int count)
 {
-   struct vvcam_video_dev *vvcam_vdev = queue->drv_priv;
+    struct vvcam_video_dev *vvcam_vdev = queue->drv_priv;
     struct media_pad *pad;
     struct v4l2_subdev *subdev;
     struct vvcam_pad_stream_status stream_status;
@@ -1616,9 +1651,10 @@ static int vvcam_video_vb2_start_streaming(struct vb2_queue *queue,
         memset(&stream_status.param.ctrl_ctx, 0, sizeof(struct isp_ctrl_context));
         stream_status.param.ctrl_ctx.iommu_enabled = vvcam_vdev->mmu_enabled;
         stream_status.param.ctrl_ctx.sensor_out_state = vvcam_vdev->sensor_out_state;
+        stream_status.param.ctrl_ctx.tiler_enable  = vvcam_vdev->tiler_enable;
         stream_status.param.status = 1;
-        dev_info(vvcam_vdev->vvcam_mdev->dev, "%s: mmu %d\n",
-                __func__, vvcam_vdev->mmu_enabled);
+        dev_info(vvcam_vdev->vvcam_mdev->dev, "%s: mmu %d, tiler %d\n",
+                __func__, vvcam_vdev->mmu_enabled, vvcam_vdev->tiler_enable);
 #else
         stream_status.status = 1;
 #endif
@@ -1651,7 +1687,6 @@ static void vvcam_video_vb2_stop_streaming(struct vb2_queue *queue)
         stream_status.pad = pad->index;
 #ifdef DOLPHIN
         stream_status.param.ctrl_ctx.iommu_enabled = vvcam_vdev->mmu_enabled;
-        stream_status.param.status = 0;
 #else
         stream_status.status = 0;
 #endif
@@ -1668,6 +1703,7 @@ static void vvcam_video_vb2_stop_streaming(struct vb2_queue *queue)
     }
     vvcam_vdev->vvcam_video_state =  VVCAM_VIDEO_STATE_STREAMING_STOPPING;
 #endif
+    vvcam_vdev->tiler_enable = 0;
 
     return;
 }
@@ -1718,8 +1754,8 @@ static int vvcam_video_queue_init(struct vvcam_video_dev *vvcam_vdev)
 }
 
 static int vvcam_video_link_setup(struct media_entity *entity,
-                const struct media_pad *local,
-                const struct media_pad *remote, u32 flags)
+        const struct media_pad *local,
+        const struct media_pad *remote, u32 flags)
 {
     return 0;
 }
@@ -1739,7 +1775,7 @@ int vvcam_video_register(struct vvcam_media_dev *vvcam_mdev, int port)
 #endif
 
     vvcam_vdev = devm_kzalloc(vvcam_mdev->dev,
-                sizeof(struct vvcam_video_dev), GFP_KERNEL);
+            sizeof(struct vvcam_video_dev), GFP_KERNEL);
     if (!vvcam_vdev)
         return -ENOMEM;
 
@@ -1757,7 +1793,7 @@ int vvcam_video_register(struct vvcam_media_dev *vvcam_mdev, int port)
     }
 
     snprintf(vvcam_vdev->video->name, sizeof(vvcam_vdev->video->name),
-                "%s.%d.%d", VVCAM_VIDEO_NAME, vvcam_mdev->id, port);
+            "%s.%d.%d", VVCAM_VIDEO_NAME, vvcam_mdev->id, port);
 
     vvcam_vdev->video->fops          = &vvcam_video_fops;
     vvcam_vdev->video->ioctl_ops     = &vvcam_video_ioctl_ops;
@@ -1767,9 +1803,9 @@ int vvcam_video_register(struct vvcam_media_dev *vvcam_mdev, int port)
 #ifdef DOLPHIN
     vvcam_vdev->video->device_caps   = V4L2_CAP_VIDEO_CAPTURE_MPLANE |
 #else
-    vvcam_vdev->video->device_caps   = V4L2_CAP_VIDEO_CAPTURE |
+        vvcam_vdev->video->device_caps   = V4L2_CAP_VIDEO_CAPTURE |
 #endif
-                                       V4L2_CAP_STREAMING;
+        V4L2_CAP_STREAMING;
     vvcam_vdev->video->minor         = -1;
 
     video_set_drvdata(vvcam_vdev->video, vvcam_vdev);
@@ -1782,7 +1818,7 @@ int vvcam_video_register(struct vvcam_media_dev *vvcam_mdev, int port)
 
     ret = media_entity_pads_init(&vvcam_vdev->video->entity, 1, &vvcam_vdev->pad);
     if (ret) {
-    dev_err(vvcam_mdev->dev, "entity pad init error\n");
+        dev_err(vvcam_mdev->dev, "entity pad init error\n");
         goto error_video_device_release;
     }
 
@@ -1811,7 +1847,7 @@ int vvcam_video_register(struct vvcam_media_dev *vvcam_mdev, int port)
     ret = v4l2_ctrl_handler_init(&vvcam_vdev->ctrl_handler, ctrl_count);
     if (vvcam_vdev->ctrl_handler.error) {
         dev_err(vvcam_mdev->dev, "v4l2 ctrl handler init failed %d\n",
-                                          vvcam_vdev->ctrl_handler.error);
+                vvcam_vdev->ctrl_handler.error);
         return vvcam_vdev->ctrl_handler.error;
     }
     vvcam_video_create_ctrls(vvcam_vdev, port);

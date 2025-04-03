@@ -69,7 +69,10 @@ struct vvcam_vb2_buffer {
     struct list_head list;
     uint32_t sequence;
 #ifdef DOLPHIN
+    uint32_t tiler_state;
     bool is_pushed_queue;
+    /* Indicate whether that specific buffer is sent for tiler processing or not */
+    bool is_pushed_tiler;
     uint64_t shm_handle;
 #endif
 };
@@ -78,6 +81,9 @@ struct vvcam_vb2_buffer {
 
 #define Y_PLANE     0
 #define UV_PLANE    1
+
+#define IMMDIATE_WRITE 1
+#define INDIRECT_WRITE 0
 
 struct isp_ctrl_context {
     /* IOMMU enable/disable for ISP buffers */
@@ -88,6 +94,7 @@ struct isp_ctrl_context {
      * Values 2, 3 are for debugging purpose, not in use currently
      */
     u32 sensor_out_state;
+    u32 tiler_enable;
 };
 
 struct vvcam_stream_param {
@@ -98,6 +105,7 @@ struct vvcam_stream_param {
 struct vvcam_pad_set_format {
     uint32_t pad;
     struct v4l2_format v4l2_format;
+    uint32_t tiler_enable;
 };
 
 #endif
@@ -109,6 +117,9 @@ struct vvcam_pad_reqbufs {
 
 struct vvcam_pad_buf {
     uint32_t pad;
+#ifdef DOLPHIN
+    uint32_t tiler_enable;
+#endif
     struct vvcam_vb2_buffer *buf;
 };
 
@@ -148,7 +159,7 @@ struct vvcam_pad_querymenu {
 
 #ifdef DOLPHIN
 struct vvcam_mcm_mode {
-   uint32_t mcm_mode;
+    uint32_t mcm_mode;
 };
 
 struct vvcam_sensor_out_state {

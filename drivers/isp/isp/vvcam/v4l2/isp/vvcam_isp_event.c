@@ -60,7 +60,7 @@
 #include "vvcam_isp_driver.h"
 
 static bool vvcam_isp_event_subscribed(struct v4l2_subdev *sd,
-                                uint32_t type, uint32_t id)
+        uint32_t type, uint32_t id)
 {
     struct v4l2_fh *fh;
     unsigned long flags;
@@ -203,11 +203,33 @@ int vvcam_isp_qbuf_event(struct vvcam_isp_dev *isp_dev, int pad, struct vvcam_vb
 }
 
 #ifdef DOLPHIN
+int vvcam_isp_tiler_intr_event(struct vvcam_isp_dev *isp_dev, int pad)
+{
+    struct vvcam_isp_event_pkg *event_pkg = isp_dev->event_shm.virt_addr;
+    int ret = 0;
+
+    mutex_lock(&isp_dev->event_shm.event_lock);
+    event_pkg->head.pad = pad;
+    event_pkg->head.dev = isp_dev->id;
+    event_pkg->head.eid = VVCAM_ISP_EVENT_TILER_INTR;
+
+    event_pkg->head.shm_addr = isp_dev->event_shm.phy_addr;
+    event_pkg->head.shm_size = isp_dev->event_shm.size;
+    event_pkg->head.data_size = 0;
+    event_pkg->ack = 0;
+    event_pkg->result = 0;
+
+    ret = vvcam_isp_post_event(&isp_dev->sd, event_pkg);
+
+    mutex_unlock(&isp_dev->event_shm.event_lock);
+    return ret;
+}
+
 int vvcam_isp_s_stream_event(struct vvcam_isp_dev *isp_dev, int pad,
-                struct vvcam_stream_param *param)
+        struct vvcam_stream_param *param)
 #else
 int vvcam_isp_s_stream_event(struct vvcam_isp_dev *isp_dev, int pad,
-                uint32_t status)
+        uint32_t status)
 #endif
 {
     struct vvcam_isp_event_pkg *event_pkg = isp_dev->event_shm.virt_addr;
@@ -219,90 +241,90 @@ int vvcam_isp_s_stream_event(struct vvcam_isp_dev *isp_dev, int pad,
 #ifdef DOLPHIN
     if (param->status) {
 #else
-    if (status) {
+        if (status) {
 #endif
-        event_pkg->head.eid = VVCAM_ISP_EVENT_STREAMON;
-    } else {
-        event_pkg->head.eid = VVCAM_ISP_EVENT_STREAMOFF;
-    }
+            event_pkg->head.eid = VVCAM_ISP_EVENT_STREAMON;
+        } else {
+            event_pkg->head.eid = VVCAM_ISP_EVENT_STREAMOFF;
+        }
 
-    event_pkg->head.shm_addr = isp_dev->event_shm.phy_addr;
-    event_pkg->head.shm_size = isp_dev->event_shm.size;
-    event_pkg->head.data_size = 0;
-    event_pkg->ack = 0;
-    event_pkg->result = 0;
+        event_pkg->head.shm_addr = isp_dev->event_shm.phy_addr;
+        event_pkg->head.shm_size = isp_dev->event_shm.size;
+        event_pkg->head.data_size = 0;
+        event_pkg->ack = 0;
+        event_pkg->result = 0;
 #ifdef DOLPHIN
-    event_pkg->head.data_size = sizeof(struct isp_ctrl_context);
-    memcpy(event_pkg->data, &param->ctrl_ctx, sizeof(struct isp_ctrl_context));
+        event_pkg->head.data_size = sizeof(struct isp_ctrl_context);
+        memcpy(event_pkg->data, &param->ctrl_ctx, sizeof(struct isp_ctrl_context));
 #endif
 
-    ret = vvcam_isp_post_event(&isp_dev->sd, event_pkg);
+        ret = vvcam_isp_post_event(&isp_dev->sd, event_pkg);
 
-    mutex_unlock(&isp_dev->event_shm.event_lock);
-    return ret;
-}
-
-int vvcam_isp_s_ctrl_event(struct vvcam_isp_dev *isp_dev,
-            int pad, struct v4l2_ctrl *ctrl)
-{
-    struct vvcam_isp_event_pkg *event_pkg = isp_dev->event_shm.virt_addr;
-    int ret;
-    struct vvcam_isp_ctrl *isp_ctrl;
-
-    mutex_lock(&isp_dev->event_shm.event_lock);
-
-    isp_ctrl = (struct vvcam_isp_ctrl *)event_pkg->data;
-    isp_ctrl->cid = ctrl->id;
-    isp_ctrl->size = ctrl->elem_size * ctrl->elems;
-    memcpy(isp_ctrl->data, ctrl->p_new.p_u8, isp_ctrl->size);
-
-    event_pkg->head.pad = pad;
-    event_pkg->head.dev = isp_dev->id;
-    event_pkg->head.eid = VVCAM_ISP_EVENT_S_CTRL;
-    event_pkg->head.shm_addr = isp_dev->event_shm.phy_addr;
-    event_pkg->head.shm_size = isp_dev->event_shm.size;
-    event_pkg->head.data_size = sizeof(isp_ctrl) + isp_ctrl->size;
-    event_pkg->ack = 0;
-    event_pkg->result = 0;
-
-    ret = vvcam_isp_post_event(&isp_dev->sd, event_pkg);
-
-    mutex_unlock(&isp_dev->event_shm.event_lock);
-
-    return ret;
-}
-
-int vvcam_isp_g_ctrl_event(struct vvcam_isp_dev *isp_dev,
-            int pad, struct v4l2_ctrl *ctrl)
-{
-    struct vvcam_isp_event_pkg *event_pkg = isp_dev->event_shm.virt_addr;
-    int ret = 0;
-    struct vvcam_isp_ctrl *isp_ctrl;
-
-    mutex_lock(&isp_dev->event_shm.event_lock);
-
-    isp_ctrl = (struct vvcam_isp_ctrl *)event_pkg->data;
-    isp_ctrl->cid = ctrl->id;
-    isp_ctrl->size = ctrl->elem_size * ctrl->elems;
-
-    event_pkg->head.pad = pad;
-    event_pkg->head.dev = isp_dev->id;
-    event_pkg->head.eid = VVCAM_ISP_EVENT_G_CTRL;
-    event_pkg->head.shm_addr = isp_dev->event_shm.phy_addr;
-    event_pkg->head.shm_size = isp_dev->event_shm.size;
-    event_pkg->head.data_size = sizeof(isp_ctrl) + isp_ctrl->size;
-    event_pkg->ack = 0;
-    event_pkg->result = 0;
-
-    ret = vvcam_isp_post_event(&isp_dev->sd, event_pkg);
-
-    if (ret == 0) {
-         memcpy(ctrl->p_new.p_u8, event_pkg->data + sizeof(isp_ctrl),
-            isp_ctrl->size);
+        mutex_unlock(&isp_dev->event_shm.event_lock);
+        return ret;
     }
 
-    mutex_unlock(&isp_dev->event_shm.event_lock);
+    int vvcam_isp_s_ctrl_event(struct vvcam_isp_dev *isp_dev,
+            int pad, struct v4l2_ctrl *ctrl)
+    {
+        struct vvcam_isp_event_pkg *event_pkg = isp_dev->event_shm.virt_addr;
+        int ret;
+        struct vvcam_isp_ctrl *isp_ctrl;
 
-    return ret;
-}
+        mutex_lock(&isp_dev->event_shm.event_lock);
+
+        isp_ctrl = (struct vvcam_isp_ctrl *)event_pkg->data;
+        isp_ctrl->cid = ctrl->id;
+        isp_ctrl->size = ctrl->elem_size * ctrl->elems;
+        memcpy(isp_ctrl->data, ctrl->p_new.p_u8, isp_ctrl->size);
+
+        event_pkg->head.pad = pad;
+        event_pkg->head.dev = isp_dev->id;
+        event_pkg->head.eid = VVCAM_ISP_EVENT_S_CTRL;
+        event_pkg->head.shm_addr = isp_dev->event_shm.phy_addr;
+        event_pkg->head.shm_size = isp_dev->event_shm.size;
+        event_pkg->head.data_size = sizeof(isp_ctrl) + isp_ctrl->size;
+        event_pkg->ack = 0;
+        event_pkg->result = 0;
+
+        ret = vvcam_isp_post_event(&isp_dev->sd, event_pkg);
+
+        mutex_unlock(&isp_dev->event_shm.event_lock);
+
+        return ret;
+    }
+
+    int vvcam_isp_g_ctrl_event(struct vvcam_isp_dev *isp_dev,
+            int pad, struct v4l2_ctrl *ctrl)
+    {
+        struct vvcam_isp_event_pkg *event_pkg = isp_dev->event_shm.virt_addr;
+        int ret = 0;
+        struct vvcam_isp_ctrl *isp_ctrl;
+
+        mutex_lock(&isp_dev->event_shm.event_lock);
+
+        isp_ctrl = (struct vvcam_isp_ctrl *)event_pkg->data;
+        isp_ctrl->cid = ctrl->id;
+        isp_ctrl->size = ctrl->elem_size * ctrl->elems;
+
+        event_pkg->head.pad = pad;
+        event_pkg->head.dev = isp_dev->id;
+        event_pkg->head.eid = VVCAM_ISP_EVENT_G_CTRL;
+        event_pkg->head.shm_addr = isp_dev->event_shm.phy_addr;
+        event_pkg->head.shm_size = isp_dev->event_shm.size;
+        event_pkg->head.data_size = sizeof(isp_ctrl) + isp_ctrl->size;
+        event_pkg->ack = 0;
+        event_pkg->result = 0;
+
+        ret = vvcam_isp_post_event(&isp_dev->sd, event_pkg);
+
+        if (ret == 0) {
+            memcpy(ctrl->p_new.p_u8, event_pkg->data + sizeof(isp_ctrl),
+                    isp_ctrl->size);
+        }
+
+        mutex_unlock(&isp_dev->event_shm.event_lock);
+
+        return ret;
+    }
 

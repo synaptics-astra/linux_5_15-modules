@@ -1,11 +1,12 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2021 - 2023 Synaptics Incorporated
+ * Copyright (C) 2023 Synaptics Incorporated
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
+
 #ifndef _BCMBUF_H_
 #define _BCMBUF_H_
 
@@ -169,6 +170,8 @@ int ISPSS_CFGQ_To_BCMBUF(struct DHUB_CFGQ *pCfgQ, struct BCMBUF *pbcmbuf);
 void ISPSS_BCMBUF_Init(void);
 
 void ISPSS_BCMBUF_DeInit(void);
+
+int ISPSS_BCMBuffer_Full(int path);
 
 #endif
 

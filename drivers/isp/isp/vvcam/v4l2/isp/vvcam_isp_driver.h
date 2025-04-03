@@ -68,6 +68,7 @@
 
 #ifdef DOLPHIN
 #include "ispSS_shm.h"
+#include "tiler_dbg.h"
 #endif
 
 #define VVCAM_ISP_NAME "vvcam-isp-subdev"
@@ -96,6 +97,18 @@ enum vvcam_isp_port_pad_e {
 };
 
 #ifdef DOLPHIN
+/**
+ * struct tiler_user_data - User context for TILER callback
+ * @buf:        Pointer to vvcam_vb2_buffer for current request
+ * @cur_pad:    Pointer to current ISP pad data
+ * @pad_index:  Pad index used to access pad_data[]
+ */
+struct tiler_user_data {
+    struct vvcam_vb2_buffer *buf;
+    struct vvcam_isp_pad_data *cur_pad;
+    int pad_index;
+};
+
 enum vvcam_isp_mtr_state_e {
     ISP_MTR_IDLE_STATE = 0,
     ISP_MTR_RUNNING_STATE = 1
@@ -112,9 +125,11 @@ struct vvcam_isp_pad_data {
     uint32_t sink_detected;
     struct v4l2_mbus_framefmt format;
 #ifdef DOLPHIN
+    struct tiler_drv_ctx *tiler_drv_ctx;
     struct v4l2_format v4l2_format;
     uint32_t mmu_enabled;
     uint32_t sensor_out_state;
+    uint32_t tiler_state;
 #endif
     struct v4l2_fract frmival_min;
     struct v4l2_fract frmival_max;
@@ -140,9 +155,9 @@ struct vvcam_isp_sensor_info {
     char manu_json[128];
     char auto_json[128];
 #ifdef DOLPHIN
-   uint8_t i2c_bus_id;
-   uint8_t mipi_id;
-   uint32_t csi_clk_rate;
+    uint8_t i2c_bus_id;
+    uint8_t mipi_id;
+    uint32_t csi_clk_rate;
 #endif
 };
 
@@ -198,6 +213,8 @@ struct vvcam_isp_dev {
      */
     uint8_t dnr3_mmu_ctrl_tmp; // Temp variable to receive control.
     uint8_t dnr3_mmu_enable; // Actual control variable.
+    uint8_t tiler_enable;
+    struct tiler_dbg dbg;
 #endif
 };
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
- * Copyright (C) 2021 - 2023 Synaptics Incorporated
+ * Copyright (C) 2023 Synaptics Incorporated
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
@@ -35,19 +35,19 @@ typedef struct isp_power_params_t {
 static const isp_module_fops module_list_fops[] = {
 	//ISP_CORE
 	{
-	.probe	= isp_core_mod_probe,
-	.close	= isp_core_mod_close,
-	.ioctl	= isp_core_mod_ioctl,
+		.probe	= isp_core_mod_probe,
+		.close	= isp_core_mod_close,
+		.ioctl	= isp_core_mod_ioctl,
 	},
 	//ISP_DHUB
 	{
-	.probe		= isp_dhub_mod_probe,
-	.exit		= isp_dhub_mod_exit,
-	.open		= isp_dhub_mod_open,
-	.close		= isp_dhub_mod_close,
-	.ioctl		= isp_dhub_mod_ioctl,
-	.suspend	= isp_dhub_mod_suspend,
-	.resume		= isp_dhub_mod_resume,
+		.probe		= isp_dhub_mod_probe,
+		.exit		= isp_dhub_mod_exit,
+		.open		= isp_dhub_mod_open,
+		.close		= isp_dhub_mod_close,
+		.ioctl		= isp_dhub_mod_ioctl,
+		.suspend	= isp_dhub_mod_suspend,
+		.resume		= isp_dhub_mod_resume,
 	},
 };
 
@@ -68,39 +68,39 @@ static const struct of_device_id isp_match[] = {
 MODULE_DEVICE_TABLE(of, isp_match);
 
 #define isp_module_fops_iter(fops_func)					\
-static int isp_invoke_mod_##fops_func(isp_device *isp_dev,		\
-				isp_module_ctx *mod_ctx)		\
+	static int isp_invoke_mod_##fops_func(isp_device *isp_dev,		\
+			isp_module_ctx *mod_ctx)		\
 {									\
 	int i, retVal = 0;						\
 	char *mod_name;							\
-									\
+	\
 	for (i = 0; i < ISP_MODULE_MAX; i++) {				\
 		isp_mod_gen_fops fops = module_list_fops[i].fops_func;	\
-									\
+		\
 		if (!fops) {						\
 			continue;					\
 		}							\
-									\
+		\
 		retVal = fops(isp_dev, &mod_ctx[i]);			\
-									\
+		\
 		mod_name = mod_ctx[i].mod_name;				\
 		isp_error(isp_dev->dev, "%s:%s %s!\n",			\
-			mod_name ? mod_name : "Unknown", #fops_func,	\
-			isp_module_err_str(retVal));			\
+				mod_name ? mod_name : "Unknown", #fops_func,	\
+				isp_module_err_str(retVal));			\
 		if (retVal) {						\
 			break;						\
 		}							\
 	}								\
-									\
+	\
 	return retVal;							\
 }									\
 
-isp_module_fops_iter(probe)
-isp_module_fops_iter(open)
-isp_module_fops_iter(close)
+	isp_module_fops_iter(probe)
+	isp_module_fops_iter(open)
+	isp_module_fops_iter(close)
 isp_module_fops_iter(exit)
 #ifdef CONFIG_PM
-isp_module_fops_iter(suspend)
+	isp_module_fops_iter(suspend)
 isp_module_fops_iter(resume)
 #endif
 
@@ -113,7 +113,7 @@ static int isp_driver_open(struct inode *inode, struct file *filp)
 
 	if (!isp_dev) {
 		isp_error(isp_dev->dev,
-			"Failed to get driver data\n");
+				"Failed to get driver data\n");
 		return -ENOMEM;
 	}
 
@@ -121,7 +121,7 @@ static int isp_driver_open(struct inode *inode, struct file *filp)
 
 	if (!drv_data) {
 		isp_error(isp_dev->dev,
-			"Failed to allocate memory\n");
+				"Failed to allocate memory\n");
 		return -ENOMEM;
 	}
 
@@ -184,7 +184,7 @@ static int isp_i2c_write(isp_device *isp, u8 dev_addr, void *buf, size_t len)
 }
 
 static long isp_driver_ioctl(struct file *filp,
-			unsigned int cmd, unsigned long arg)
+		unsigned int cmd, unsigned long arg)
 {
 	void __user *pInArg      = NULL;
 	void __user *pOutArg     = NULL;
@@ -205,22 +205,61 @@ static long isp_driver_ioctl(struct file *filp,
 		ISP_CLK_PARAMS clk_par;
 
 		if (!copy_from_user(&clk_par, pInArg, sizeof(ISP_CLK_PARAMS))) {
-			if ((clk_par.clk_id > -1) && (clk_par.clk_id < ARRAY_SIZE(isp_clock_list))) {
+			if ((clk_par.clk_id > -1) &&
+					(clk_par.clk_id < ARRAY_SIZE(isp_clock_list))) {
 				if (clk_par.clk_rate == (clk_round_rate(isp_clks[clk_par.clk_id],
-									clk_par.clk_rate))) {
+							clk_par.clk_rate))) {
 					ret = clk_set_rate(isp_clks[clk_par.clk_id],
-									clk_par.clk_rate);
+							clk_par.clk_rate);
 					if (ret != 0) {
 						isp_error(dev,
 							"Failed to set clock %s\n",
 							isp_clock_list[clk_par.clk_id]);
-							return ret;
+						return ret;
 					}
 				} else {
 					isp_error(dev,
 						"Requested clock not supported for %s\n",
-							isp_clock_list[clk_par.clk_id]);
+						isp_clock_list[clk_par.clk_id]);
 					return -EINVAL;
+				}
+			} else {
+				isp_error(dev,
+					"Invalid Clock ID. Check params\n");
+				return -EINVAL;
+			}
+		} else {
+			isp_error(dev,
+				"IOCTL: Clock configuration failed\n");
+			return -EINVAL;
+		}
+		break;
+	}
+
+	case ISP_GET_CLK:
+	{
+		ISP_CLK_PARAMS clk_par;
+		unsigned long clk_rate;
+
+		if (!copy_from_user(&clk_par, pInArg, sizeof(ISP_CLK_PARAMS))) {
+			if ((clk_par.clk_id > -1) &&
+					(clk_par.clk_id < ARRAY_SIZE(isp_clock_list))) {
+				clk_rate = clk_get_rate(isp_clks[clk_par.clk_id]);
+				if (clk_rate < 0) {
+					isp_error(dev,
+						"Failed to get clock %s\n",
+						isp_clock_list[clk_par.clk_id]);
+
+					return -EINVAL;
+				} else {
+					clk_par.clk_rate = clk_rate;
+					if (copy_to_user(pInArg, &clk_par,
+						sizeof(ISP_CLK_PARAMS)) != 0) {
+						isp_error(dev,
+							"Failed to copy clk_rate to user\n");
+
+						return -EINVAL;
+					}
 				}
 			} else {
 				isp_error(dev,
@@ -240,8 +279,10 @@ static long isp_driver_ioctl(struct file *filp,
 		char sensor;
 
 		if (!copy_from_user(&sensor, pInArg, sizeof(sensor))) {
-			/* i2c switching is not needed if i2c-dev entry is not
-			available in the dts profile. Req for single sensor profiles */
+			/*
+			 * i2c switching is not needed if i2c-dev entry is not
+			 * available in the dts profile. Req for single sensor profiles
+			 */
 			if(isp_dev->i2c)
 				isp_i2c_write(isp_dev, 1, &sensor, sizeof(sensor));
 		}
@@ -257,7 +298,7 @@ static long isp_driver_ioctl(struct file *filp,
 				if (power_par.dev_id < isp_dev->enable_gpios->ndescs)
 					gpiod_set_value_cansleep(
 						isp_dev->enable_gpios->desc[power_par.dev_id],
-										power_par.enable);
+						power_par.enable);
 				else
 					return -EINVAL;
 			}
@@ -283,6 +324,7 @@ static long isp_driver_ioctl(struct file *filp,
 		} else {
 			isp_error(dev,
 				"IOCTL: module configuration failed...!\n");
+
 			return -EINVAL;
 		}
 		//Follow through to pass CONFIG cmd to respective module
@@ -290,7 +332,6 @@ static long isp_driver_ioctl(struct file *filp,
 	fallthrough;
 
 	default:
-	{
 		isp_module_ctx *p_mod_ctx;
 		isp_mod_ioctl ioctl_func;
 		uint8_t sub_module = drv_data->mod_type;
@@ -307,7 +348,6 @@ static long isp_driver_ioctl(struct file *filp,
 		return -EINVAL;
 	}
 
-	}
 	return 0;
 }
 
@@ -322,20 +362,20 @@ static int isp_driver_mmap(struct file *file, struct vm_area_struct *vma)
 		isp_dev->reg_base_phys + (vma->vm_pgoff << PAGE_SHIFT);
 
 	if (!(addr >= isp_dev->reg_base_phys &&
-		(addr + size) <=
-		isp_dev->reg_base_phys +
-		isp_dev->reg_size)) {
+				(addr + size) <=
+				isp_dev->reg_base_phys +
+				isp_dev->reg_size)) {
 		isp_error(dev,
-			"mmap: Invalid address, start=0x%lx, end=0x%lx\n",
-			addr, addr + size);
+				"mmap: Invalid address, start=0x%lx, end=0x%lx\n",
+				addr, addr + size);
 		return -EINVAL;
 	}
 
 	vma->vm_page_prot = pgprot_noncached(vma->vm_page_prot);
 
 	return remap_pfn_range(vma, vma->vm_start,
-		((isp_dev->reg_base_phys) >> PAGE_SHIFT) + vma->vm_pgoff,
-		size, vma->vm_page_prot);
+			((isp_dev->reg_base_phys) >> PAGE_SHIFT) + vma->vm_pgoff,
+			size, vma->vm_page_prot);
 }
 
 static const struct file_operations isp_ops = {
@@ -355,7 +395,7 @@ static int isp_device_init(isp_device *isp_dev)
 
 	dev = isp_dev->dev;
 	ret = alloc_chrdev_region(&dev_n, 0,
-				ISP_MAX_DEVS, ISP_DEVICE_NAME);
+			ISP_MAX_DEVS, ISP_DEVICE_NAME);
 	if (ret) {
 		isp_error(dev, "alloc_chrdev_region failed...!\n");
 		return ret;
@@ -455,6 +495,7 @@ static int isp_enable_clocks(struct device *dev, struct clk **isp_clks)
 			goto prepare_failure;
 		}
 	}
+
 	return 0;
 prepare_failure:
 	while (--i >= 0)
@@ -505,7 +546,7 @@ static int isp_probe(struct platform_device *pdev)
 	reset_control_deassert(rst);
 
 	isp_clks = devm_kzalloc(dev,
-		sizeof(struct clk *) * ARRAY_SIZE(isp_clock_list), GFP_KERNEL);
+			sizeof(struct clk *) * ARRAY_SIZE(isp_clock_list), GFP_KERNEL);
 	if (IS_ERR(isp_clks)) {
 		isp_error(dev, "failed to allocate memory for isp_clocks...!\n");
 		return PTR_ERR(isp_clks);
@@ -563,7 +604,7 @@ static int isp_probe(struct platform_device *pdev)
 	if (isp_dev->enable_gpios) {
 		isp_dev->gpio_values.nvalues = isp_dev->enable_gpios->ndescs;
 		isp_dev->gpio_values.values = bitmap_alloc(isp_dev->gpio_values.nvalues,
-									GFP_KERNEL);
+				GFP_KERNEL);
 		if (!isp_dev->gpio_values.values) {
 			isp_error(dev, "failed to allocate memory for gpio_values...!\n");
 			return -ENOMEM;
@@ -592,12 +633,12 @@ static int isp_probe(struct platform_device *pdev)
 	dev_set_drvdata(dev, isp_dev);
 
 	writel(ISP_CORE_TOP_CTRL_INIT, isp_dev->reg_base +
-				ISP_CORE_BASE + ISP_CORE_TOP_CTRL_REG);
+			ISP_CORE_BASE + ISP_CORE_TOP_CTRL_REG);
 	/* clock gate isp and csi block */
 	writel(ISP_CLK_DISABLE, isp_dev->reg_base + ISP_GLOBAL_BASE +
-				ISP_MISC_CLK_RESET_REG_BASE + ISP_CLK_CTRL_REG);
+			ISP_MISC_CLK_RESET_REG_BASE + ISP_CLK_CTRL_REG);
 	writel(ISP_CLK_DISABLE, isp_dev->reg_base + ISP_GLOBAL_BASE +
-				ISP_MISC_CLK_RESET_REG_BASE + CSI_CLK_CTRL_REG);
+			ISP_MISC_CLK_RESET_REG_BASE + CSI_CLK_CTRL_REG);
 
 	/* create PE device proc file */
 	isp_dev->dev_procdir = proc_mkdir(ISP_DEVICE_NAME, NULL);
