@@ -16,7 +16,8 @@ static INT ISPSS_BCMBUF_QUEUE_ShmAlloc(struct ISPSS_SHM_HANDLE *pShmHandle, int 
 {
 	HRESULT iResult = ISPSS_OK;
 
-	iResult = ispSS_SHM_Allocate(SHM_NONSECURE, size, 1024, &pShmHandle->hShm);
+	iResult = ispSS_SHM_Allocate(SHM_NONSECURE, size, 1024,
+				&pShmHandle->hShm, SHM_NONSECURE_CONTIG);
 	if (iResult != ISPSS_OK)
 		goto e_ShmAlloc;
 

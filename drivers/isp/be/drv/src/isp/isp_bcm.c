@@ -90,7 +90,7 @@ static int isp_bcm_allocate_bcm_buffer(struct IspCoreBcmBuf *pBcmBuf)
 	INT32 res = ISPSS_OK;
 
 	if (ispSS_SHM_Allocate(SHM_NONSECURE, sizeof(struct BCMBUF), 1024,
-				&shm_handle) != SUCCESS) {
+				&shm_handle, SHM_NONSECURE_CONTIG) != SUCCESS) {
 		pr_err("Failed to allocate memory\n");
 		res = ISPSS_ENOMEM;
 	}
@@ -100,7 +100,7 @@ static int isp_bcm_allocate_bcm_buffer(struct IspCoreBcmBuf *pBcmBuf)
 	memset(pBcmBuf->core_bcm_buf, 0, sizeof(struct BCMBUF));
 
 	if (ispSS_SHM_Allocate(SHM_NONSECURE, sizeof(struct DHUB_CFGQ), 1024,
-				&shmcfgQ_handle) != SUCCESS) {
+				&shmcfgQ_handle, SHM_NONSECURE_CONTIG) != SUCCESS) {
 		pr_err("Failed to allocate memory\n");
 		/* Destroy created buffers */
 		ispSS_SHM_Release (shm_handle);

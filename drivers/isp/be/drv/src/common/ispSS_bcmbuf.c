@@ -42,7 +42,8 @@ INT ISPSS_BCMBUF_Create(struct BCMBUF *pbcmbuf, int size)
 		return (ISPSS_EBADPARAM);
 
 	/* allocate memory for the buffer */
-	if (ispSS_SHM_Allocate(SHM_NONSECURE, size, 32, &pbcmbuf->handle) != SUCCESS)
+	if (ispSS_SHM_Allocate(SHM_NONSECURE, size, 32, &pbcmbuf->handle,
+			SHM_NONSECURE_CONTIG) != SUCCESS)
 		return ISPSS_ENOMEM;
 
 	pbcmbuf->size = size;
@@ -542,7 +543,8 @@ EXPORT_SYMBOL(ISPSS_BCMDHUB_AutoPush);
 INT ISPSS_CFGQ_Create(struct DHUB_CFGQ *pCfgQ, int size)
 {
 	//Allocate CfgQ
-	if (ispSS_SHM_Allocate(SHM_NONSECURE, size, 32, &pCfgQ->handle) != ISPSS_OK)
+	if (ispSS_SHM_Allocate(SHM_NONSECURE, size, 32, &pCfgQ->handle,
+			SHM_NONSECURE_CONTIG) != ISPSS_OK)
 		return (ISPSS_ENOMEM);
 
 	pCfgQ->len = 0;

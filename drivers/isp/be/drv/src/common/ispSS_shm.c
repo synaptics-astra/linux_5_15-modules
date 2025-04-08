@@ -13,6 +13,7 @@
 #include <linux/slab.h>
 #include <linux/dma-mapping.h>
 #include <linux/dma-heap.h>
+#include <synaptics/bm.h>
 
 #include "ispSS_shm.h"
 #include "com_type.h"
@@ -20,14 +21,15 @@
 DEFINE_MUTEX(ispSS_shm_mutex);
 
 struct ispSS_shm_data {
-	struct device mem_device;
-	struct dma_heap *heap;
+	struct device mem_device[SHM_MAX_MEMORY_TYPE];
+	struct dma_heap *heap[SHM_MAX_MEMORY_TYPE];
 };
 
 struct ispSS_shm_buf {
 	struct device               *dev;
 	void                        *vaddr; // Virtual address of kernel space only frmae
 	void                        *paddr; // Physical address frame
+	void                        *paddr_pt;//Physical address page table
 	unsigned long               size;
 	void                        *cookie;
 	struct sg_table             *dma_sgt;
@@ -36,6 +38,8 @@ struct ispSS_shm_buf {
 	/* DMABUF related */
 	struct dma_buf_attachment   *db_attach;
 	struct dma_buf_map          *map;
+
+	struct bm_pt_param          pt_param;
 };
 
 static struct ispSS_shm_data *ispSS_shm_data;
@@ -53,7 +57,7 @@ static void shm_release(struct device *dev)
 /*********************************************/
 int ispSS_SHM_Init(struct device *dev)
 {
-	int ret = 0;
+	int ret = 0, i = 0, j, k;
 	const char *cma_heap_name = "CMA-CUST-reserved";
 
 	ret = mutex_lock_interruptible(&ispSS_shm_mutex);
@@ -70,28 +74,39 @@ int ispSS_SHM_Init(struct device *dev)
 		goto mem_fail;
 	}
 
-	device_initialize(&ispSS_shm_data->mem_device);
-	dev_set_name(&ispSS_shm_data->mem_device, "isp_shm");
-	ispSS_shm_data->mem_device.release = shm_release;
+	for (i = SHM_NONSECURE_CONTIG, j = -1; i < SHM_MAX_MEMORY_TYPE; i++) {
+		device_initialize(&ispSS_shm_data->mem_device[i]);
+		dev_set_name(&ispSS_shm_data->mem_device[i], "isp_shm%d", i);
+		ispSS_shm_data->mem_device[i].release = shm_release;
 
-	ret = dma_coerce_mask_and_coherent(&ispSS_shm_data->mem_device, DMA_BIT_MASK(32));
-	if (ret) {
-		pr_err("set dma mask 32b failed: %d\n", ret);
-		goto device_free;
-	}
+		ret = dma_coerce_mask_and_coherent(&ispSS_shm_data->mem_device[i],
+				DMA_BIT_MASK(32));
+		if (ret) {
+			pr_err("set dma mask 32b failed: %d\n", ret);
+			goto device_free;
+		}
 
-	ispSS_shm_data->heap = dma_heap_find(cma_heap_name);
-	if (!ispSS_shm_data->heap) {
-		goto device_free;
-		ret = -ENOMEM;
+		j++;
+		ispSS_shm_data->heap[j] = dma_heap_find(cma_heap_name);
+		if (!ispSS_shm_data->heap[j]) {
+			ret = -ENOMEM;
+			goto device_free;
+		}
 	}
 
 	mutex_unlock(&ispSS_shm_mutex);
 	return 0;
 
 device_free:
-	put_device(&ispSS_shm_data->mem_device);
-	kfree(ispSS_shm_data);
+	for (k = j; k >= 0; k--) {
+		dma_heap_put(ispSS_shm_data->heap[k]);
+		ispSS_shm_data->heap[k] = NULL;
+	}
+
+	for (k = i; k >= 0; k--)
+		put_device(&ispSS_shm_data->mem_device[k]);
+
+	devm_kfree(dev, ispSS_shm_data);
 mem_fail:
 	mutex_unlock(&ispSS_shm_mutex);
 lock_fail:
@@ -100,7 +115,7 @@ lock_fail:
 
 int ispSS_SHM_Deinit(struct device *dev)
 {
-	int ret = 0;
+	int ret = 0, i = 0;
 
 	ret = mutex_lock_interruptible(&ispSS_shm_mutex);
 
@@ -110,7 +125,14 @@ int ispSS_SHM_Deinit(struct device *dev)
 		goto lock_fail;
 	}
 
-	put_device(&ispSS_shm_data->mem_device);
+	for (i = SHM_NONSECURE_CONTIG; i < SHM_MAX_MEMORY_TYPE; i++) {
+		if(ispSS_shm_data->heap[i]) {
+			dma_heap_put(ispSS_shm_data->heap[i]);
+			ispSS_shm_data->heap[i] = NULL;
+		}
+		put_device(&ispSS_shm_data->mem_device[i]);
+	}
+
 	devm_kfree(dev, ispSS_shm_data);
 	ispSS_shm_data = NULL;
 
@@ -120,75 +142,99 @@ lock_fail:
 }
 
 int ispSS_SHM_Allocate(unsigned int  eMemType, unsigned int uiSize,
-		unsigned int uiAlign, SHM_HANDLE *phShm)
+		unsigned int uiAlign, SHM_HANDLE *phShm, enum memory_type_t mem_type)
 {
 	struct ispSS_shm_buf *buf;
-	struct device *dev = &ispSS_shm_data->mem_device;
+	struct bm_fb_param fb_param = { 0 };
 	int ret = 0;
+	struct device *dev;
+
+	if(mem_type >= SHM_MAX_MEMORY_TYPE)
+		return -EINVAL;
+
+	dev = &ispSS_shm_data->mem_device[mem_type];
 
 	ret = mutex_lock_interruptible(&ispSS_shm_mutex);
 
 	if (ret) {
 		pr_err("%s: can't lock isp shm mutex\n", __func__);
 		ret = -EINVAL;
-		goto failed_lock;
+		goto clean_lock;
 	}
 
 	buf = kzalloc(sizeof(struct ispSS_shm_buf), GFP_KERNEL);
 	if (!buf) {
 		ret = -ENOMEM;
-		goto failed_buf;
+		goto clean_buf;
 	}
 
 	buf->map = kzalloc(sizeof(struct dma_buf_map), GFP_KERNEL);
 	if (IS_ERR_OR_NULL(buf->map)) {
 		pr_err("%s: kzalloc failed for dma_map\n", __func__);
 		ret = -ENOMEM;
-		goto failed_alloc1;
+		goto clean_alloc1;
 	}
 
-	buf->cookie = dma_heap_buffer_alloc(ispSS_shm_data->heap, uiSize, 0, 0);
+	buf->cookie = dma_heap_buffer_alloc(ispSS_shm_data->heap[mem_type], uiSize, 0, 0);
 
 	if (IS_ERR_OR_NULL(buf->cookie)) {
 		pr_err("%s: alloc of size %d failed: %ld\n", __func__,
 				uiSize, PTR_ERR(buf->cookie));
 		ret = -ENOMEM;
-		goto failed_alloc2;
+		goto clean_alloc2;
 	}
 
 	buf->db_attach = dma_buf_attach(buf->cookie, dev);
 	if (IS_ERR_OR_NULL(buf->db_attach)) {
 		pr_err("%s:dma attach failed\n",  __func__);
 		ret = -ENOMEM;
-		goto failed_attach;
+		goto clean_attach;
 	}
 
 	buf->dma_sgt = dma_buf_map_attachment(buf->db_attach, DMA_BIDIRECTIONAL);
 	if (IS_ERR_OR_NULL(buf->dma_sgt)) {
 		pr_err("%s: dma map attachment failed for sgt\n", __func__);
 		ret = -ENOMEM;
-		goto failed_attachment;
+		goto clean_attachment;
 	}
 
 	if (dma_buf_begin_cpu_access(buf->cookie, DMA_BIDIRECTIONAL) != 0) {
 		pr_err("%s: dma_buf_begin_cpu_access failed\n", __func__);
 		ret = -ENOMEM;
-		goto failed_cpu_access;
+		goto clean_cpu_access;
 	}
 
-	ret = dma_buf_vmap(buf->db_attach->dmabuf, buf->map);
-	buf->vaddr = buf->map->vaddr;
-	if (buf->vaddr == NULL) {
-		pr_err("%s: dma_buf_vmap failed\n", __func__);
-		ret = -ENOMEM;
-		goto failed_vmap;
+	if (mem_type == SHM_NONSECURE_NON_CONTIG) {
+		/* bm will attach buffer */
+		fb_param.fb_type = SHM_MMU_GENERIC;
+		ret = bm_create_pt(buf->cookie, 0, &fb_param, &buf->pt_param);
+		if (ret) {
+			pr_err("bm refuse to register: %d\n", ret);
+			goto clean_cpu_access;
+		}
+
+		buf->paddr_pt = (void *)buf->pt_param.phy_addr;
+
+		ret = dma_buf_vmap(buf->db_attach->dmabuf, buf->map);
+		if (!ret && buf->map->vaddr) {
+			buf->vaddr = buf->map->vaddr;
+		} else {
+			pr_err("%s: dma_buf_vmap failed\n", __func__);
+			goto clean_vmap;
+		}
+	} else if (mem_type == SHM_NONSECURE_CONTIG) {
+
+		ret = dma_buf_vmap(buf->db_attach->dmabuf, buf->map);
+		if (!ret && buf->map->vaddr) {
+			buf->vaddr = buf->map->vaddr;
+		} else {
+			pr_err("%s: dma_buf_vmap failed\n", __func__);
+			goto clean_vmap;
+		}
+
+		/* get the physical address of the memory */
+		buf->paddr = (void *)sg_dma_address(buf->dma_sgt->sgl);
 	}
-
-	pr_debug("The new mapped Kaddr %lx and cookie %lx\n",
-			(unsigned long)buf->vaddr, (unsigned long)buf->cookie);
-
-	//Get the physical address of the memory
-	buf->paddr = (void *)sg_dma_address(buf->dma_sgt->sgl);
 
 	/* Prevent the device from being released while the buffer is used */
 	buf->dev = get_device(dev);
@@ -203,22 +249,22 @@ int ispSS_SHM_Allocate(unsigned int  eMemType, unsigned int uiSize,
 	mutex_unlock(&ispSS_shm_mutex);
 	return 0;
 
-failed_vmap:
+clean_vmap:
 	dma_buf_vunmap(buf->cookie, buf->map);
 	dma_buf_end_cpu_access(buf->cookie, DMA_BIDIRECTIONAL);
-failed_cpu_access:
+clean_cpu_access:
 	dma_buf_unmap_attachment(buf->db_attach, buf->dma_sgt, DMA_BIDIRECTIONAL);
-failed_attachment:
+clean_attachment:
 	dma_buf_detach(buf->cookie, buf->db_attach);
-failed_attach:
+clean_attach:
 	dma_heap_buffer_free(buf->cookie);
-failed_alloc2:
+clean_alloc2:
 	kfree(buf->map);
-failed_alloc1:
+clean_alloc1:
 	kfree(buf);
-failed_buf:
+clean_buf:
 	mutex_unlock(&ispSS_shm_mutex);
-failed_lock:
+clean_lock:
 	*phShm = (SHM_HANDLE) NULL;
 	return ret;
 }
@@ -266,6 +312,32 @@ lock_fail:
 }
 EXPORT_SYMBOL(ispSS_SHM_Release);
 
+int ispSS_SHM_mmap(SHM_HANDLE phShm, struct vm_area_struct *vma)
+{
+	struct ispSS_shm_buf *buf;
+	int ret = 0;
+
+	buf =  (struct ispSS_shm_buf *) phShm;
+	if (!buf) {
+		pr_err("%s: No buffer to map\n", __func__);
+		ret = -EINVAL;
+		goto out;
+	}
+
+	vma->vm_flags &= ~VM_PFNMAP;
+
+	ret = dma_buf_mmap(buf->cookie, vma, 0);
+	if (ret) {
+		pr_err("%s: Remapping memory failed, error: %d\n", __func__, ret);
+		goto out;
+	}
+
+	vma->vm_flags |= VM_DONTEXPAND | VM_DONTDUMP;
+out:
+	return ret;
+}
+EXPORT_SYMBOL(ispSS_SHM_mmap);
+
 int ispSS_SHM_CleanCache(SHM_HANDLE phShm, unsigned int offset, unsigned int size)
 {
 	struct ispSS_shm_buf *buf;
@@ -282,6 +354,27 @@ out:
 	return ret;
 }
 EXPORT_SYMBOL(ispSS_SHM_CleanCache);
+
+int ispSS_SHM_InvalidCache(SHM_HANDLE phShm)
+{
+	struct ispSS_shm_buf *buf;
+	int ret = 0;
+
+	buf =  (struct ispSS_shm_buf *) phShm;
+	if (!buf) {
+		pr_err("%s: Invalid handle\n", __func__);
+		goto out;
+	}
+	if (dma_buf_begin_cpu_access(buf->cookie, DMA_BIDIRECTIONAL) != 0) {
+		pr_err("%s: dma_buf_begin_cpu_access failed\n", __func__);
+		ret = -ENOMEM;
+		goto out;
+	}
+
+out:
+	return ret;
+}
+EXPORT_SYMBOL(ispSS_SHM_InvalidCache);
 
 int ispSS_SHM_GetVirtualAddress(SHM_HANDLE phShm, int uiOffset, void **pVirtAddr)
 {
@@ -316,3 +409,20 @@ out:
 	return ret;
 }
 EXPORT_SYMBOL(ispSS_SHM_GetPhysicalAddress);
+
+int ispSS_SHM_GetPageTableAddress(SHM_HANDLE phShm, void **pPhyAddr)
+{
+	struct ispSS_shm_buf *buf;
+	int ret = 0;
+
+	buf =  (struct ispSS_shm_buf *)phShm;
+	if (!buf) {
+		ret = -EINVAL;
+		pr_err("%s: Invalid handle\n", __func__);
+		goto out;
+	}
+	*pPhyAddr = buf->paddr_pt;
+out:
+	return ret;
+}
+EXPORT_SYMBOL(ispSS_SHM_GetPageTableAddress);

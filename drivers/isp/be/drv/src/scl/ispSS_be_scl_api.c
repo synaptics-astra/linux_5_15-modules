@@ -44,7 +44,8 @@ static INT ISPSS_BE_SCL_Init(void)
 		BE_SCL_LOGD("DNSCL Already initialized\n");
 		return ISPSS_OK;
 	}
-	ret = ispSS_SHM_Allocate(SHM_NONSECURE, sizeof(struct ISP_BE_SCL), 1024, &shmHandle[0]);
+	ret = ispSS_SHM_Allocate(SHM_NONSECURE, sizeof(struct ISP_BE_SCL), 1024,
+			&shmHandle[0], SHM_NONSECURE_CONTIG);
 	if (ret != ISPSS_OK) {
 		BE_SCL_LOGE("ERRNUM:%d Memory Not allocated for SCL STRUCT\n", ret);
 		return ret;
@@ -61,7 +62,7 @@ static INT ISPSS_BE_SCL_Init(void)
 	g_isp_be_scl->commit_QId = SCL_COMMIT_QUEUE_ID_12;
 
 	ret = ispSS_SHM_Allocate(SHM_NONSECURE, sizeof(struct ISP_BE_RQST_MSG),
-			1024, &shmHandle[1]);
+			1024, &shmHandle[1], SHM_NONSECURE_CONTIG);
 	if (ret != ISPSS_OK) {
 		BE_SCL_LOGE("ERRNUM:%d Memory Not allocated for PRV SCL structure\n", ret);
 		return ret;
@@ -141,7 +142,7 @@ static INT ISPSS_BE_SCL_Open(INT *clientID, INT priority)
 	for (objCnt = 0; objCnt < MAX_SCL_OBJECTS; objCnt++) {
 		if (g_isp_be_scl->isp_be_scl_obj[objCnt] == NULL) {
 			ret = ispSS_SHM_Allocate(SHM_NONSECURE, sizeof(struct ISP_BE_SCL_OBJ), 1024,
-					&g_isp_be_scl->scl_handle[objCnt]);
+					&g_isp_be_scl->scl_handle[objCnt], SHM_NONSECURE_CONTIG);
 			if (ret != 0) {
 				BE_SCL_LOGE("Failed to Allocate memory for SCL\n");
 				ret = ISPSS_ENOMEM;
@@ -163,7 +164,7 @@ static INT ISPSS_BE_SCL_Open(INT *clientID, INT priority)
 	}
 	if (!g_hwStinit) {
 		ret = ispSS_SHM_Allocate(SHM_NONSECURE, sizeof(struct ISP_BE_SCL_HW_STRUCT),
-				1024, &shmHandle[1]);
+				1024, &shmHandle[1], SHM_NONSECURE_CONTIG);
 		if (ret) {
 			BE_SCL_LOGE("Memory allocation failed at SCL init...\n");
 			return ISPSS_ENOMEM;
@@ -190,7 +191,7 @@ static INT ISPSS_BE_SCL_Open(INT *clientID, INT priority)
 			if (!g_hwObjst->scl_coeffs[cnt]) {
 				ret = ispSS_SHM_Allocate(SHM_NONSECURE,
 						(ISP_FRC_COEFFTAB_BCMBUF_SIZE * numOfSclLayers),
-						1024, &shmHandle[2]);
+						1024, &shmHandle[2], SHM_NONSECURE_CONTIG);
 				if (ret) {
 					BE_SCL_LOGE("SCL Coeff Mem alloc failed,%s,%d\n",
 						__func__, __LINE__);
@@ -205,7 +206,7 @@ static INT ISPSS_BE_SCL_Open(INT *clientID, INT priority)
 				if (!g_hwObjst->cust_scl_coeffs[sclLayer][cnt]) {
 					ret = ispSS_SHM_Allocate(SHM_NONSECURE,
 							ISP_FRC_SCL_COEFF_TAB_SIZE,
-							1024, &shmHandle[3]);
+							1024, &shmHandle[3], SHM_NONSECURE_CONTIG);
 					if (ret) {
 						BE_SCL_LOGE("SCL Coeff Mem alloc failed,%s,%d\n",
 							__func__, __LINE__);

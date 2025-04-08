@@ -14,13 +14,7 @@
 #include <linux/dma-heap.h>
 #include <synaptics/bm.h>
 #include <media/videobuf2-memops.h>
-#include "isp_dma_heap.h"
-
-enum memory_type_t {
-	SHM_NONSECURE_CONTIG  = 0,
-	SHM_NONSECURE_NON_CONTIG,
-	SHM_MAX_MEMORY_TYPE,
-};
+#include "ispSS_shm.h"
 
 struct isp_dma_heap_dev {
 	struct device dev;
