@@ -91,6 +91,8 @@
 #define MTR_CONTENT_HEIGHT_ALIGNMENT    64
 #define MTR_ACTIVE_WIDTH_ALIGNMENT      64
 #define MTR_ACTIVE_HEIGHT_ALIGNMENT     4
+#define VVCAM_ISP_WIDTH_ALIGN           16
+#define VVCAM_ISP_HEIGHT_ALIGN          8
 
 const struct v4l2_ctrl_config vvcam_video_iommu_ctrl;
 #endif
@@ -370,6 +372,9 @@ static int vvcam_video_mfmt_to_vfmt(struct v4l2_subdev_format *mfmt, struct v4l2
 
     if (ret)
         return ret;
+
+    f->fmt.pix.width = ALIGN(f->fmt.pix.width, VVCAM_ISP_WIDTH_ALIGN);
+    f->fmt.pix.height = ALIGN(f->fmt.pix.height, VVCAM_ISP_HEIGHT_ALIGN);
 
     width  = f->fmt.pix.width;
     height = f->fmt.pix.height;
