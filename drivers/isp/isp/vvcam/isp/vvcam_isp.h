@@ -106,8 +106,5 @@ typedef struct {
 #define VVCAM_ISP_SUBSCRIBE_EVENT   _IOW(VVCAM_ISP_IOC_MAGIC, 0x04, vvcam_subscription_t)
 #define VVCAM_ISP_UNSUBSCRIBE_EVENT _IOW(VVCAM_ISP_IOC_MAGIC, 0x05, vvcam_subscription_t)
 #define VVCAM_ISP_DQEVENT           _IOR(VVCAM_ISP_IOC_MAGIC, 0x06, vvcam_event_t)
-#ifdef DOLPHIN
-#define VVCAM_ISP_WRITE_BCM_ARRAY   _IOW(VVCAM_ISP_IOC_MAGIC, 0x07, vvcam_bcm_array_t)
-#endif
 
 #endif

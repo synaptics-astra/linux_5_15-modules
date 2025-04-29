@@ -7,6 +7,8 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/videodev2.h>
+
 #include "ispSS_reg.h"
 #include "ispSS_bcmbuf.h"
 #include "ispSS_bcmbuf_debug.h"
@@ -16,7 +18,7 @@
 #include "ispbe_err.h"
 #include "ispSS_api_dhub.h"
 #include "mtr_isp.h"
-
+#include "mtr_isp_wrap.h"
 
 #define ISP_QUEUE0          BCM_SCHED_Q0
 #define ISP_QUEUE1          BCM_SCHED_Q1
@@ -46,6 +48,8 @@
 #define MP_YCBCR_FRAME_END_BIT  0
 #define SP1_YCBCR_FRAME_END_BIT 3
 #define SP2_YCBCR_FRAME_END_BIT 4
+#define MCM_RAW0_FRAME_END_BIT  6
+#define MCM_RAW1_FRAME_END_BIT  7
 
 struct IspCoreBcmBuf {
 	SHM_HANDLE shm_handle;
@@ -62,6 +66,7 @@ struct Isp_Bcm_Ctx {
 	struct IspCoreBcmBuf   buffers[BCM_MAX_BUFFERS]; //MP0/SP1/SP2 registers
 	struct mutex bcm_lock;
 	uint16_t        current_flag;
+	uint16_t        current_ctrl;
 };
 
 static struct Isp_Bcm_Ctx *gpBcmCtx;
@@ -162,35 +167,48 @@ static void isp_bcm_destroy_bcm_buffer(struct IspCoreBcmBuf *pBcmBuf)
 /*****************************************************************************
  *
  *****************************************************************************/
-void isp_bcm_open(void)
+int isp_bcm_open(void)
 {
 	struct Isp_Bcm_Ctx *pBcmCtx = NULL;
-	int32_t res;
-	int i;
+	int32_t ret;
+	int i, j;
 
 	pBcmCtx = gpBcmCtx;
 	if (pBcmCtx == NULL) {
 		pBcmCtx = kzalloc(sizeof(*pBcmCtx), GFP_KERNEL);
 		if (!pBcmCtx) {
-			res = -ENOMEM;
 			pr_err("%s: fails memory for BCM CTX\n", __func__);
-			return;
+			ret = -ENOMEM;
+			goto exit;
 		}
 		memset(pBcmCtx, 0, sizeof(struct Isp_Bcm_Ctx));
 		gpBcmCtx = pBcmCtx;
 	}
 
-	if (pBcmCtx->bcm_usr_cnt == 0)
+	if (pBcmCtx->bcm_usr_cnt == 0) {
 		mutex_init(&pBcmCtx->bcm_lock);
 
-	pBcmCtx->curr_buffer = -1; // initializing
-	for (i = 0; i < BCM_MAX_BUFFERS; i++) {
-		if (isp_bcm_create_bcm_buffer(&pBcmCtx->buffers[i]) != ISPSS_OK)
-			return;
-
+		pBcmCtx->curr_buffer = -1; // initializing
+		for (i = 0; i < BCM_MAX_BUFFERS; i++) {
+			if (isp_bcm_create_bcm_buffer(&pBcmCtx->buffers[i]) != ISPSS_OK) {
+				pr_err("%s: fails memory for BCM buffers\n", __func__);
+				ret = -ENOMEM;
+				goto clean;
+			}
+		}
 	}
 	pBcmCtx->bcm_usr_cnt++;
+	return 0;
+
+clean:
+	for (j = i-1; j >= 0; j--){
+		isp_bcm_destroy_bcm_buffer(&pBcmCtx->buffers[j]);
+	}
+	kfree(pBcmCtx);
+exit:
+	return ret;
 }
+EXPORT_SYMBOL(isp_bcm_open);
 
 /*****************************************************************************
  *
@@ -212,14 +230,23 @@ void isp_bcm_close(void)
 		gpBcmCtx = pBcmCtx;
 	}
 }
+EXPORT_SYMBOL(isp_bcm_close);
 
+/* Interrupt sources mapped as follows, Refer ISP2BCMIntCtrl
+ * MCM0 - src 0    - Mask0, Ctrl val - 0x1
+ * MCM1 - src 0x1  - Mask1, Ctrl val - 0x2
+ * ISP  - src 0x1F - Mask2, Ctrl val - 0x4
+ *
+ * If valid path is not set, ISP is configured
+ * */
 void isp_bcm_configure(int path)
 {
 	uint16_t flag = 0x1;
 	struct Isp_Bcm_Ctx *pBcmCtx = gpBcmCtx;
 	uint16_t qid = BCM_SCHED_Q9;
-
-	BCM_SCHED_Flush(1 << qid);
+	uint32_t ispBcmIntSrc = ISP_INTR_SRC2;
+	uint32_t ispBcmIntMaskReg = RA_ISP2BCMIntCtrl_Mask2;
+	uint8_t ispBcmCtrlVal = 0x4;
 
 	switch (path) {
 	case ISPSS_MTR_PATH_MP0_WR:
@@ -230,48 +257,79 @@ void isp_bcm_configure(int path)
 	case ISPSS_MTR_PATH_SP2_WR1:
 		flag = 1 << SP2_YCBCR_FRAME_END_BIT;
 		break;
+	case ISPSS_MTR_PATH_MCM0_WR:
+		flag = 1 << MCM_RAW0_FRAME_END_BIT;
+		qid = BCM_SCHED_Q6;
+		ispBcmIntSrc = ISP_INTR_SRC0;
+		ispBcmIntMaskReg = RA_ISP2BCMIntCtrl_Mask0;
+		ispBcmCtrlVal = 0x1;
+		break;
+	case ISPSS_MTR_PATH_MCM1_WR:
+		flag = 1 << MCM_RAW1_FRAME_END_BIT;
+		qid = BCM_SCHED_Q7;
+		ispBcmIntSrc = ISP_INTR_SRC1;
+		ispBcmIntMaskReg = RA_ISP2BCMIntCtrl_Mask1;
+		ispBcmCtrlVal = 0x2;
+		break;
+	default:
+		break;
+	}
+
+
+	mutex_lock(&pBcmCtx->bcm_lock);
+	BCM_SCHED_Flush(1 << qid);
+	pBcmCtx->current_flag = flag;
+	pBcmCtx->current_ctrl |= ispBcmCtrlVal;
+	BCM_SchedSetMux(qid, ispBcmIntSrc);
+	ISPSS_REG_WRITE32(MEMMAP_ISP_BCM_REG_BASE + RA_ISP2BCMIntCtrl_Ctrl, 0x0);
+	ISPSS_REG_WRITE32(MEMMAP_ISP_BCM_REG_BASE + ispBcmIntMaskReg, flag);
+	ISPSS_REG_WRITE32(MEMMAP_ISP_BCM_REG_BASE + RA_ISP2BCMIntCtrl_Ctrl, pBcmCtx->current_ctrl);
+	mutex_unlock(&pBcmCtx->bcm_lock);
+}
+EXPORT_SYMBOL(isp_bcm_configure);
+
+void isp_bcm_deconfigure(int path)
+{
+	struct Isp_Bcm_Ctx *pBcmCtx = gpBcmCtx;
+	uint16_t qid = BCM_SCHED_Q9;
+	uint32_t ispBcmIntMaskReg = RA_ISP2BCMIntCtrl_Mask2;
+	uint8_t ispBcmCtrlVal = 0;
+
+	switch (path) {
+	case ISPSS_MTR_PATH_MCM0_WR:
+		qid = BCM_SCHED_Q6;
+		ispBcmIntMaskReg = RA_ISP2BCMIntCtrl_Mask0;
+		ispBcmCtrlVal = 0x1;
+		break;
+	case ISPSS_MTR_PATH_MCM1_WR:
+		qid = BCM_SCHED_Q7;
+		ispBcmIntMaskReg = RA_ISP2BCMIntCtrl_Mask1;
+		ispBcmCtrlVal = 0x2;
+		break;
 	default:
 		break;
 	}
 
 	mutex_lock(&pBcmCtx->bcm_lock);
-	pBcmCtx->current_flag = flag;
-	// TODO Use src2
-	BCM_SchedSetMux(qid, ISP_INTR_SRC1);
-	// connect second interrupt source to isp queue
-	//BCM_SCHED_SetMux(ISP_QUEUE0, ISP_INTR_SRC2);
-	ISPSS_REG_WRITE32(MEMMAP_ISP_BCM_REG_BASE + RA_ISP2BCMIntCtrl_Ctrl, 0x0);
-	ISPSS_REG_WRITE32(MEMMAP_ISP_BCM_REG_BASE + RA_ISP2BCMIntCtrl_Mask1, flag);
-	//Msk2 enable mode 0 for mask2
-	ISPSS_REG_WRITE32(MEMMAP_ISP_BCM_REG_BASE + RA_ISP2BCMIntCtrl_Ctrl, 0x2);
-	//BCM_SCHED_SetMux(BCM_SCHED_Q9, ISP_INTR_SRC0);
-	//ISPSS_REG_WRITE32(MEMMAP_ISP_BCM_REG_BASE + RA_ISP2BCMIntCtrl_Ctrl, 0x1);
-	//ISPSS_REG_WRITE32(MEMMAP_ISP_BCM_REG_BASE + RA_ISP2BCMIntCtrl_Mask0, flag);
-	mutex_unlock(&pBcmCtx->bcm_lock);
-}
-
-void isp_bcm_deconfigure(void)
-{
-	struct Isp_Bcm_Ctx *pBcmCtx = gpBcmCtx;
-	uint16_t qid = BCM_SCHED_Q9;
-
-	mutex_lock(&pBcmCtx->bcm_lock);
 	BCM_SCHED_Flush(1 << qid);
-	// TODO Use src2
+	pBcmCtx->current_ctrl &= ~ispBcmCtrlVal;
 	BCM_SchedSetMux(qid, 0x1F);
-	ISPSS_REG_WRITE32( MEMMAP_ISP_BCM_REG_BASE + RA_ISP2BCMIntCtrl_Ctrl, 0x0);
-	ISPSS_REG_WRITE32( MEMMAP_ISP_BCM_REG_BASE + RA_ISP2BCMIntCtrl_Mask1, 0);
+	ISPSS_REG_WRITE32(MEMMAP_ISP_BCM_REG_BASE + RA_ISP2BCMIntCtrl_Ctrl, 0x0);
+	ISPSS_REG_WRITE32(MEMMAP_ISP_BCM_REG_BASE + ispBcmIntMaskReg, 0);
+	ISPSS_REG_WRITE32(MEMMAP_ISP_BCM_REG_BASE + RA_ISP2BCMIntCtrl_Ctrl, pBcmCtx->current_ctrl);
 	mutex_unlock(&pBcmCtx->bcm_lock);
 }
+EXPORT_SYMBOL(isp_bcm_deconfigure);
 
 /*
  * Function updates the interrupt mask register, when one of the streaming path
- * is opened or closed.
+ * is opened or closed. This is used only for BCM configuration of ISP buffers
  * */
 void isp_bcm_update_interrupt_mux(int path, int isConfigure)
 {
 	uint16_t flag = 0x1;
 	struct Isp_Bcm_Ctx *pBcmCtx = gpBcmCtx;
+	uint8_t ispBcmCtrlVal = 0x4;
 
 	switch (path) {
 	case ISPSS_MTR_PATH_MP0_WR:
@@ -295,12 +353,13 @@ void isp_bcm_update_interrupt_mux(int path, int isConfigure)
 	ISPSS_REG_WRITE32(MEMMAP_ISP_BCM_REG_BASE + RA_ISP2BCMIntCtrl_Ctrl, 0x0);
 	ISPSS_REG_WRITE32(MEMMAP_ISP_BCM_REG_BASE + RA_ISP2BCMIntCtrl_Mask1, pBcmCtx->current_flag);
 	//IntEn bit 1, IntMode bit 1 = 0
-	ISPSS_REG_WRITE32(MEMMAP_ISP_BCM_REG_BASE + RA_ISP2BCMIntCtrl_Ctrl, 0x02);
+	ISPSS_REG_WRITE32(MEMMAP_ISP_BCM_REG_BASE + RA_ISP2BCMIntCtrl_Ctrl, ispBcmCtrlVal);
 	//IntEn bit 1, IntMode bit 1 =1
 	//ISPSS_REG_WRITE32(MEMMAP_ISP_BCM_REG_BASE + RA_ISP2BCMIntCtrl_Ctrl, 0x12);
 	mutex_unlock(&pBcmCtx->bcm_lock);
 
 }
+EXPORT_SYMBOL(isp_bcm_update_interrupt_mux);
 
 /*****************************************************************************
  *
@@ -324,7 +383,7 @@ EXPORT_SYMBOL(isp_bcm_get_next_bcmbuf);
 /*****************************************************************************
  *
  *****************************************************************************/
-int isp_bcm_commit(void *buf, bool is_immediate)
+int isp_bcm_commit(void *buf, bool is_immediate, int path, int block)
 {
 	int i;
 	struct Isp_Bcm_Ctx *pBcmCtx = gpBcmCtx;
@@ -341,6 +400,17 @@ int isp_bcm_commit(void *buf, bool is_immediate)
 	if (pCoreBcmBuf == NULL)
 		return -1;
 
+	switch (path) {
+	case ISPSS_MTR_PATH_MCM0_WR:
+		qid = BCM_SCHED_Q6;
+		break;
+	case ISPSS_MTR_PATH_MCM1_WR:
+		qid = BCM_SCHED_Q7;
+		break;
+	default:
+		break;
+	}
+
 	mutex_lock(&pBcmCtx->bcm_lock);
 
 	if (is_immediate) {
@@ -356,7 +426,7 @@ int isp_bcm_commit(void *buf, bool is_immediate)
 
 	//ISPSS_BCMBUF_LogPrint(pBcmBuf);
 	//ISPSS_CFGQ_LogPrint(d_bcm_cfgQ);
-	ret = ISPSS_BCMDHUB_CFGQ_Commit(d_bcm_cfgQ, CPCB_1, qid, 1);
+	ret = ISPSS_BCMDHUB_CFGQ_Commit(d_bcm_cfgQ, CPCB_1, qid, block);
 	if (ret != ISPSS_OK) {
 		isp_bcm_reset(pCoreBcmBuf);
 		pr_err("ISPSS_BCMDHUB_CFGQ_Commit error ret %d!!!\n", ret);
@@ -369,13 +439,38 @@ int isp_bcm_commit(void *buf, bool is_immediate)
 }
 EXPORT_SYMBOL(isp_bcm_commit);
 
-unsigned int is_isp_bcm_buffer_full(void)
+unsigned int is_isp_bcm_buffer_full(int path)
 {
-	unsigned int sched_qid = BCM_SCHED_Q9;
+	unsigned int qid = BCM_SCHED_Q9;
 	UNSG32 FullSts;
 
-	BCM_SCHED_GetFullSts(sched_qid, &FullSts);
+	switch (path) {
+	case ISPSS_MTR_PATH_MCM0_WR:
+		qid = BCM_SCHED_Q6;
+		break;
+	case ISPSS_MTR_PATH_MCM1_WR:
+		qid = BCM_SCHED_Q7;
+		break;
+	default:
+		break;
+	}
+
+	BCM_SCHED_GetFullSts(qid, &FullSts);
 
 	return FullSts;
 }
 EXPORT_SYMBOL(is_isp_bcm_buffer_full);
+
+void isp_bcm_enable_clock(void)
+{
+    ISPSS_CA_ClockGateSharedResources(ISPSS_CLK_STATE_ENABLE);
+    ISPSS_MTR_QOS_Config(QOS_ENABLE);
+}
+EXPORT_SYMBOL(isp_bcm_enable_clock);
+
+void isp_bcm_disable_clock(void)
+{
+    ISPSS_MTR_QOS_Config(QOS_DISABLE);
+    ISPSS_CA_ClockGateSharedResources(ISPSS_CLK_STATE_DISABLE);
+}
+EXPORT_SYMBOL(isp_bcm_disable_clock);

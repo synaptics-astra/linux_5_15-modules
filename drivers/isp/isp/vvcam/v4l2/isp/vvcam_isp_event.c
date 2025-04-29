@@ -232,8 +232,8 @@ int vvcam_isp_s_stream_event(struct vvcam_isp_dev *isp_dev, int pad,
     event_pkg->ack = 0;
     event_pkg->result = 0;
 #ifdef DOLPHIN
-    event_pkg->head.data_size = sizeof(struct isp_iommu_context);
-    memcpy(event_pkg->data, &param->iommu_ctx, sizeof(struct isp_iommu_context));
+    event_pkg->head.data_size = sizeof(struct isp_ctrl_context);
+    memcpy(event_pkg->data, &param->ctrl_ctx, sizeof(struct isp_ctrl_context));
 #endif
 
     ret = vvcam_isp_post_event(&isp_dev->sd, event_pkg);

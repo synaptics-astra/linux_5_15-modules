@@ -70,6 +70,9 @@ void *get_isp_dma_heap_alloc(struct isp_dma_heap_dev *memdev,
 void isp_dma_heap_free(void *buf_priv);
 void *isp_dma_heap_get_phyaddr(void *handle);
 void *isp_dma_heap_get_pagetbl_phyaddr(void *handle);
+int vb2_isp_dma_heap_mmap(void *buf_priv, struct vm_area_struct *vma);
+void vb2_isp_dma_heap_prepare(void *buf_priv);
+void vb2_isp_dma_heap_finish(void *buf_priv);
 
 extern const struct vb2_mem_ops isp_dma_contig_memops;
 

@@ -6,6 +6,7 @@ obj-$(CONFIG_VIDEO_VVCAM_DRIVER) += vvcam_isp.o
 obj-$(CONFIG_VIDEO_VVCAM_DRIVER) += vvcam_vb.o
 obj-$(CONFIG_VIDEO_VVCAM_DRIVER) += vvcam_video.o
 obj-$(CONFIG_VIDEO_VVCAM_DRIVER) += vvcam_isp_subdev.o
+obj-$(CONFIG_VIDEO_VVCAM_DRIVER) += mcm_subdev.o
 
 include $(src)/isp/vvcam/Param.mk
 include $(src)/isp/vvcam/isp_subdev.mk
@@ -54,6 +55,9 @@ isp_be-objs += be/drv/src/intf/ispbe_api.o \
 		be/drv/src/common/ispSS_rqstq.o \
 		be/drv/src/common/ispSS_reg.o \
 		be/drv/src/common/hal_dhub.o \
+		be/drv/src/isp/mtr_isp_wrap.o \
+		be/drv/src/isp/mtr_isp.o \
+		be/drv/src/isp/isp_bcm.o \
 		be/drv/src/common/isp_be_driver.o
 
 isp_dma_heap-objs += be/v4l2/memops/isp_dma_heap.o
@@ -68,7 +72,8 @@ scaler-objs += be/v4l2/scaler/m2m_scaler.o \
 HEADER_PATH += -I$(src)/isp/vvcam/common \
 		-I$(src)/isp/vvcam/v4l2/isp/isp_ctrl \
 		-I$(src)/isp/vvcam/v4l2/isp \
-		-I$(src)/isp/vvcam/v4l2/common/
+		-I$(src)/isp/vvcam/v4l2/common/ \
+		-I$(src)/be/v4lsubdev
 
 ccflags-y += $(HEADER_PATH)
 
@@ -85,13 +90,12 @@ vvcam_vb-objs += isp/vvcam/vb/vvcam_vb_driver.o \
 vvcam_isp_subdev-objs += isp/vvcam/v4l2/isp/vvcam_isp_driver.o \
 		isp/vvcam/v4l2/isp/vvcam_isp_event.o \
 		isp/vvcam/v4l2/isp/vvcam_isp_procfs.o \
-		isp/vvcam/v4l2/isp/isp_ctrl/vvcam_isp_ctrl.o \
-		be/drv/src/isp/mtr_isp_wrap.o \
-		be/drv/src/isp/mtr_isp.o \
-		be/drv/src/isp/isp_bcm.o
+		isp/vvcam/v4l2/isp/isp_ctrl/vvcam_isp_ctrl.o
 
 vvcam_video-objs += isp/vvcam/v4l2/video/vvcam_video_driver.o \
 		isp/vvcam/v4l2/video/vvcam_video_register.o \
 		isp/vvcam/v4l2/video/vvcam_video_m2m_register.o \
 		isp/vvcam/v4l2/video/vvcam_video_event.o
 
+mcm_subdev-objs += be/v4lsubdev/mcm_subdev.o \
+		be/v4lsubdev/mcm_event.o

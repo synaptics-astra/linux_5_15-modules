@@ -152,7 +152,17 @@ INT32 ISPSS_MTR_ConfigureMtr(struct v4l2_format *f, uint32_t  YBaseAddr,
 		case V4L2_PIX_FMT_YUYV:
 			mtrConfigParam.ispMtrInfo.m_srcfmt = ISP_SRCFMT_YUV422PACK;
 			break;
-			//TODO:: add bayer format support
+		case V4L2_PIX_FMT_SGRBG10:
+		case V4L2_PIX_FMT_SRGGB10:
+		case V4L2_PIX_FMT_SBGGR10:
+		case V4L2_PIX_FMT_SGBRG10:
+		case V4L2_PIX_FMT_SGRBG12:
+		case V4L2_PIX_FMT_SRGGB12:
+		case V4L2_PIX_FMT_SBGGR12:
+		case V4L2_PIX_FMT_SGBRG12:
+			mtrConfigParam.ispMtrInfo.m_srcfmt = ISP_SRCFMT_BAYER_16BIT;
+			bitDepth = 16;
+			break;
 		default:
 			pr_err("%s: Format not supported\n", __func__);
 			ret = ISPSS_MTR_PARAM_ERROR;
@@ -229,10 +239,17 @@ INT32 ISPSS_MTR_StartThread(struct ISPSS_MTR_CONFIG_PARAM *mtrConfigParam, struc
 			mtrConfigParam->ispMtrInfo.m_pbuf_start = YBaseAddr;
 			break;
 		case V4L2_PIX_FMT_YUYV:
+		case V4L2_PIX_FMT_SGRBG10:
+		case V4L2_PIX_FMT_SRGGB10:
+		case V4L2_PIX_FMT_SBGGR10:
+		case V4L2_PIX_FMT_SGBRG10:
+		case V4L2_PIX_FMT_SGRBG12:
+		case V4L2_PIX_FMT_SRGGB12:
+		case V4L2_PIX_FMT_SBGGR12:
+		case V4L2_PIX_FMT_SGBRG12:
 			mtrConfigParam->ispMtrInfo.m_pbuf_start = YBaseAddr;
 			isYuv = 0;
 			break;
-			//TODO:: add bayer format support
 		default:
 			pr_err("%s: Format not supported.\n", __func__);
 			ret = ISPSS_MTR_PARAM_ERROR;
@@ -265,6 +282,7 @@ uint32_t ISPSS_MTR_QOS_Config(int config)
 	mtrObj.base_addr_ispMtr = MEMMAP_ISP_REG_BASE + ISP_MTR_REG_BASE;
 	return ISPSS_MTR_Config(&mtrObj, config, NULL);
 }
+EXPORT_SYMBOL(ISPSS_MTR_QOS_Config);
 
 void ISPSS_MTR_PrintInfo(struct ISPSS_MTR_CONFIG_PARAM *mtrConfigParam)
 {

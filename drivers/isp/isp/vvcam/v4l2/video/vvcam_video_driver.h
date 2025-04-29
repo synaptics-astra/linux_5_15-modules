@@ -114,6 +114,7 @@ struct vvcam_video_dev {
     uint8_t mmu_enabled;
     uint8_t port_num;
     uint8_t min_cap_buf_num;
+    uint8_t sensor_out_state;
 #endif
 };
 

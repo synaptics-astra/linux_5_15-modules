@@ -169,21 +169,23 @@ static unsigned int vb2_isp_dma_heap_num_users(void *buf_priv)
 	return refcount_read(&buf->refcount);
 }
 
-static void vb2_isp_dma_heap_prepare(void *buf_priv)
+void vb2_isp_dma_heap_prepare(void *buf_priv)
 {
 	struct isp_dma_buf *buf = buf_priv;
 
 	dma_buf_end_cpu_access(buf->cookie, buf->dma_dir);
 }
+EXPORT_SYMBOL(vb2_isp_dma_heap_prepare);
 
-static void vb2_isp_dma_heap_finish(void *buf_priv)
+void vb2_isp_dma_heap_finish(void *buf_priv)
 {
 	struct isp_dma_buf *buf = buf_priv;
 
 	dma_buf_begin_cpu_access(buf->cookie, buf->dma_dir);
 }
+EXPORT_SYMBOL(vb2_isp_dma_heap_finish);
 
-static int vb2_isp_dma_heap_mmap(void *buf_priv, struct vm_area_struct *vma)
+int vb2_isp_dma_heap_mmap(void *buf_priv, struct vm_area_struct *vma)
 {
 	struct isp_dma_buf *buf = buf_priv;
 	int ret;
@@ -208,6 +210,7 @@ static int vb2_isp_dma_heap_mmap(void *buf_priv, struct vm_area_struct *vma)
 
 	return 0;
 }
+EXPORT_SYMBOL(vb2_isp_dma_heap_mmap);
 
 /*********************************************/
 /*        callbacks for MMAP buffers         */

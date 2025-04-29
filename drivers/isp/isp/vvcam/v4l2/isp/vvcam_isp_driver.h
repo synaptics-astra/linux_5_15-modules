@@ -114,6 +114,7 @@ struct vvcam_isp_pad_data {
 #ifdef DOLPHIN
     struct v4l2_format v4l2_format;
     uint32_t mmu_enabled;
+    uint32_t sensor_out_state;
 #endif
     struct v4l2_fract frmival_min;
     struct v4l2_fract frmival_max;

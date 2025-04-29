@@ -75,7 +75,6 @@
 #include "vvcam_isp.h"
 #include "vvcam_event.h"
 #include "vvcam_isp_procfs.h"
-#include "ispSS_bcmbuf.h"
 
 #ifdef DOLPHIN
 #define ISP_GLOBAL_BASE         0x40000
@@ -192,10 +191,6 @@ static long vvcam_isp_ioctl(struct file *file,
     vvcam_subscription_t sub;
     vvcam_event_t event;
     int ret = 0;
-#ifdef DOLPHIN
-    vvcam_bcm_array_t bcm_array;
-    uint64_t tmp_addr;
-#endif
 
     isp_fh = file->private_data;
     isp_dev = isp_fh->isp_dev;
@@ -247,18 +242,6 @@ static long vvcam_isp_ioctl(struct file *file,
             break;
         ret = copy_to_user((void __user *)arg, &event, sizeof(event));
         break;
-#ifdef DOLPHIN
-    case VVCAM_ISP_WRITE_BCM_ARRAY:
-        ret = copy_from_user(&bcm_array, (void __user *)arg, sizeof(bcm_array));
-        if (ret)
-            break;
-        tmp_addr = bcm_array.addr;
-        ret = ISPSS_BCMDHUB_Raw_To_Commit((uint32_t *)tmp_addr, bcm_array.size);
-        if (ret)
-            pr_err("BCM commit failed %d\n", ret);
-
-        break;
-#endif
     default:
         ret = -EINVAL;
         break;

@@ -70,18 +70,29 @@ struct vvcam_vb2_buffer {
     uint32_t sequence;
 #ifdef DOLPHIN
     bool is_pushed_queue;
+    uint64_t shm_handle;
 #endif
 };
 
 #ifdef DOLPHIN
-struct isp_iommu_context {
+
+#define Y_PLANE     0
+#define UV_PLANE    1
+
+struct isp_ctrl_context {
+    /* IOMMU enable/disable for ISP buffers */
     u32 iommu_enabled;
+    /* IOMMU enable/disable for 3DNR */
     u32 dnr3_mmu_en;
+    /* Whether to dump the sensor output receieved at the input of MCM module
+     * Values 2, 3 are for debugging purpose, not in use currently
+     */
+    u32 sensor_out_state;
 };
 
 struct vvcam_stream_param {
     uint32_t status;
-    struct isp_iommu_context iommu_ctx;
+    struct isp_ctrl_context ctrl_ctx;
 };
 
 struct vvcam_pad_set_format {
@@ -140,6 +151,15 @@ struct vvcam_mcm_mode {
    uint32_t mcm_mode;
 };
 
+struct vvcam_sensor_out_state {
+    uint32_t pad;
+    uint32_t sensor_out_state;
+};
+
+struct vvcam_pad_mtr_update {
+    uint32_t port;
+};
+
 typedef enum _ISP_MCM_MODE {
     ISP_MCM_MODE_DISABLED,
     ISP_MCM_MODE_ENABLED,
@@ -147,22 +167,27 @@ typedef enum _ISP_MCM_MODE {
 
 #endif
 
-#define VVCAM_PAD_REQUBUFS       _IOWR('V',  BASE_VIDIOC_PRIVATE + 0, struct vvcam_pad_reqbufs)
-#define VVCAM_PAD_BUF_DONE       _IOWR('V',  BASE_VIDIOC_PRIVATE + 1, struct vvcam_pad_buf)
-#define VVCAM_PAD_BUF_QUEUE      _IOWR('V',  BASE_VIDIOC_PRIVATE + 2, struct vvcam_pad_buf)
-#define VVCAM_PAD_S_STREAM       _IOWR('V',  BASE_VIDIOC_PRIVATE + 3, struct vvcam_pad_stream_status)
+#define VVCAM_PAD_REQUBUFS  _IOWR('V',  BASE_VIDIOC_PRIVATE + 0, struct vvcam_pad_reqbufs)
+#define VVCAM_PAD_BUF_DONE  _IOWR('V',  BASE_VIDIOC_PRIVATE + 1, struct vvcam_pad_buf)
+#define VVCAM_PAD_BUF_QUEUE _IOWR('V',  BASE_VIDIOC_PRIVATE + 2, struct vvcam_pad_buf)
+#define VVCAM_PAD_S_STREAM  _IOWR('V',  BASE_VIDIOC_PRIVATE + 3, struct vvcam_pad_stream_status)
 
-#define VVCAM_PAD_QUERYCTRL      _IOWR('V',  BASE_VIDIOC_PRIVATE + 4, struct vvcam_pad_queryctrl)
-#define VVCAM_PAD_QUERY_EXT_CTRL _IOWR('V',  BASE_VIDIOC_PRIVATE + 5, struct vvcam_pad_query_ext_ctrl)
-#define VVCAM_PAD_G_CTRL         _IOWR('V',  BASE_VIDIOC_PRIVATE + 6, struct vvcam_pad_control)
-#define VVCAM_PAD_S_CTRL         _IOWR('V',  BASE_VIDIOC_PRIVATE + 7, struct vvcam_pad_control)
-#define VVCAM_PAD_G_EXT_CTRLS    _IOWR('V',  BASE_VIDIOC_PRIVATE + 8, struct vvcam_pad_ext_controls)
-#define VVCAM_PAD_S_EXT_CTRLS    _IOWR('V',  BASE_VIDIOC_PRIVATE + 9, struct vvcam_pad_ext_controls)
-#define VVCAM_PAD_TRY_EXT_CTRLS  _IOWR('V',  BASE_VIDIOC_PRIVATE + 10, struct vvcam_pad_ext_controls)
-#define VVCAM_PAD_QUERYMENU      _IOWR('V',  BASE_VIDIOC_PRIVATE + 11, struct vvcam_pad_querymenu)
+#define VVCAM_PAD_QUERYCTRL     _IOWR('V',  BASE_VIDIOC_PRIVATE + 4, struct vvcam_pad_queryctrl)
+#define VVCAM_PAD_QUERY_EXT_CTRL\
+    _IOWR('V',  BASE_VIDIOC_PRIVATE + 5, struct vvcam_pad_query_ext_ctrl)
+#define VVCAM_PAD_G_CTRL        _IOWR('V',  BASE_VIDIOC_PRIVATE + 6, struct vvcam_pad_control)
+#define VVCAM_PAD_S_CTRL        _IOWR('V',  BASE_VIDIOC_PRIVATE + 7, struct vvcam_pad_control)
+#define VVCAM_PAD_G_EXT_CTRLS   _IOWR('V',  BASE_VIDIOC_PRIVATE + 8, struct vvcam_pad_ext_controls)
+#define VVCAM_PAD_S_EXT_CTRLS   _IOWR('V',  BASE_VIDIOC_PRIVATE + 9, struct vvcam_pad_ext_controls)
+#define VVCAM_PAD_TRY_EXT_CTRLS\
+    _IOWR('V',  BASE_VIDIOC_PRIVATE + 10, struct vvcam_pad_ext_controls)
+#define VVCAM_PAD_QUERYMENU     _IOWR('V',  BASE_VIDIOC_PRIVATE + 11, struct vvcam_pad_querymenu)
 #ifdef DOLPHIN
-#define VVCAM_PAD_SET_FORMAT     _IOWR('V',  BASE_VIDIOC_PRIVATE + 12, struct vvcam_pad_set_format)
-#define VVCAM_PAD_SET_MCM_MODE   _IOWR('V',  BASE_VIDIOC_PRIVATE + 13, struct vvcam_mcm_mode)
+#define VVCAM_PAD_SET_FORMAT    _IOWR('V',  BASE_VIDIOC_PRIVATE + 12, struct vvcam_pad_set_format)
+#define VVCAM_PAD_SET_MCM_MODE  _IOWR('V',  BASE_VIDIOC_PRIVATE + 13, struct vvcam_mcm_mode)
+#define VVCAM_PAD_SET_SENSOR_OUT_STATE\
+    _IOWR('V',  BASE_VIDIOC_PRIVATE + 14, struct vvcam_sensor_out_state)
+#define VVCAM_PAD_MTR_UPDATE    _IOWR('V',  BASE_VIDIOC_PRIVATE + 15, struct vvcam_pad_mtr_update)
 #endif
 
 #endif

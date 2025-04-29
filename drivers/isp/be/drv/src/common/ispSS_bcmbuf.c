@@ -463,9 +463,18 @@ int ISPSS_BCMDHUB_CFGQ_Commit(struct DHUB_CFGQ *cfgQ, int cpcbID, int intrType, 
 
 	mutex_lock(&gBCM_SUBMIT_lock);
 
+	counter = 0;
 	do {
 		BCM_SCHED_GetFullSts(sched_qid, &FullSts);
 		usleep_range(2, 5);
+
+		counter++;
+		if (counter % 30000 == 0) {
+			pr_err("%s %d: get full: %X qnum %d\n", __func__, __LINE__,
+					FullSts, intrType);
+			ret = ISPSS_EBCMBUFFULL;
+			goto exit;
+		}
 	} while (FullSts);
 
 	if (block) {
@@ -481,6 +490,7 @@ int ISPSS_BCMDHUB_CFGQ_Commit(struct DHUB_CFGQ *cfgQ, int cpcbID, int intrType, 
 
 		pSemHandle = dhub_semaphore(&(pDhubHandle->dhub));
 		status = semaphore_chk_full(pSemHandle, dhubID);
+		counter = 0;
 		while (status) {
 			semaphore_pop(pSemHandle, dhubID, 1);
 			semaphore_clr_full(pSemHandle, dhubID);
@@ -500,8 +510,17 @@ int ISPSS_BCMDHUB_CFGQ_Commit(struct DHUB_CFGQ *cfgQ, int cpcbID, int intrType, 
 	dhub_channel_generate_cmd(&(ISPSS_TSB_dhubHandle.dhub), ispDhubChMap_TSB_BCM_R1,
 			(UINT64)cfgQ->phy_addr, (INT)cfgQ->len*8, 0, 0, 0, 1, bcm_sched_cmd);
 
-	while (!BCM_SCHED_PushCmd(sched_qid, bcm_sched_cmd, NULL))
+	counter = 0;
+	while (!BCM_SCHED_PushCmd(sched_qid, bcm_sched_cmd, NULL)) {
 		usleep_range(2, 10);
+		counter++;
+		if (counter % 30000 == 0) {
+			pr_err("%s %d: push cmd\n", __func__, __LINE__);
+			BCM_SCHED_Flush(1 << intrType);
+			ret = ISPSS_EBCMBUFFULL;
+			goto exit;
+		}
+	}
 	counter = 0;
 	if (block) {
 		pSemHandle = dhub_semaphore(&(pDhubHandle->dhub));
