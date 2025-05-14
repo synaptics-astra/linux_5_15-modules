@@ -174,6 +174,14 @@ struct vvcam_isp_mbus_fmt vvcam_isp_raw_fmts[] = {
     {
         .code = MEDIA_BUS_FMT_SGRBG12_1X12,  /*SGRBG12*/
     },
+#ifdef DOLPHIN
+    {
+        .code = MEDIA_BUS_FMT_RGB888_1X24,   /*RGB24*/
+    },
+    {
+        .code = MEDIA_BUS_FMT_YUV8_1X24,     /*YUV24*/
+    },
+#endif
 };
 
 #ifdef DOLPHIN

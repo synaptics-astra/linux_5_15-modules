@@ -597,6 +597,7 @@ static UINT32 ISPSS_MTR_MTRR_SetROI(struct ISP_MTR_OBJ *mtrObj,
 		sMtrrRoix.uroix_xs  = (mtrRWin->x)/40;
 		sMtrrRoix.uroix_xm  = (mtrRWin->width - 1)/40;
 		break;
+	case ISP_SRCFMT_BAYER_8BIT:
 	case ISP_SRCFMT_BAYER_16BIT:
 		sMtrrRoix.uroix_xs  = (mtrRWin->x)/32;
 		sMtrrRoix.uroix_xm  = (mtrRWin->width - 1)/32;
@@ -695,6 +696,7 @@ static UINT32 ISPSS_MTR_MTRW_SetROI(struct ISP_MTR_OBJ *mtrObj,
 		sMtrwRoix.uroix_xs  = (mtrWWin->x)/40;
 		sMtrwRoix.uroix_xm  = (mtrWWin->width - 1)/40;
 		break;
+	case ISP_SRCFMT_BAYER_8BIT:
 	case ISP_SRCFMT_BAYER_16BIT:
 		sMtrwRoix.uroix_xs  = (mtrWWin->x)/32;
 		sMtrwRoix.uroix_xm  = (mtrWWin->width - 1)/32;
@@ -961,6 +963,9 @@ UINT32 ISPSS_MTR_GetStride(struct ISP_MTR_BUF_INFO *pIspBufInfo, UINT32 *stride_
 	case ISP_SRCFMT_YUV444PACK:
 		//*stride_64B = (DIV_ROUND_UP(pictureWidth/64)) * 4;
 		*stride_64B = (DIV_ROUND_UP((pictureWidth * 3), 256)) * 4;
+		break;
+	case ISP_SRCFMT_BAYER_8BIT:
+		*stride_64B = DIV_ROUND_UP(pictureWidth, 256) * 4;
 		break;
 	case ISP_SRCFMT_BAYER_10BIT:
 		*stride_64B = (DIV_ROUND_UP(pictureWidth * 10 / 8, 256)) * 4;

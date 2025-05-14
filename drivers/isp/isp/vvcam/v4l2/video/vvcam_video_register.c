@@ -170,6 +170,12 @@ static struct vvcam_video_fmt_info vvcam_formats_info[] = {
         .fourcc    = V4L2_PIX_FMT_RGB24,
         .mbus      = MEDIA_BUS_FMT_RGB888_1X24,
     },
+#ifdef DOLPHIN
+    {
+        .fourcc    = V4L2_PIX_FMT_YUV24,
+        .mbus      = MEDIA_BUS_FMT_YUV8_1X24,
+    },
+#endif
 #ifndef DOLPHIN
     {
         .fourcc    = V4L2_PIX_FMT_P010,
@@ -197,6 +203,8 @@ static struct v4l2_subdev *vvcam_video_remote_subdev(struct vvcam_video_dev *vvc
 }
 
 #ifdef DOLPHIN
+static const struct v4l2_format_info *vvcam_video_vfmt_info(u32 format);
+
 static uint32_t vvcam_video_get_mplane_fourcc(uint32_t fourcc)
 {
     uint32_t fourcc_new = fourcc;
@@ -491,6 +499,14 @@ static int vvcam_video_vfmt_to_mfmt(struct v4l2_format *f, struct v4l2_subdev_fo
     int ret;
     const struct v4l2_format_info *info = v4l2_format_info(f->fmt.pix.pixelformat);
 
+#ifdef DOLPHIN
+    if (info == NULL) {
+        info = vvcam_video_vfmt_info(f->fmt.pix.pixelformat);
+        if (info == NULL)
+            return -EINVAL;
+    }
+#endif
+
     mfmt->format.width        = f->fmt.pix.width;
     mfmt->format.height       = f->fmt.pix.height;
     mfmt->format.field        = f->fmt.pix.field;
@@ -529,6 +545,17 @@ static const struct v4l2_format_info *vvcam_video_vfmt_info(u32 format)
             .bpp_div     = {1, 1, 1, 1},
 #endif
         },
+#ifdef DOLPHIN
+        {
+            .format = V4L2_PIX_FMT_YUV24,
+            .pixel_enc = V4L2_PIXEL_ENC_YUV,
+            .mem_planes = 1,
+            .comp_planes = 1,
+            .bpp = { 3, 0, 0, 0 },
+            .hdiv = 1,
+            .vdiv = 1
+        },
+#endif
     };
 
     unsigned int i;

@@ -66,6 +66,7 @@ static UINT32 ISPSS_MTR_SetMode(int format, int bits_per_pixel, UINT8 *mtr_mode_
 		*mtr_mode_y = (UINT8)ISPSS_MTR_MODE_R12B_V1_RAW;
 		*mtr_mode_uv = (UINT8)ISPSS_MTR_MODE_R12B_V1_RAW;
 		break;
+	case ISP_SRCFMT_BAYER_8BIT:
 	case ISP_SRCFMT_BAYER_16BIT:
 		*mtr_mode_y = (UINT8)ISPSS_MTR_MODE_R16B_V1_RAW;
 		*mtr_mode_uv = (UINT8)ISPSS_MTR_MODE_R16B_V1_RAW;
@@ -151,6 +152,13 @@ INT32 ISPSS_MTR_ConfigureMtr(struct v4l2_format *f, uint32_t  YBaseAddr,
 			break;
 		case V4L2_PIX_FMT_YUYV:
 			mtrConfigParam.ispMtrInfo.m_srcfmt = ISP_SRCFMT_YUV422PACK;
+			break;
+		case V4L2_PIX_FMT_SBGGR8:
+		case V4L2_PIX_FMT_SGBRG8:
+		case V4L2_PIX_FMT_SGRBG8:
+		case V4L2_PIX_FMT_SRGGB8:
+			mtrConfigParam.ispMtrInfo.m_srcfmt = ISP_SRCFMT_BAYER_8BIT;
+			bitDepth = 8;
 			break;
 		case V4L2_PIX_FMT_SGRBG10:
 		case V4L2_PIX_FMT_SRGGB10:
@@ -239,6 +247,10 @@ INT32 ISPSS_MTR_StartThread(struct ISPSS_MTR_CONFIG_PARAM *mtrConfigParam, struc
 			mtrConfigParam->ispMtrInfo.m_pbuf_start = YBaseAddr;
 			break;
 		case V4L2_PIX_FMT_YUYV:
+		case V4L2_PIX_FMT_SBGGR8:
+		case V4L2_PIX_FMT_SGBRG8:
+		case V4L2_PIX_FMT_SGRBG8:
+		case V4L2_PIX_FMT_SRGGB8:
 		case V4L2_PIX_FMT_SGRBG10:
 		case V4L2_PIX_FMT_SRGGB10:
 		case V4L2_PIX_FMT_SBGGR10:
