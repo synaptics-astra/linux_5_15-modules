@@ -480,8 +480,13 @@ static int aip_watcher_task(void *param)
 		if (!pAudErr) {
 			aip_alsa_get_hrx_status(&hrx_status);
 			if (hrx_status == HRX_STATUS_VIP_STABLE) {
-				if ((hrx_dev->hrx_alsa_state == HRX_ALSA_STREAMING_ON) && (hrx_dev->aip_status == AIP_STATUS_START))
+				if ((hrx_dev->hrx_alsa_state == HRX_ALSA_STREAMING_ON) && (hrx_dev->aip_status == AIP_STATUS_START)) {
 					hrx_dev->aip_hold_enable = 0;
+					if (hrx_dev->audio_params.N == 0) {
+						/* Resetting audio since N is not detected */
+						hrx_audio_reset(hrx_dev);
+					}
+				}
 			} else {
 				if ((hrx_dev->hrx_alsa_state == HRX_ALSA_STREAMING_ON) && (hrx_dev->aip_status == AIP_STATUS_START))
 					hrx_dev->aip_hold_enable = 1;

@@ -191,6 +191,9 @@ void i2s_rx_mic3_start(unsigned long regBase, int dbg_mode, I2SConfigType *pI2sC
 		SET_AND_ENABLE_RSD(I2S_MIC3_RSD0_CTRL(regBase), dbg_mode, pI2sConfig->Mic3LRSw);
 
 		switch (NumofChannel) {
+		case 2:
+			//No need of any extra settings
+			break;
 		case 4:
 			reg_int.uINTLMODE_PORT1_EN = 1;
 			SET_AND_ENABLE_RSD(I2S_MIC3_RSD1_CTRL(regBase), dbg_mode, pI2sConfig->Mic3LRSw);

@@ -825,6 +825,7 @@ int hrx_toggle_hpd(struct syna_hrx_v4l2_dev *hrx_dev, bool hpd);
 bool hrx_is_5v_connected(struct syna_hrx_v4l2_dev *hrx_dev);
 int aip_alsa_get_hrx_status(ENUM_HRX_STATUS *hrx_status);
 void hrx_update_active_frame_interval(struct syna_hrx_v4l2_dev *hrx_dev);
+void hrx_audio_reset(struct syna_hrx_v4l2_dev *hrx_dev);
 
 extern int aip_alsa_set_ops(const struct alsa_aip_ops *ptr);
 

@@ -1726,7 +1726,10 @@ u32 hrx_get_n(struct syna_hrx_v4l2_dev *hrx_dev)
 	n = (pb & GENMASK(3, 0)) << 16 | (pb & GENMASK(15, 8)) |
 		(pb & GENMASK(23, 16)) >> 16;
 	HRX_LOG(HRX_DRV_DEBUG, "N=%d\n", n);
-
+	if(n == 0) {
+		/* since N value is 0 reset audio_params */
+		memset(&hrx_dev->audio_params,0,sizeof(hrx_auto_detect_audio_params));
+	}
 	return n;
 }
 
@@ -3152,6 +3155,7 @@ static void hrx_power_off(struct syna_hrx_v4l2_dev *hrx_dev)
 	hrx_dev->audio_sf = 0;
 	hrx_dev->cts = 0;
 	hrx_dev->is_frl = 0;
+	memset(&hrx_dev->audio_params,0,sizeof(hrx_auto_detect_audio_params));
 }
 
 static int hrx_power_on(struct syna_hrx_v4l2_dev *hrx_dev)
@@ -3308,6 +3312,16 @@ static void hrx_audio_power_off(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	/* Reset variables */
 	hrx_dev->audio_sf = 0;
+}
+
+void hrx_audio_reset (struct syna_hrx_v4l2_dev *hrx_dev)
+{
+	hrx_datapath_power_off(hrx_dev);
+	hrx_power_on(hrx_dev);
+	hrx_dev->vip_restart = true;
+	hrx_dev->aip_restart = true;
+	hrx_auto_detect_audio(hrx_dev, &hrx_dev->audio_params);
+	HRX_LOG(HRX_DRV_DEBUG, "Reset audio since N value is 0 \n");
 }
 
 int hrx_hbr_mute_wa(struct syna_hrx_v4l2_dev *hrx_dev, int val)
