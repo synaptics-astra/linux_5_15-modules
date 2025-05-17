@@ -603,6 +603,7 @@ static int vvcam_isp_pad_stream_off(struct vvcam_isp_dev *isp_dev, int pad,
     uint8_t found = 0, pad_index = 0;
     struct vvcam_isp_pad_data *cur_pad = &isp_dev->pad_data[pad];
     struct device *dev =  isp_dev->dev;
+    uint8_t port = pad / VVCAM_ISP_PORT_PAD_NR;
 
     /* Skip the function when MMU is disabled and non MCM mode
      * For MCM mode BCM clock is needed irrespctive of MMU enable or not
@@ -659,13 +660,15 @@ static int vvcam_isp_pad_stream_off(struct vvcam_isp_dev *isp_dev, int pad,
     if (is_stop_bcm_clock) {
         isp_dev->mtr_state = ISP_MTR_IDLE_STATE;
         if (isp_dev->dnr3_mmu_enable) {
+            ISPSS_MTR_Exit(ISPSS_MTR_PATH_TDNR0_RD + port);
+            ISPSS_MTR_Exit(ISPSS_MTR_PATH_TDNR0_WR + port);
             vvcam_isp_destroy_3dnr_buffer(isp_dev);
         }
         if(isp_dev->mcm_mode == ISP_MCM_MODE_ENABLED)
             isp_bcm_disable_clock();
+        // Reset 3DNR MMU Flag
+        isp_dev->dnr3_mmu_enable = 0;
     }
-    // Reset 3DNR MMU Flag
-    isp_dev->dnr3_mmu_enable = 0;
 
     for (pad_index = 0; pad_index < VVCAM_ISP_PAD_NR; pad_index++) {
         if (isp_dev->pad_data[pad_index].stream) {
