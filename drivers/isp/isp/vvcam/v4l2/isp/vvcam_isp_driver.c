@@ -664,7 +664,7 @@ static int vvcam_isp_pad_stream_off(struct vvcam_isp_dev *isp_dev, int pad,
             ISPSS_MTR_Exit(ISPSS_MTR_PATH_TDNR0_WR + port);
             vvcam_isp_destroy_3dnr_buffer(isp_dev);
         }
-        if(isp_dev->mcm_mode == ISP_MCM_MODE_ENABLED)
+        if(isp_dev->mcm_mode == ISP_MCM_MODE_DISABLED)
             isp_bcm_disable_clock();
         // Reset 3DNR MMU Flag
         isp_dev->dnr3_mmu_enable = 0;
