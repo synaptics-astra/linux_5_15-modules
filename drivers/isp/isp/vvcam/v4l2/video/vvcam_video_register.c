@@ -95,6 +95,8 @@
 #define MTR_ACTIVE_HEIGHT_ALIGNMENT     4
 #define VVCAM_ISP_WIDTH_ALIGN           16
 #define VVCAM_ISP_HEIGHT_ALIGN          8
+#define VVCAM_ISP_SECONDARY_PATH_WIDTH_MAX 1920
+#define VVCAM_ISP_SECONDARY_PATH_HEIGHT_MAX 1080
 #endif
 
 #ifndef V4L2_PIX_FMT_P010
@@ -778,6 +780,19 @@ static int vvcam_videoc_enum_fmt_vid_cap(struct file *file, void *priv,
     return ret;
 }
 
+#ifdef DOLPHIN
+static int vvcam_video_try_size(struct v4l2_subdev_format *format)
+{
+    if ((format->pad > VVCAM_ISP_PORT_PAD_SOURCE_MP && format->pad < VVCAM_ISP_PORT_PAD_SOURCE_RAW)
+            && (format->format.width > VVCAM_ISP_SECONDARY_PATH_WIDTH_MAX ||
+             format->format.height > VVCAM_ISP_SECONDARY_PATH_HEIGHT_MAX)) {
+        return -EINVAL;
+    }
+
+    return 0;
+}
+#endif
+
 static int vvcam_videoc_try_fmt_vid_cap(struct file *file, void *priv,
                                         struct v4l2_format *f)
 {
@@ -828,6 +843,11 @@ static int vvcam_videoc_try_fmt_vid_cap(struct file *file, void *priv,
 
 #ifdef DOLPHIN
     ret = vvcam_video_mfmt_to_vfmt(&sd_fmt, f, vvcam_vdev->mmu_enabled);
+    if (ret) {
+        return ret;
+    }
+
+    ret = vvcam_video_try_size(&sd_fmt);
 #else
     ret = vvcam_video_mfmt_to_vfmt(&sd_fmt, f);
 #endif
