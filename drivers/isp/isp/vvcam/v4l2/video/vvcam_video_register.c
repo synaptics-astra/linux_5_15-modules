@@ -1396,6 +1396,9 @@ static int vvcam_video_release(struct file *file)
 {
     struct vvcam_video_dev *vvcam_vdev = video_drvdata(file);
     int ret;
+#ifdef DOLPHIN
+    uint8_t pad_index = 0;
+#endif
 
     ret = vb2_fop_release(file);
     if (vvcam_vdev->video->queue->owner == NULL) {
@@ -1404,6 +1407,28 @@ static int vvcam_video_release(struct file *file)
         }
     }
 
+#ifdef DOLPHIN
+
+    if (vvcam_vdev->vvcam_video_state >=  VVCAM_VIDEO_STATE_STREAMING_STOPPING) {
+        pr_debug("%s: configure all control to default state \n", __func__);
+
+        pad_index = vvcam_vdev->port_num % VVCAM_VIDEO_PORT_PAD_NR;
+        vvcam_vdev->is_first_buffer = 0;
+        /* Reset the iommu and sensor out value to default for the next stream */
+        if (pad_index == VVCAM_VIDEO_PORT_PAD_SP1 ||
+                pad_index == VVCAM_VIDEO_PORT_PAD_RAW) {
+            vvcam_vdev->mmu_enabled = 0;
+        } else {
+            vvcam_vdev->mmu_enabled =
+                vvcam_video_ctrls[VVCAM_VIDEO_CID_IOMMU_ENABLED - VVCAM_VIDEO_CID_VIDEO_BASE].def;
+        }
+
+        vvcam_vdev->sensor_out_state =
+            vvcam_video_ctrls[VVCAM_VIDEO_CID_SENSOR_OUT_ENABLE - VVCAM_VIDEO_CID_VIDEO_BASE].def;
+        vvcam_vdev_pass_sensor_out_state(vvcam_vdev);
+        vvcam_vdev->vvcam_video_state = VVCAM_VIDEO_STATE_IDLE;
+    }
+#endif
     return ret;
 }
 
@@ -1598,6 +1623,9 @@ static int vvcam_video_vb2_start_streaming(struct vb2_queue *queue,
         ret = v4l2_subdev_call(subdev, core, ioctl, VVCAM_PAD_S_STREAM, &stream_status);
     }
 
+#ifdef DOLPHIN
+    vvcam_vdev->vvcam_video_state = VVCAM_VIDEO_STATE_STREAMING_STARTED;
+#endif
     return ret;
 }
 
@@ -1608,7 +1636,6 @@ static void vvcam_video_vb2_stop_streaming(struct vb2_queue *queue)
     struct v4l2_subdev *subdev;
     struct vvcam_pad_stream_status stream_status;
     int i;
-    uint8_t pad_index = 0;
 
     subdev = vvcam_video_remote_subdev(vvcam_vdev);
     if (subdev) {
@@ -1636,22 +1663,7 @@ static void vvcam_video_vb2_stop_streaming(struct vb2_queue *queue)
     if (vvcam_vdev->mmu_enabled) {
         ISPSS_MTR_Exit(vvcam_isp_get_mtr_path(stream_status.pad));
     }
-
-    vvcam_vdev->is_first_buffer = 0;
-    pad_index = vvcam_vdev->port_num % VVCAM_VIDEO_PORT_PAD_NR;
-
-    /* Reset the iommu and sensor out value to default for the next stream */
-    if (pad_index == VVCAM_VIDEO_PORT_PAD_SP1 ||
-            pad_index == VVCAM_VIDEO_PORT_PAD_RAW) {
-        vvcam_vdev->mmu_enabled = 0;
-    } else {
-        vvcam_vdev->mmu_enabled =
-            vvcam_video_ctrls[VVCAM_VIDEO_CID_IOMMU_ENABLED - VVCAM_VIDEO_CID_VIDEO_BASE].def;
-    }
-
-    vvcam_vdev->sensor_out_state =
-        vvcam_video_ctrls[VVCAM_VIDEO_CID_SENSOR_OUT_ENABLE - VVCAM_VIDEO_CID_VIDEO_BASE].def;
-    vvcam_vdev_pass_sensor_out_state(vvcam_vdev);
+    vvcam_vdev->vvcam_video_state =  VVCAM_VIDEO_STATE_STREAMING_STOPPING;
 #endif
 
     return;

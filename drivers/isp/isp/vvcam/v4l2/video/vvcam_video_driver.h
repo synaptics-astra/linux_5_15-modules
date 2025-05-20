@@ -98,6 +98,12 @@ struct vvcam_video_event_shm {
     uint32_t size;
 };
 
+typedef enum {
+    VVCAM_VIDEO_STATE_IDLE,
+    VVCAM_VIDEO_STATE_STREAMING_STARTED,
+    VVCAM_VIDEO_STATE_STREAMING_STOPPING,
+}VVCAM_VIDEO_STATE;
+
 struct vvcam_video_dev {
     struct vvcam_video_params video_params;
     struct vvcam_media_dev *vvcam_mdev;
@@ -115,6 +121,7 @@ struct vvcam_video_dev {
     uint8_t port_num;
     uint8_t min_cap_buf_num;
     uint8_t sensor_out_state;
+    VVCAM_VIDEO_STATE vvcam_video_state;
 #endif
 };
 
