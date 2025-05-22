@@ -1507,6 +1507,9 @@ static int vvcam_video_vb2_buf_prepare(struct vb2_buffer *vb)
         return -EINVAL;
     }
 
+    if (vvcam_vdev->vvcam_video_state == VVCAM_VIDEO_STATE_STREAMING_STOPPING)
+        return -EINVAL;
+
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)
     pad = media_pad_remote_pad_first(&vvcam_vdev->pad);
 #else

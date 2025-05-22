@@ -324,7 +324,7 @@ EXPORT_SYMBOL(isp_bcm_deconfigure);
 /*
  * Function updates the interrupt mask register, when one of the streaming path
  * is opened or closed. This is used only for BCM configuration of ISP buffers
- * */
+ */
 void isp_bcm_update_interrupt_mux(int path, int isConfigure)
 {
 	uint16_t flag = 0x1;

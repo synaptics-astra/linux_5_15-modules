@@ -31,7 +31,7 @@ struct mcm_pad_data {
 	uint32_t stream;
 	uint8_t sensor_out_state;
 	bool first_frame;
-	uint8_t max_buf;
+	uint8_t num_alloc_buf;
 };
 
 struct mcm_event_shm {
@@ -56,6 +56,7 @@ struct mcm_subdev_dev {
 
 	struct mcm_event_shm event_shm;
 	int state;
+	uint32_t refcnt_stream;
 
 	struct v4l2_format format;
 };

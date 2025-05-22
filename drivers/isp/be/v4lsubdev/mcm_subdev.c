@@ -96,6 +96,7 @@ static int mcm_subdev_buf_alloc(struct v4l2_subdev *sd, void *arg)
 				break;
 			}
 		}
+		cur_pad->num_alloc_buf++;
 		mutex_unlock(&cur_pad->q_lock);
 
 		if (found) {
@@ -137,7 +138,6 @@ static int mcm_subdev_buf_alloc(struct v4l2_subdev *sd, void *arg)
 		ubuf.plane.dma_addr = (uint32_t)(uintptr_t)phy_addr;
 		ubuf.plane.size = size;
 
-		cur_pad->max_buf = ubuf.index;
 		new_buf->sequence = ubuf.index;
 		new_buf->planes[Y_PLANE].dma_addr = ubuf.plane.dma_addr;
 		new_buf->planes[Y_PLANE].size = size;
@@ -146,6 +146,7 @@ static int mcm_subdev_buf_alloc(struct v4l2_subdev *sd, void *arg)
 
 		mutex_lock(&cur_pad->q_lock);
 		list_add_tail(&new_buf->list, &cur_pad->queue);
+		cur_pad->num_alloc_buf++;
 		mutex_unlock(&cur_pad->q_lock);
 	}
 
@@ -165,19 +166,20 @@ static int mcm_subdev_buf_free(struct v4l2_subdev *sd, void *arg)
 	struct mcm_buf ubuf;
 	int source_pad_index;
 	bool found = false;
+	int ret = 0;
 
 	memcpy(&ubuf, arg, sizeof(struct mcm_buf));
 	source_pad_index = (ubuf.pad * MCM_CHN_MAX) + 1;
 	cur_pad = &mcm_dev->pad_data[source_pad_index];
 
+	mutex_lock(&cur_pad->q_lock);
 	if (cur_pad->sensor_out_state == SENSOR_OUT_DISABLE_MCM_MMU_DISABLE ||
 			cur_pad->sensor_out_state == SENSOR_OUT_DISABLE_MCM_MMU_ENABLE) {
-		mutex_lock(&cur_pad->q_lock);
 
 		if (list_empty(&cur_pad->queue)) {
-			mutex_unlock(&cur_pad->q_lock);
 			dev_err(mcm_dev->dev, "%s queue empty, invalid state\n", __func__);
-			return -EINVAL;
+			ret = -EINVAL;
+			goto exit;
 		}
 		list_for_each_entry_safe(pos, next, &cur_pad->queue, list) {
 			if (pos && (pos->sequence == ubuf.index)) {
@@ -189,15 +191,29 @@ static int mcm_subdev_buf_free(struct v4l2_subdev *sd, void *arg)
 				break;
 			}
 		}
-		mutex_unlock(&cur_pad->q_lock);
 
 		if (!found) {
 			dev_err(mcm_dev->dev, "buffer not found, invalid state\n");
-			return -EINVAL;
+			ret = -EINVAL;
+			goto exit;
 		}
 	}
+	cur_pad->num_alloc_buf--;
 
-	return 0;
+	/* Mcm buf free is the last ioctl called during the pipeline close.
+	 * Therefore, bcm clock disable logic has been put here, to avoid any issues
+	 * arising out of abrupt clock disable. Ideally this should be part
+	 * of stream off logic
+	 */
+	mutex_lock(&mcm_dev->mlock);
+	if(cur_pad->num_alloc_buf == 0 && mcm_dev->refcnt_stream == 0)
+		isp_bcm_disable_clock();
+
+	mutex_unlock(&mcm_dev->mlock);
+
+exit:
+	mutex_unlock(&cur_pad->q_lock);
+	return ret;
 }
 
 /* Invoked only in the case of raw frame dump, by the isp subdev.
@@ -280,8 +296,10 @@ static int mcm_s_stream(struct v4l2_subdev *sd, void *arg)
 	struct mcm_pad_data *cur_pad;
 	int32_t wrpath = -1, rdpath = -1;
 
+	mutex_lock(&mcm_dev->mlock);
 	cur_pad = &mcm_dev->pad_data[mcm_stream->pad];
 	cur_pad->stream += mcm_stream->status;
+	mcm_dev->refcnt_stream += mcm_stream->status;
 
 	/*Stream on ioctl will be called only for pad1 and pad3, so the below logic
 	 * should suffice
@@ -295,7 +313,6 @@ static int mcm_s_stream(struct v4l2_subdev *sd, void *arg)
 		isp_bcm_deconfigure(wrpath);
 		ISPSS_MTR_Exit(wrpath);
 		ISPSS_MTR_Exit(rdpath);
-		isp_bcm_disable_clock();
 		cur_pad->first_frame = true;
 		/* Gst/test application itself will free the raw dump buffers. We just need to
 		 * clear the queue here
@@ -308,9 +325,11 @@ static int mcm_s_stream(struct v4l2_subdev *sd, void *arg)
 		if (cur_pad->sensor_out_state == SENSOR_OUT_DISABLE_MCM_MMU_DISABLE ||
 				cur_pad->sensor_out_state == SENSOR_OUT_DISABLE_MCM_MMU_ENABLE)
 			INIT_LIST_HEAD(&cur_pad->queue);
-		isp_bcm_enable_clock();
+		if(mcm_dev->refcnt_stream == 1)
+			isp_bcm_enable_clock();
 		isp_bcm_configure(wrpath);
 	}
+	mutex_unlock(&mcm_dev->mlock);
 
 	return 0;
 }
@@ -382,15 +401,23 @@ static int mcm_write_bcm_array(struct v4l2_subdev *sd, void *arg)
 	struct mcm_bcm_array bcm_array;
 	uint64_t tmp_addr;
 	int ret = 0;
+	struct mcm_subdev_dev *mcm_dev = v4l2_get_subdevdata(sd);
 
 	memcpy(&bcm_array, arg, sizeof(struct mcm_bcm_array));
-	tmp_addr = bcm_array.addr;
+	mutex_lock(&mcm_dev->mlock);
+	if (mcm_dev->refcnt_stream) {
+		tmp_addr = bcm_array.addr;
 
-	ret = ISPSS_BCMDHUB_Raw_To_Commit((uint32_t *)tmp_addr, bcm_array.size);
-	if (ret)
-		dev_err(sd->dev, "BCM commit failed %d\n", ret);
+		ret = ISPSS_BCMDHUB_Raw_To_Commit((uint32_t *)tmp_addr, bcm_array.size);
+		if (ret)
+			dev_err(sd->dev, "BCM commit failed %d\n", ret);
+	} else {
+		dev_err(sd->dev, "%s not done %d\n", __func__, ret);
+		ret = -EINVAL;
+	}
+	mutex_unlock(&mcm_dev->mlock);
 
-	return 0;
+	return ret;
 }
 
 static int mcm_subdev_mtr_isp_update(struct v4l2_subdev *sd, void *arg)
@@ -408,6 +435,14 @@ static int mcm_subdev_mtr_isp_update(struct v4l2_subdev *sd, void *arg)
 	memcpy(&mtr_update, arg, sizeof(struct mtr_mcm_update));
 	source_pad_index = (mtr_update.port * MCM_CHN_MAX) + 1;
 	cur_pad = &mcm_dev->pad_data[source_pad_index];
+
+	mutex_lock(&mcm_dev->mlock);
+	if (!mcm_dev->refcnt_stream) {
+		dev_err(mcm_dev->dev, "%s stream has stopped!! not handling this!!\n", __func__);
+		mutex_unlock(&mcm_dev->mlock);
+		return -EINVAL;
+	}
+	mutex_unlock(&mcm_dev->mlock);
 
 	if (cur_pad->sensor_out_state == SENSOR_OUT_DISABLE_MCM_MMU_ENABLE) {
 		mutex_lock(&cur_pad->q_lock);
