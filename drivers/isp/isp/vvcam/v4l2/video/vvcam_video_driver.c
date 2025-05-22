@@ -718,6 +718,7 @@ static int vvcam_video_remove(struct platform_device *pdev)
     vvcam_video_async_unregister_subdev(vvcam_mdev);
     vvcam_video_unregister_ports(vvcam_mdev);
     v4l2_device_unregister(&vvcam_mdev->v4l2_dev);
+    isp_dma_heap_dev_release();
     dev_info(&pdev->dev, "vvcam video driver remove\n");
 
     return 0;

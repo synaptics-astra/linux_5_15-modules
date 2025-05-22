@@ -1673,12 +1673,6 @@ static int vvcam_isp_probe(struct platform_device *pdev)
         dev_err(dev, "%s bcm open failed %d\n", __func__, ret);
         goto error_bcm_open;
     }
-    /* Create alloc device for creating DMA memory */
-    ret = isp_dma_heap_dev_alloc((isp_dev->alloc_dev));
-    if (ret) {
-        pr_err("%s(): failed to create allocate device\n", __func__);
-        return ret;
-    }
     isp_dev->process_done = 0;
 #endif
 
