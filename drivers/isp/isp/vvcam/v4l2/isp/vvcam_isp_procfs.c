@@ -261,7 +261,7 @@ static ssize_t vvcam_isp_procfs_write(struct file *file,
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 6, 0)
 static const struct file_operations vvcam_isp_procfs_ops = {
     .open = vvcam_isp_procfs_open,
-    .release = seq_release,
+    .release = single_release,
     .read = seq_read,
     .write = vvcam_isp_procfs_write,
     .llseek = seq_lseek,
@@ -269,7 +269,7 @@ static const struct file_operations vvcam_isp_procfs_ops = {
 #else
 static const struct proc_ops vvcam_isp_procfs_ops = {
     .proc_open = vvcam_isp_procfs_open,
-    .proc_release = seq_release,
+    .proc_release = single_release,
     .proc_read = seq_read,
     .proc_write = vvcam_isp_procfs_write,
     .proc_lseek = seq_lseek,
