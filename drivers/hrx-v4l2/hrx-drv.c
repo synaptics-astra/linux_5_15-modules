@@ -16,6 +16,15 @@
 #include "hrx-aip-isr.h"
 #include "hrx-audio.h"
 
+#include <linux/version.h>
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 11, 0))
+#define RET void
+#define RETURN
+#else
+#define RET int
+#define RETURN return 0
+#endif
+
 resource_size_t hrx_base_glbl;
 struct platform_device *pdev_glbl;
 
@@ -1983,7 +1992,7 @@ static int hdmi_rx_look_up_table(struct syna_hrx_v4l2_dev *hrx_dev, hrx_applicat
 
 		if (!hrx_dev->vsif.valid)
 			vendor->hdmi.s3d_struct = HDMI_3D_STRUCTURE_INVALID;
-		pVideoParams->VideoFrmt = vendor->hdmi.s3d_struct;
+		pVideoParams->VideoFrmt = (hrx_sig_video_format) vendor->hdmi.s3d_struct;
 		HRX_LOG(HRX_DRV_DEBUG, "HRX_DRV_INFO: ResID=%d\n", DispId);
 	}
 
@@ -2013,7 +2022,7 @@ static int hdmi_rx_look_up_table(struct syna_hrx_v4l2_dev *hrx_dev, hrx_applicat
 	if (hrx_is_hdmi_mode(hrx_dev))
 		hrx_detect_hdmi_color_depth(hrx_dev, &RxColDepth, &PixRepValue);
 	else
-		pVideoParams->VideoFrmt = HDMI_3D_STRUCTURE_INVALID;
+		pVideoParams->VideoFrmt = (hrx_sig_video_format) HDMI_3D_STRUCTURE_INVALID;
 
 	Htotal = Htotal/(1+PixRepValue);
 	fPixelClkFreq = ((tmds_freq *100) / (1+PixRepValue));
@@ -3307,7 +3316,7 @@ static void hrx_audio_power_off(struct syna_hrx_v4l2_dev *hrx_dev)
 
 	hrx_dev->pending_config = false;
 
-	hrx_dev->hdmi_cstate = HDMI_STATE_CONTROLLER_CONFIG;
+	hrx_dev->hdmi_state = HDMI_STATE_CONTROLLER_CONFIG;
 	hrx_dev->hdmi_cstate = HDMI_CSTATE_AUDIO;
 
 	/* Reset variables */
@@ -3898,7 +3907,7 @@ EXIT:
 	return ret;
 }
 
-static int syna_hrx_v4l2_remove(struct platform_device *pdev)
+static RET syna_hrx_v4l2_remove(struct platform_device *pdev)
 {
 	struct syna_hrx_v4l2_dev *hrx_dev;
 
@@ -3921,7 +3930,7 @@ static int syna_hrx_v4l2_remove(struct platform_device *pdev)
 	hrx_debug_remove();
 
 	mutex_destroy(&hrx_dev->vip_mutex);
-	return 0;
+	RETURN;
 }
 
 #ifdef CONFIG_PM_SLEEP
