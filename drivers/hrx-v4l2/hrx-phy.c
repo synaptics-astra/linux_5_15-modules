@@ -102,7 +102,7 @@ static int hrx_phy_configure_cr_select(struct syna_hrx_v4l2_dev *hrx_dev)
 	return 0;
 }
 
-u32 hrx_phy_reg_read(struct syna_hrx_v4l2_dev *hrx_dev, u32 addr)
+static u32 hrx_phy_reg_read(struct syna_hrx_v4l2_dev *hrx_dev, u32 addr)
 {
 	T32HDMI_RX_PHYCREG_CONFIG1 PhyCreg_Cfg1;
 	T32HDMI_RX_PHYCREG_CONTROL PhyCreg_Ctrl;
@@ -138,7 +138,7 @@ u32 hrx_phy_reg_read(struct syna_hrx_v4l2_dev *hrx_dev, u32 addr)
 	return PhyCreg_Stat.uPHYCREG_STATUS_cr_para_rd_data;
 }
 
-void hrx_phy_reg_write(struct syna_hrx_v4l2_dev *hrx_dev, u32 addr, u32 data)
+static void hrx_phy_reg_write(struct syna_hrx_v4l2_dev *hrx_dev, u32 addr, u32 data)
 {
 	T32HDMI_RX_PHYCREG_CONFIG1 PhyCreg_Cfg1;
 	T32HDMI_RX_PHYCREG_CONFIG2 PhyCreg_Cfg2;

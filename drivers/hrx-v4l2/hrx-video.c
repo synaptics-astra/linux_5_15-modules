@@ -171,7 +171,7 @@ static int vidioc_hrx_enum_fmt_vid_cap(struct file *file, void *priv,
 		   ARRAY_SIZE(syna_hrx_video_formats), false);
 }
 
-struct vb2_v4l2_buffer *syna_hrx_dma_buffer_remove(struct syna_hrx_v4l2_dev *hrx_dev)
+static struct vb2_v4l2_buffer *syna_hrx_dma_buffer_remove(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	struct syna_hrx_dma_buffer *b;
 	unsigned long irq_flags;
@@ -502,7 +502,7 @@ static int vidioc_hrx_g_fmt_vid_cap_mplane(struct file *file, void *priv,
 	return 0;
 }
 
-int vb2_syna_hrx_ioctl_querybuf(struct file *file, void *priv, struct v4l2_buffer *p)
+static int vb2_syna_hrx_ioctl_querybuf(struct file *file, void *priv, struct v4l2_buffer *p)
 {
 	struct syna_hrx_v4l2_dev *hrx_dev = video_drvdata(file);
 

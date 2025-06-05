@@ -52,7 +52,7 @@ const u32 vip_csc_offset[VIP_CSC_MAX_MODES][VIP_CSC_MAX_OFFSET_INDEX] = {
 };
 
 /* set CSC coefficients */
-int vip_csc_set_coeff(struct syna_hrx_v4l2_dev *hrx_dev, unsigned int csc_mode)
+static int vip_csc_set_coeff(struct syna_hrx_v4l2_dev *hrx_dev, unsigned int csc_mode)
 {
 	u32 RegAddr;
 	u32 LowBits;
@@ -104,25 +104,25 @@ int vip_csc_set_coeff(struct syna_hrx_v4l2_dev *hrx_dev, unsigned int csc_mode)
 
 
 /* program CSC registers with default values */
-int vip_csc_reset(struct syna_hrx_v4l2_dev *hrx_dev)
+static int vip_csc_reset(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	/* default CSC register programming: bypass */
 	vip_csc_set_coeff(hrx_dev, VIP_CSC_BYPASS_MODE);
 	return 0;
 }
 
-int vip_fetg_ups_dns_reset(struct syna_hrx_v4l2_dev *hrx_dev)
+static int vip_fetg_ups_dns_reset(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	return 0;
 }
 
-int vip_dither_reset(struct syna_hrx_v4l2_dev *hrx_dev)
+static int vip_dither_reset(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	return 0;
 }
 
 //VIP_DITHER_SetMode(hrx_dev, VIP_DITHER_ROUND);
-void vip_dither_set_mode(struct syna_hrx_v4l2_dev *hrx_dev, VIP_DITHER_MODE mode)
+static void vip_dither_set_mode(struct syna_hrx_v4l2_dev *hrx_dev, VIP_DITHER_MODE mode)
 {
 	T32DITHER_CFG0 reg;
 	u32 uiRegAddr;
@@ -144,7 +144,7 @@ void vip_dither_set_mode(struct syna_hrx_v4l2_dev *hrx_dev, VIP_DITHER_MODE mode
 	vip_reg_write(hrx_dev, uiRegAddr, reg.u32);
 }
 //VIP_DITHER_SetYCMode(hrx_dev, VIP_DITHER_YCMODE_422_420);
-void vip_dither_set_ycmode(struct syna_hrx_v4l2_dev *hrx_dev, VIP_DITHER_YCMODE ycmode)
+static void vip_dither_set_ycmode(struct syna_hrx_v4l2_dev *hrx_dev, VIP_DITHER_YCMODE ycmode)
 {
 	T32DITHER_CFG0 reg;
 	u32 uiRegAddr;
@@ -162,7 +162,7 @@ void vip_dither_set_ycmode(struct syna_hrx_v4l2_dev *hrx_dev, VIP_DITHER_YCMODE 
 }
 
 // /VIP_DITHER_SetCtrl(hrx_dev, VIP_INPUT_8BIT, VIP_OUTPUT_8BIT);
-void vip_dither_set_ctrl(struct syna_hrx_v4l2_dev *hrx_dev,
+static void vip_dither_set_ctrl(struct syna_hrx_v4l2_dev *hrx_dev,
 	unsigned int input_bit_depth, unsigned int output_bit_depth)
 {
 	T32DITHER_CFG0 reg;
@@ -199,7 +199,7 @@ void vip_dither_set_ctrl(struct syna_hrx_v4l2_dev *hrx_dev,
 }
 
 //VIP_UPS_EnableUPS(hrx_dev, 1, VIP_OUTPUT_8BIT);
-void vip_ups_enableups(struct syna_hrx_v4l2_dev *hrx_dev, int enable, int bitdepth)
+static void vip_ups_enableups(struct syna_hrx_v4l2_dev *hrx_dev, int enable, int bitdepth)
 {
 	T32UPS_420_422_HDMI_12b_CFG0 reg0;
 	T32UPS_420_422_HDMI_12b_CFG5 reg5;
@@ -231,7 +231,7 @@ void vip_ups_enableups(struct syna_hrx_v4l2_dev *hrx_dev, int enable, int bitdep
 	vip_reg_write(hrx_dev, RA_HDMIRX_PIPE_BYPASS_CTRL, bypass_ctrl.u32);
 }
 // /VIP_UPS_EnableUPS420(hrx_dev, 1);
-void vip_ups_enableups420(struct syna_hrx_v4l2_dev *hrx_dev, int enable)
+static void vip_ups_enableups420(struct syna_hrx_v4l2_dev *hrx_dev, int enable)
 {
 	T32UPS_420_422_HDMI_12b_CFG0 reg0;
 
@@ -246,7 +246,7 @@ void vip_ups_enableups420(struct syna_hrx_v4l2_dev *hrx_dev, int enable)
 }
 
 //VIP_DNS_EnableDNS(hrx_dev, 1, VIP_OUTPUT_8BIT);
-void vip_dns_enabledns(struct syna_hrx_v4l2_dev *hrx_dev, int enable, int bitdepth)
+static void vip_dns_enabledns(struct syna_hrx_v4l2_dev *hrx_dev, int enable, int bitdepth)
 {
 	T32HDMIRX_PIPE_BYPASS_CTRL bypass_ctrl;
 
@@ -260,7 +260,7 @@ void vip_dns_enabledns(struct syna_hrx_v4l2_dev *hrx_dev, int enable, int bitdep
 	vip_reg_write(hrx_dev, RA_HDMIRX_PIPE_BYPASS_CTRL, bypass_ctrl.u32);
 }
 
-void vip_set_tgparams(struct syna_hrx_v4l2_dev *hrx_dev)
+static void vip_set_tgparams(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	VIP_TG_PARAMS tg_param;
 	int goutputmode, input_mode;
@@ -364,7 +364,7 @@ void vip_set_tgparams(struct syna_hrx_v4l2_dev *hrx_dev)
 		vip_reg_write(hrx_dev, RA_HDMIRX_PIPE_sclOFIFO_UVInpix, tg_param.width*tg_param.height);
 }
 
-void vip_enable_int(struct syna_hrx_v4l2_dev *hrx_dev)
+static void vip_enable_int(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	unsigned int reg;
 	int goutputmode;
@@ -589,7 +589,7 @@ static int syna_hrx_get_inputMode(struct syna_hrx_v4l2_dev *hrx_dev, ENUM_VIP_IM
 	return r;
 }
 
-bool is_valid_input_output_mode(ENUM_VIP_IMODE imode, ENUM_VIP_OMODE omode)
+static bool is_valid_input_output_mode(ENUM_VIP_IMODE imode, ENUM_VIP_OMODE omode)
 {
 	bool ret = true;
 

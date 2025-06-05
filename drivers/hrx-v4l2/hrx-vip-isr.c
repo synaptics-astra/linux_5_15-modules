@@ -34,7 +34,7 @@ int vip_isr_handler(struct syna_hrx_v4l2_dev *hrx_dev, u32 intr_id)
 	return 0;
 }
 
-void vip_disable_vsync_intr(struct syna_hrx_v4l2_dev *hrx_dev)
+static void vip_disable_vsync_intr(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	u32 avp1_mask;
 
@@ -133,7 +133,7 @@ typedef struct VIP_DHUB_CFG_2NDDMA_PARAM_s {
 } VIP_DHUB_CFG_2NDDMA_PARAM;
 
 
-u32 vip_dhub_cfg_2nd_dma(struct syna_hrx_v4l2_dev *hrx_dev, VIP_DHUB_CFG_2NDDMA_PARAM *pstCfg2NDDMAParam)
+static u32 vip_dhub_cfg_2nd_dma(struct syna_hrx_v4l2_dev *hrx_dev, VIP_DHUB_CFG_2NDDMA_PARAM *pstCfg2NDDMAParam)
 {
 	s32 burst = 0, step1 = 0, size1 = 0, step2 = 0, size2 = 0;
 	s32 mtu = 0;
@@ -204,7 +204,7 @@ exit:
 }
 
 
-int vip_isr_service(struct syna_hrx_v4l2_dev *hrx_dev)
+static int vip_isr_service(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	int ret = 0;
 	void *pframe_buf = NULL;

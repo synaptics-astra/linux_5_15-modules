@@ -52,7 +52,7 @@ static int AIPFifoCheckKernelFullness(AIP_DMA_CMD_FIFO *p_aip_cmd_fifo)
 	return full;
 }
 
-void aip_start_cmd(struct syna_hrx_v4l2_dev *hrx_dev)
+static void aip_start_cmd(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	//int *p = aip_info;
 	int chanId;
@@ -123,7 +123,7 @@ void aip_start_cmd(struct syna_hrx_v4l2_dev *hrx_dev)
 	}
 }
 
-void aip_stop_cmd(struct syna_hrx_v4l2_dev *hrx_dev)
+static void aip_stop_cmd(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	if (!hrx_dev) {
 		HRX_LOG(AIP_ERROR, "%s: null handler!\n", __func__);

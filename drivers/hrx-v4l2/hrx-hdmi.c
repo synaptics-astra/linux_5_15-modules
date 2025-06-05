@@ -530,7 +530,7 @@ static void hdmi_hdr_infoframe_log(struct hdmi_hdr_infoframe *frame)
 	HRX_LOG(HRX_DRV_DEBUG, "Maximum Frame-Average Light Level: %u\n", frame->max_fll);
 }
 
-void hdmi_infoframe_log(union hdmi_infoframe *frame)
+static void hdmi_infoframe_log(union hdmi_infoframe *frame)
 {
 	hdmi_infoframe_log_header((struct hdmi_any_infoframe *)frame);
 	switch (frame->any.type) {
@@ -616,7 +616,7 @@ static int hdmi_avi_infoframe_unpack(struct hdmi_avi_infoframe *frame,
 	return 0;
 }
 
-void hdmi_spd_infoframe_init(struct hdmi_spd_infoframe *frame,
+static void hdmi_spd_infoframe_init(struct hdmi_spd_infoframe *frame,
 		const char *vendor, const char *product)
 {
 	memset(frame, 0, sizeof(*frame));
@@ -835,7 +835,7 @@ hdmi_hdr_infoframe_unpack(struct hdmi_hdr_infoframe *frame, void *buffer)
  *
  * Returns 0 on success or a negative error code on failure.
  */
-int hdmi_infoframe_unpack(union hdmi_infoframe *frame, void *buffer)
+static int hdmi_infoframe_unpack(union hdmi_infoframe *frame, void *buffer)
 {
 	int ret;
 	unsigned char *ptr = buffer;

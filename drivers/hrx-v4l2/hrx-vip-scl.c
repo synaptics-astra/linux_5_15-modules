@@ -13,7 +13,7 @@ static s16 default_index_coeff_table[COEFF_MAX][VIP_FRC_SCL_NUM_OF_PHASES][VIP_F
  * PARAMS: unit_num - unit number
  * RETURN:  the start address
  ***************************************************************************************/
-u32 vip_frc_scl_get_reg_start_addr(struct syna_hrx_v4l2_dev *hrx_dev, VIP_FRC_SCL_NUM unit_num)
+static u32 vip_frc_scl_get_reg_start_addr(struct syna_hrx_v4l2_dev *hrx_dev, VIP_FRC_SCL_NUM unit_num)
 {
 	u32 reg_addr = 0;
 
@@ -37,7 +37,7 @@ u32 vip_frc_scl_get_reg_start_addr(struct syna_hrx_v4l2_dev *hrx_dev, VIP_FRC_SC
  * PARAMS: unit_num - unit number
  * RETURN:  0 - succeed
  ***************************************************************************************/
-int vip_frc_scl_load_default_val(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num)
+static int vip_frc_scl_load_default_val(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num)
 {
 	int ret = 0;
 
@@ -124,7 +124,7 @@ static int vip_offline_scl_otg_prog(struct syna_hrx_v4l2_dev *hrx_dev)
  * PARAMS:  vpp_obj - pointer to current VPP_OBJ
  * RETURN:  0 - succeed.
  ***************************************************************************************/
-int  vip_offline_scl_pipe_prog(struct syna_hrx_v4l2_dev *hrx_dev)
+static int  vip_offline_scl_pipe_prog(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	u32 reg_addr = 0;
 
@@ -146,30 +146,6 @@ int  vip_offline_scl_pipe_prog(struct syna_hrx_v4l2_dev *hrx_dev)
 }
 
 /***************************************************************************************
- * FUNCTION: enable/disable alpha divider of GFX0 or PG scaler
- * PARAMS: unit_num - unit number(2, 3)
- *         Enable - 1: enable, 0: disable
- * RETURN:  1 - succeed
- *                others - failed to load register to BCM buffer
- ***************************************************************************************/
-int vip_frc_scl_set_alpha_divider(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, int Enable)
-{
-	return 0;
-}
-
-/***************************************************************************************
- * FUNCTION: set BE FIFO for loopback
- * PARAMS: pCpcb0Tot - CPCB0 output total resolution
- *               pCpcb0Res - CPCB0 active resolution
- * RETURN:  1 - succeed
- *                others - failed to load CPCB BE FIFO values to BCM buffer
- ***************************************************************************************/
-int vip_frc_scl_set_be_fifo(struct syna_hrx_v4l2_dev *hrx_dev, PVIP_FRC_RES pCpcb0Tot, PVIP_FRC_RES pCpcb0Res)
-{
-	return 0;
-}
-
-/***************************************************************************************
  * FUNCTION: Load the scalar UPS coefficients
  * PARAMS:
  *             hrx_dev - vpp object
@@ -177,7 +153,7 @@ int vip_frc_scl_set_be_fifo(struct syna_hrx_v4l2_dev *hrx_dev, PVIP_FRC_RES pCpc
  * RETURN:  1 - succeed
  *                others - failed to load values to BCM buffer
  ***************************************************************************************/
-int vip_scl_config_ups_coeff(struct syna_hrx_v4l2_dev *hrx_dev, int *piCoeff, VIP_FRC_SCL_NUM unit_num)
+static int vip_scl_config_ups_coeff(struct syna_hrx_v4l2_dev *hrx_dev, int *piCoeff, VIP_FRC_SCL_NUM unit_num)
 {
 	return 0;
 }
@@ -191,100 +167,9 @@ int vip_scl_config_ups_coeff(struct syna_hrx_v4l2_dev *hrx_dev, int *piCoeff, VI
  * RETURN:  1 - succeed
  *                others - failed to load values to BCM buffer
  ***************************************************************************************/
-int vip_scl_config_dns_coeff(struct syna_hrx_v4l2_dev *hrx_dev, int *piCoeff, VIP_FRC_SCL_NUM unit_num)
+static int vip_scl_config_dns_coeff(struct syna_hrx_v4l2_dev *hrx_dev, int *piCoeff, VIP_FRC_SCL_NUM unit_num)
 {
 	return 0;
-}
-
-/***************************************************************************************
- * FUNCTION: Read the  Main  scalar coefficients
- * PARAMS:
- *             hrx_dev - vpp object
- *             unit_num - Unit num to identify the plain
- *             HTapN   - Number of H Taps
- *             VTapN   - Number of V Taps
- *             hlut    - Horizontal coefficients
- *             vlut    - Vertical Coefficients
- * RETURN:  0 - succeed
- ***************************************************************************************/
-int vip_scl_read_main_coeff(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, s16 (*hlut)[8], s16 (*vlut)[8])
-{
-	u32 reg_addr = 0;
-	s16 i;
-	int ret = 0;
-
-	T32ADPSCL_COEFF_CFG0 stSclCoeffCfg0;
-	T32ADPSCL_COEFF_CFG1 stSclCoeffCfg1;
-	T32ADPSCL_COEFF_CFG2 stSclCoeffCfg2;
-	T32ADPSCL_COEFF_CFG3 stSclCoeffCfg3;
-	T32ADPSCL_COEFF_CFG4 stSclCoeffCfg4;
-
-	switch (unit_num) {
-	case VIP_FRC_SCL_Y:
-		reg_addr = VPP_BASE_ADDRESS_VIPSCL_Y + RA_OVPSCL_SCL1D_YC_COEFF;
-		break;
-	case VIP_FRC_SCL_UV:
-		reg_addr = VPP_BASE_ADDRESS_VIPSCL_UV + RA_OVPSCL_SCL1D_YC_COEFF;
-		break;
-	default:
-		return -1;
-	}
-	stSclCoeffCfg0.u32 = glb_reg_read(reg_addr + RA_ADPSCL_COEFF_CFG0);
-	stSclCoeffCfg0.uCFG0_coeffload   = 0;
-
-	/*Horizontal Coeff table loading*/
-	stSclCoeffCfg0.uCFG0_coeff_hvsel = 1;
-	for (i = 0; i <= 16; i++) {
-		stSclCoeffCfg0.uCFG0_coeff_index = i;
-		glb_reg_write(reg_addr + RA_ADPSCL_COEFF_CFG0, stSclCoeffCfg0.u32);
-
-		stSclCoeffCfg0.uCFG0_coeffread   = 1;
-		glb_reg_write(reg_addr + RA_ADPSCL_COEFF_CFG0, stSclCoeffCfg0.u32);
-
-		stSclCoeffCfg1.u32 = glb_reg_read(reg_addr + RA_ADPSCL_COEFF_CFG1);
-		stSclCoeffCfg2.u32 = glb_reg_read(reg_addr + RA_ADPSCL_COEFF_CFG2);
-		stSclCoeffCfg3.u32 = glb_reg_read(reg_addr + RA_ADPSCL_COEFF_CFG3);
-		stSclCoeffCfg4.u32 = glb_reg_read(reg_addr + RA_ADPSCL_COEFF_CFG4);
-
-		hlut[i][0] = stSclCoeffCfg1.uCFG1_coeff0;
-		hlut[i][1] = stSclCoeffCfg1.uCFG1_coeff1;
-		hlut[i][2] = stSclCoeffCfg2.uCFG2_coeff2;
-		hlut[i][3] = stSclCoeffCfg2.uCFG2_coeff3;
-		hlut[i][4] = stSclCoeffCfg3.uCFG3_coeff4;
-		hlut[i][5] = stSclCoeffCfg3.uCFG3_coeff5;
-		hlut[i][6] = stSclCoeffCfg4.uCFG4_coeff6;
-		hlut[i][7] = stSclCoeffCfg4.uCFG4_coeff7;
-		stSclCoeffCfg0.uCFG0_coeffread   = 0;
-		glb_reg_write(reg_addr + RA_ADPSCL_COEFF_CFG0, stSclCoeffCfg0.u32);
-	}
-
-	/*Vertical Coeff table loading*/
-	stSclCoeffCfg0.uCFG0_coeff_hvsel = 0;
-	for (i = 0; i <= 16; i++) {
-		stSclCoeffCfg0.uCFG0_coeff_index = i;
-		glb_reg_write(reg_addr + RA_ADPSCL_COEFF_CFG0, stSclCoeffCfg0.u32);
-
-		stSclCoeffCfg0.uCFG0_coeffread   = 1;
-		glb_reg_write(reg_addr + RA_ADPSCL_COEFF_CFG0, stSclCoeffCfg0.u32);
-
-		stSclCoeffCfg1.u32 = glb_reg_read(reg_addr + RA_ADPSCL_COEFF_CFG1);
-		stSclCoeffCfg2.u32 = glb_reg_read(reg_addr + RA_ADPSCL_COEFF_CFG2);
-		stSclCoeffCfg3.u32 = glb_reg_read(reg_addr + RA_ADPSCL_COEFF_CFG3);
-		stSclCoeffCfg4.u32 = glb_reg_read(reg_addr + RA_ADPSCL_COEFF_CFG4);
-
-		vlut[i][0] = stSclCoeffCfg1.uCFG1_coeff0;
-		vlut[i][1] = stSclCoeffCfg1.uCFG1_coeff1;
-		vlut[i][2] = stSclCoeffCfg2.uCFG2_coeff2;
-		vlut[i][3] = stSclCoeffCfg2.uCFG2_coeff3;
-		vlut[i][4] = stSclCoeffCfg3.uCFG3_coeff4;
-		vlut[i][5] = stSclCoeffCfg3.uCFG3_coeff5;
-		vlut[i][6] = stSclCoeffCfg4.uCFG4_coeff6;
-		vlut[i][7] = stSclCoeffCfg4.uCFG4_coeff7;
-		stSclCoeffCfg0.uCFG0_coeffread   = 0;
-		glb_reg_write(reg_addr + RA_ADPSCL_COEFF_CFG0, stSclCoeffCfg0.u32);
-	}
-
-	return ret;
 }
 
 /***************************************************************************************
@@ -779,152 +664,13 @@ static int vip_scl_set_main_scl_params(struct syna_hrx_v4l2_dev *hrx_dev, int un
 }
 
 /***************************************************************************************
- * FUNCTION: set control information and I&O resolution to scaler
- * PARAMS: unit_num - unit number(0, 1, 2, 3, 4, 5)
- *               pIORes -pointer to I&O resolution
- *               pSclCtrl - pointer to scaler control information
- * RETURN:  0 - succeed
- ***************************************************************************************/
-int vip_frc_scl_read_scl_coeff(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, s16 (*hlut)[8], s16 (*vlut)[8])
-{
-	int ret = 0;
-
-	CHECK_FRC_SCL_NUM(unit_num);
-
-	HRX_LOG(VIP_INFO, " %d %s >>>> unit_num = %d\n", __LINE__, __func__, unit_num);
-	switch (unit_num) {
-	case VIP_FRC_SCL_Y:
-	case VIP_FRC_SCL_UV:
-		vip_scl_read_main_coeff(hrx_dev, unit_num, hlut, vlut);
-		break;
-	default:
-		return -1;
-	}
-
-	return ret;
-}
-
-/***************************************************************************************
- * FUNCTION: Print scl coeff shadow used for writting
- * PARAMS: unit_num - unit number(0, 1, 2, 3, 4, 5)
- * RETURN:  0 - succeed
- ***************************************************************************************/
-int vip_frc_scl_print_scl_coeff_shadow(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, s16 (*hlut)[8], s16 (*vlut)[8])
-{
-	int ret = 0;
-	u32 *ptr = NULL;
-	int sclLayer;
-	int coeffMsk = 0;
-	int coeffBitWidth = 0;
-	int hLutFailCount = 0;
-	int vLutFailCount = 0;
-	static int hLutFailIndex[VIP_FRC_SCL_NUM_OF_PHASES][VIP_FRC_SCL_NUM_OF_COEFF];
-	static int vLutFailIndex[VIP_FRC_SCL_NUM_OF_PHASES][VIP_FRC_SCL_NUM_OF_COEFF];
-	int i = 0, j = 0;
-
-	CHECK_FRC_SCL_NUM(unit_num);
-
-	switch (unit_num) {
-	case VIP_FRC_SCL_Y:
-		sclLayer = 0;
-		coeffMsk = MSK32ADPSCL_COEFF_CFG1_coeff0;
-		coeffBitWidth = bADPSCL_COEFF_CFG1_coeff0;
-		break;
-	case VIP_FRC_SCL_UV:
-		sclLayer = 1;
-		coeffMsk = MSK32ADPSCL_COEFF_CFG1_coeff0;
-		coeffBitWidth = bADPSCL_COEFF_CFG1_coeff0;
-		break;
-	default:
-		return -1;
-	}
-
-	ptr = hrx_dev->scl_coeffs[hrx_dev->hscl_coeff[unit_num]];
-	ptr += VPP_FRC_COEFFTAB_BCMBUF_NUM_OF_PAIRS * sclLayer;
-
-	HRX_LOG(VIP_INFO, "Shadow BCM:Default:Read HLUT\n");
-	HRX_LOG(VIP_INFO, "VIP_FRC_SCL_NUM_OF_PHASES = %d VIP_FRC_SCL_NUM_OF_COEFF =  %d\n", VIP_FRC_SCL_NUM_OF_PHASES, VIP_FRC_SCL_NUM_OF_COEFF);
-	for (i = 0; i < VIP_FRC_SCL_NUM_OF_PHASES; i++) {
-		for (j = 0; j < VIP_FRC_SCL_NUM_OF_COEFF; j += 2) {
-			if ((hlut[i][j] != (*ptr & coeffMsk)) ||
-				(hlut[i][j] != default_index_coeff_table[hrx_dev->hscl_coeff[unit_num]][i][j])) {
-				hLutFailIndex[hLutFailCount][0] = i;
-				hLutFailIndex[hLutFailCount][1] = j;
-				hLutFailCount++;
-			}
-			if ((hlut[i][j+1] != ((*ptr >> coeffBitWidth) & coeffMsk)) ||
-				(hlut[i][j+1] != default_index_coeff_table[hrx_dev->hscl_coeff[unit_num]][i][j+1])) {
-				hLutFailIndex[hLutFailCount][0] = i;
-				hLutFailIndex[hLutFailCount][1] = j+1;
-				hLutFailCount++;
-			}
-			HRX_LOG(VIP_INFO, "%4x:%4x:%4x %4x:%4x:%4x ",
-					*ptr & coeffMsk, default_index_coeff_table[hrx_dev->hscl_coeff[unit_num]][i][j], hlut[i][j],
-					(*ptr >> coeffBitWidth) & coeffMsk, default_index_coeff_table[hrx_dev->hscl_coeff[unit_num]][i][j+1], hlut[i][j+1]);
-			ptr = ptr + 2;
-		}
-		ptr = ptr + 6;
-		HRX_LOG(VIP_INFO, "\n");
-	}
-
-	ptr = hrx_dev->scl_coeffs[hrx_dev->vscl_coeff[unit_num]];
-	ptr += VPP_FRC_COEFFTAB_BCMBUF_NUM_OF_PAIRS * sclLayer;
-
-	HRX_LOG(VIP_INFO, "Shadow BCM:Default:Read VLUT\n");
-	HRX_LOG(VIP_INFO, "VIP_FRC_SCL_NUM_OF_PHASES = %d VIP_FRC_SCL_NUM_OF_COEFF =  %d\n", VIP_FRC_SCL_NUM_OF_PHASES, VIP_FRC_SCL_NUM_OF_COEFF);
-	for (i = 0; i < VIP_FRC_SCL_NUM_OF_PHASES; i++) {
-		for (j = 0; j < VIP_FRC_SCL_NUM_OF_COEFF; j += 2) {
-			if ((vlut[i][j] != (*ptr & coeffMsk)) || (vlut[i][j] != default_index_coeff_table[hrx_dev->vscl_coeff[unit_num]][i][j])) {
-				vLutFailIndex[vLutFailCount][0] = i;
-				vLutFailIndex[vLutFailCount][1] = j;
-				vLutFailCount++;
-			}
-			if ((vlut[i][j+1] != ((*ptr >> coeffBitWidth) & coeffMsk)) ||
-				(vlut[i][j+1] != default_index_coeff_table[hrx_dev->vscl_coeff[unit_num]][i][j+1])) {
-				vLutFailIndex[vLutFailCount][0] = i;
-				vLutFailIndex[vLutFailCount][1] = j+1;
-				vLutFailCount++;
-			}
-			HRX_LOG(VIP_INFO, "%4x:%4x:%4x %4x:%4x:%4x ",
-					*ptr & coeffMsk, default_index_coeff_table[hrx_dev->vscl_coeff[unit_num]][i][j], vlut[i][j],
-					(*ptr >> coeffBitWidth) & coeffMsk, default_index_coeff_table[hrx_dev->vscl_coeff[unit_num]][i][j+1], vlut[i][j+1]);
-			ptr = ptr + 2;
-		}
-		ptr = ptr + 6;
-		HRX_LOG(VIP_INFO, "\n");
-	}
-
-	HRX_LOG(VIP_INFO, "\n");
-	if ((hLutFailCount != 0) || (vLutFailCount != 0)) {
-		HRX_LOG(VIP_INFO, " hLutFailCount = %d\n", hLutFailCount);
-		for (j = 0; j < hLutFailCount; j++) {
-			HRX_LOG(VIP_INFO, "(%d, %d) ", hLutFailIndex[j][0], hLutFailIndex[j][1]);
-			if (j%20 == 0)
-				HRX_LOG(VIP_INFO, "\n");
-		}
-		HRX_LOG(VIP_INFO, "\n");
-		HRX_LOG(VIP_INFO, " vLutFailCount = %d\n", vLutFailCount);
-		for (j = 0; j < vLutFailCount; j++) {
-			HRX_LOG(VIP_INFO, "(%d, %d) ", vLutFailIndex[j][0], vLutFailIndex[j][1]);
-			if (j%20 == 0)
-				HRX_LOG(VIP_INFO, "\n");
-		}
-		HRX_LOG(VIP_INFO, "\n");
-		HRX_LOG(VIP_ERROR, "LUT programming FAILED\n");
-	} else
-		HRX_LOG(VIP_INFO, "LUT programming PASS\n");
-
-	return ret;
-}
-
-/***************************************************************************************
  * FUNCTION: Load the required Coeff from pre calculated table
  * PARAMS: unit_num - unit number(0, 1, 2, 3, 4, 5)
  *               pIORes -pointer to I&O resolution
  *               pSclCtrl - pointer to scaler control information
  * RETURN:  0 - succeed
  ***************************************************************************************/
-int vip_frc_scl_set_scl_coeff(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, PVIP_SCL_RES pIORes, PVIP_SCL_CTRL pSclCtrl)
+static int vip_frc_scl_set_scl_coeff(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, PVIP_SCL_RES pIORes, PVIP_SCL_CTRL pSclCtrl)
 {
 	int tempHorSclCoeffMode, tempVerSclCoeffMode;
 	u32 reg_addr;
@@ -1118,7 +864,7 @@ int vip_frc_scl_set_scl_coeff(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, P
  *               pSclCtrl - pointer to scaler control information
  * RETURN:  0 - succeed
  ***************************************************************************************/
-int vip_frc_scl_set_scl_ctrl_params(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, PVIP_SCL_RES pIORes, PVIP_SCL_CTRL pSclCtrl)
+static int vip_frc_scl_set_scl_ctrl_params(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, PVIP_SCL_RES pIORes, PVIP_SCL_CTRL pSclCtrl)
 {
 	int ret = 0;
 
@@ -1149,57 +895,6 @@ int vip_frc_scl_set_scl_ctrl_params(struct syna_hrx_v4l2_dev *hrx_dev, int unit_
 }
 
 /***************************************************************************************
- * FUNCTION: set control information and I&O resolution to scaler
- * PARAMS: unit_num - unit number(0, 1, 2, 3, 4, 5)
- *               pIORes -pointer to I&O resolution
- *               pSclCtrl - pointer to scaler control information
- * RETURN:  0 - succeed
- ***************************************************************************************/
-int vip_scl_set_main_scl_scam_params(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, PVIP_SCL_RES pIORes, PVIP_SCL_CTRL pSclCtrl)
-{
-	u32 reg_addr;
-	s8 sel_1D_adp;
-	s8 vTaps, hTaps;
-	T32ADPSCL_CFG0 stSclCfg0;
-	T32ADPSCL_CFG3 stSclCfg3;
-	T32ADPSCL_CFG7 stSclCfg7;
-	int ret = 0;
-
-	/* All scalar calculation should be based on cropped resolution */
-	pIORes->IHRes -= (pSclCtrl->leftCrop + pSclCtrl->rightCrop);
-	stSclCfg0.u32 = hrx_dev->uiSclCfg0[unit_num];
-	stSclCfg3.u32 = hrx_dev->uiSclCfg3[unit_num];
-	stSclCfg7.u32 = hrx_dev->uiSclCfg7[unit_num];
-
-	reg_addr = vip_frc_scl_get_reg_start_addr(hrx_dev, unit_num);
-
-	vip_scl_main_scl_adp1d_type(hrx_dev, pIORes, &sel_1D_adp);
-	vip_scl_main_scl_cal_taps(hrx_dev, unit_num, pIORes, &hTaps, &vTaps);
-
-	if (sel_1D_adp == 0) {
-		stSclCfg0.uCFG0_even = 0x80;
-		stSclCfg0.uCFG0_odd = 0x80;
-		stSclCfg0.uCFG0_hinitph = 0x80;
-	} else {
-		stSclCfg0.uCFG0_even = (vTaps % 2)<<7;
-		stSclCfg0.uCFG0_odd = (vTaps % 2)<<7;
-		stSclCfg0.uCFG0_hinitph = (hTaps % 2)<<7;
-	}
-	stSclCfg7.uCFG7_vtap_offset = 0;
-
-	CHECK_VIP_SCL_RETVAL(bcmbuf_write(hrx_dev->pcurr_vbi_bcm_buf, reg_addr + RA_ADPSCL_CFG0, stSclCfg0.u32));
-	hrx_dev->uiSclCfg0[unit_num] = stSclCfg0.u32;
-
-	CHECK_VIP_SCL_RETVAL(bcmbuf_write(hrx_dev->pcurr_vbi_bcm_buf, reg_addr + RA_ADPSCL_CFG7, stSclCfg7.u32));
-	hrx_dev->uiSclCfg7[unit_num] = stSclCfg7.u32;
-
-	/* Revert back the modification done to 'pIORes->IHRes' */
-	pIORes->IHRes = pSclCtrl->uncrop_IHRes;
-
-	return ret;
-}
-
-/***************************************************************************************
  * FUNCTION: Load the scalar FRC parameters
  * PARAMS:
  *           hrx_dev - vpp object
@@ -1207,7 +902,7 @@ int vip_scl_set_main_scl_scam_params(struct syna_hrx_v4l2_dev *hrx_dev, int unit
  *           pFrcRes - FRC input and output resolutions
  * RETURN:  0 - succeed
  ***************************************************************************************/
-int vip_frc_scl_set_frc_params(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, PVIP_SCL_RES pFrcRes)
+static int vip_frc_scl_set_frc_params(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, PVIP_SCL_RES pFrcRes)
 {
 	u32 reg_addr;
 	VIP_FRC_CTRL0_0 stFrcCtrl0_0;
@@ -1311,7 +1006,7 @@ int vip_frc_scl_set_frc_params(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, 
  *               DeLrstDelay -delay value
  * RETURN:  0 - succeed
  ***************************************************************************************/
-int vip_frc_scl_set_de_linereset_delay(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, u32 DeLrstDelay)
+static int vip_frc_scl_set_de_linereset_delay(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, u32 DeLrstDelay)
 {
 	u32 reg_addr;
 	u32 ret = 0;
@@ -1341,131 +1036,6 @@ int vip_frc_scl_set_de_linereset_delay(struct syna_hrx_v4l2_dev *hrx_dev, int un
 	hrx_dev->uiSclFrcCfg1[unit_num] = stSclFrcCfg1.u32;
 
 	return  ret;
-}
-
-/***************************************************************************************
- * FUNCTION: set clock puncture value, control the rate of pumping data out from SDRAM
- * PARAMS: unit_num - unit number
- *               ClkVal -clock value(should be less than 128)
- * RETURN:  0 - succeed
- *                others - failed to load CPCB EE default values to BCM buffer
- ***************************************************************************************/
-int vip_frc_scl_set_scl_clk(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, u32 ClkVal)
-{
-	u32 reg_addr = 0;
-	u32 ret = 0;
-	T32ADPSCL_FRC_CFG0 stSclFrcCfg0;
-
-	CHECK_FRC_SCL_NUM(unit_num);
-
-	if (ClkVal > 128)
-		return -1;
-
-	/* get register start address */
-	switch (unit_num) {
-	case VIP_FRC_SCL_Y:
-		reg_addr = VPP_BASE_ADDRESS_VIPSCL_Y + RA_OVPSCL_SCL1D_YC_FRC + RA_ADPSCL_FRC_CFG0;
-		break;
-	case VIP_FRC_SCL_UV:
-		reg_addr = VPP_BASE_ADDRESS_VIPSCL_UV + RA_OVPSCL_SCL1D_YC_FRC + RA_ADPSCL_FRC_CFG0;
-		break;
-	default:
-		return -1;
-	}
-
-	stSclFrcCfg0.u32 = hrx_dev->uiSclFrcCfg0[unit_num];
-
-	stSclFrcCfg0.uCFG0_sclclk_ctrl = ClkVal;
-	/* set it to BCM buffer */
-	CHECK_VIP_SCL_RETVAL(bcmbuf_write(hrx_dev->pcurr_vbi_bcm_buf, reg_addr, stSclFrcCfg0.u32));
-
-	hrx_dev->uiSclFrcCfg0[unit_num] = stSclFrcCfg0.u32;
-
-	return  ret;
-}
-
-/***************************************************************************************
- * FUNCTION: set phase DDA counter ( sub-pixel shifting)
- * PARAMS: scalerId - scaler index
- *               hv - horizontal or vertical
- *               counter - DDA counter
- * RETURN:  0 - succeed
- ***************************************************************************************/
-int vip_frc_scl_set_phase_dda(struct syna_hrx_v4l2_dev *hrx_dev, VIP_FRC_SCL_NUM scalerId, int hv, int counter)
-{
-	u32 reg_addr = 0;
-	u32 ret = 0;
-	T32ADPSCL_CFG0 stAdpSclCfg0;
-
-	/* get register start address */
-	reg_addr = vip_frc_scl_get_reg_start_addr(hrx_dev, scalerId);
-
-	switch (scalerId) {
-	case VIP_FRC_SCL_Y:
-	case VIP_FRC_SCL_UV:
-		stAdpSclCfg0.u32 = hrx_dev->uiSclCfg0[scalerId];
-		if (hv == VIP_FRC_SCL_PHASE_HORIZONTAL)
-			stAdpSclCfg0.uCFG0_hinitph = counter;
-		else if (hv == VIP_FRC_SCL_PHASE_VERTICAL) {
-			stAdpSclCfg0.uCFG0_even = counter;
-			stAdpSclCfg0.uCFG0_odd  = counter;
-		} else
-			return -1;
-
-		CHECK_VIP_SCL_RETVAL(bcmbuf_write(hrx_dev->pcurr_vbi_bcm_buf, reg_addr + RA_ADPSCL_CFG0, stAdpSclCfg0.u32));
-		hrx_dev->uiSclCfg0[scalerId] = stAdpSclCfg0.u32;
-		break;
-
-	default:
-		return -1;
-	}
-
-	return ret;
-}
-
-/***************************************************************************************
- * FUNCTION: control Hscaler chopping
- * PARAMS: unit_num -
- *         Value -
- * RETURN:  0 - succeed
- ***************************************************************************************/
-int vip_frc_scl_chop_ctrl(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, int Value)
-{
-	u32 reg_addr = 0;
-	u32 ret = 0;
-	T32ADPSCL_CFG15 stSclCfg15;
-
-	/* get register start address */
-	reg_addr = vip_frc_scl_get_reg_start_addr(hrx_dev, unit_num);
-
-	switch (unit_num) {
-	case VIP_FRC_SCL_Y:
-	case VIP_FRC_SCL_UV:
-		stSclCfg15.u32 = hrx_dev->uiSclCfg15[unit_num];
-		stSclCfg15.uCFG15_crop  = Value;
-		if (!(unit_num == VPP_FRC_SCL_MAIN))
-			CHECK_VIP_SCL_RETVAL(bcmbuf_write(hrx_dev->pcurr_vbi_bcm_buf, reg_addr + RA_SCL1D_YC_CFG15, stSclCfg15.u32));
-		else
-			CHECK_VIP_SCL_RETVAL(bcmbuf_write(hrx_dev->pcurr_vbi_bcm_buf, reg_addr + RA_ADPSCL_CFG15, stSclCfg15.u32));
-		hrx_dev->uiSclCfg15[unit_num] = stSclCfg15.u32;
-		break;
-	default:
-	return -1;
-		break;
-	}
-
-	return ret;
-}
-
-/***************************************************************************************
- * FUNCTION: set OSD formatter data format and CSC mode
- * PARAMS: unit_num - unit number(0, 1, 2, 3, 4, 5)
- *               CscMode -CSC mode (passthrough, 601 or 709)
- * RETURN:  0 - succeed
- ***************************************************************************************/
-int vip_frc_scl_set_osd_fmt(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, int CscMode)
-{
-	return 0;
 }
 
 static int generate_scl_main_coefficiena(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num,
@@ -1559,7 +1129,7 @@ static int generate_scl_coefficiena(struct syna_hrx_v4l2_dev *hrx_dev, int unit_
  *                      Note: if it is NULL, it means recover default coeffs table
  * RETURN:  0 - succeed
  ***************************************************************************************/
-int vip_customize_coefficients(struct syna_hrx_v4l2_dev *hrx_dev, int coeffID, int hv, int unit_num)
+static int vip_customize_coefficients(struct syna_hrx_v4l2_dev *hrx_dev, int coeffID, int hv, int unit_num)
 {
 	/* TODO: Changed from hardcoded 12 to define */
 	u16 (*coeffs)[VIP_FRC_SCL_NUM_OF_COEFF];
@@ -1715,7 +1285,7 @@ static int frc_scl_generate_main_1d_coeff_tab_v(struct syna_hrx_v4l2_dev *hrx_de
 
 }
 
-int vip_frc_scl_generate_coeff_tables(struct syna_hrx_v4l2_dev *hrx_dev)
+static int vip_frc_scl_generate_coeff_tables(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 
 	frc_scl_generate_main_adp_coeff_tab_hv(hrx_dev, VPP_FRC_SCL_MAIN, COEFF_H_MAIN_ADP_HLUT_CS, 1, 0x1A, vip_scl_hlut_cs);
@@ -1757,22 +1327,6 @@ int vip_frc_scl_generate_coeff_tables(struct syna_hrx_v4l2_dev *hrx_dev)
 	return 0;
 }
 
-int vip_frc_scl_set_cswap(struct syna_hrx_v4l2_dev *hrx_dev, int unit_num, int iEnable)
-{
-	u32 reg_addr = 0;
-	u32 ret = 0;
-	T32ADPSCL_CFG6 stSclCfg6;
-
-	stSclCfg6.u32 = hrx_dev->uiSclCfg6[unit_num];
-	stSclCfg6.uCFG6_ups_cswap = iEnable;
-
-	reg_addr = vip_frc_scl_get_reg_start_addr(hrx_dev, unit_num);/* Following this are SCL programming */
-	CHECK_VIP_SCL_RETVAL(bcmbuf_write(hrx_dev->pcurr_vbi_bcm_buf, reg_addr + RA_ADPSCL_CFG6, stSclCfg6.u32));
-	hrx_dev->uiSclCfg6[unit_num] = stSclCfg6.u32;
-
-	return 0;
-}
-
 /*******************************************************************
  * FUNCTION: Reset all VIP SCL blocks
  * PARAMS:   *hrx_dev - pointer to VIP object
@@ -1810,21 +1364,7 @@ int vip_scl_config(struct syna_hrx_v4l2_dev *hrx_dev)
 	return 0;
 }
 
-/***************************************************************************************
- * FUNCTION: set BE FIFO for loopback
- * PARAMS: pCpcb0Tot - CPCB0 output total resolution
- *               pCpcb0Res - CPCB0 active resolution
- * RETURN:  0 - succeed
- **************************************************************************************
- */
-int vip_scl_set_be_fifo(struct syna_hrx_v4l2_dev *hrx_dev, PVIP_FRC_RES pCpcb0Tot, PVIP_FRC_RES pCpcb0Res)
-{
-	vip_frc_scl_set_be_fifo(hrx_dev, pCpcb0Tot, pCpcb0Res);
-
-	return 0;
-}
-
-void vip_tg_set_otg_params(struct syna_hrx_v4l2_dev *hrx_dev, VIP_TG_PARAMS *pParams)
+static void vip_tg_set_otg_params(struct syna_hrx_v4l2_dev *hrx_dev, VIP_TG_PARAMS *pParams)
 {
 	T32TG_SIZE tg_size;
 	T32TG_HB tg_hb;

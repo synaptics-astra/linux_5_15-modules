@@ -10,6 +10,7 @@ extern "C" {
 #endif
 
 #include <linux/sched.h>
+#include <linux/mutex.h>
 
 #ifndef MAX_NUM_VIP_FRAMES
 #define MAX_NUM_VIP_FRAMES	8

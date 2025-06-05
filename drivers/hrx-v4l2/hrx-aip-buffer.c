@@ -886,7 +886,7 @@ EXIT:
 	return rc;
 }
 
-int aip_buffer_peek_ctrl_tag(AIP_BUFFER *pBuffer, AIP_CTRL_TAG *pCtrlTag)
+static int aip_buffer_peek_ctrl_tag(AIP_BUFFER *pBuffer, AIP_CTRL_TAG *pCtrlTag)
 {
 	int rc;
 	int nFullness;

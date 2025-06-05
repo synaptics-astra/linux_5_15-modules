@@ -94,7 +94,7 @@ void i2s_rx_mic3_flush(unsigned int regBase)
 	FLUSH_OFF_AUDCH(I2S_MIC3_RSD3_CTRL(regBase));
 }
 
-void i2s_rx_mic3_enable(unsigned long regBase)
+static void i2s_rx_mic3_enable(unsigned long regBase)
 {
     // enable MIC
 	T32MIC3_RXPORT reg3;
@@ -104,7 +104,7 @@ void i2s_rx_mic3_enable(unsigned long regBase)
 	BFM_HOST_Bus_Write32((I2S_MIC3_RXPORT(regBase)), (reg3.u32));
 }
 
-void i2s_rx_mic3_disable(unsigned long regBase)
+static void i2s_rx_mic3_disable(unsigned long regBase)
 {
     // disable MIC
 	T32MIC3_RXPORT reg3;

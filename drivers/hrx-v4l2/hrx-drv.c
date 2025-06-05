@@ -266,7 +266,7 @@ static void hrx_disable_all_ints(struct syna_hrx_v4l2_dev *hrx_dev)
 	hrx_reg_write(hrx_dev, 0x0, HDMI_HDCP_INT_MASK_N);
 }
 
-void hrx_clear_ints(struct syna_hrx_v4l2_dev *hrx_dev)
+static void hrx_clear_ints(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	hrx_reg_write(hrx_dev, ~0x0, HDMI_MAINUNIT_0_INT_CLEAR);
 	hrx_reg_write(hrx_dev, ~0x0, HDMI_MAINUNIT_1_INT_CLEAR);
@@ -293,7 +293,7 @@ static void hrx_enable_vital_ints(struct syna_hrx_v4l2_dev *hrx_dev)
 		HDMI_MAINUNIT_0_INT_MASK_N_TMDSQP_CK_OFF_MASK);
 }
 
-void hrx_enable_ACR_ints(struct syna_hrx_v4l2_dev *hrx_dev)
+static void hrx_enable_ACR_ints(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	hrx_reg_mask_write(hrx_dev, 0x1, HDMI_PKT_0_INT_MASK_N,
 			HDMI_PKT_0_INT_MASK_N_ACR_N_OFFSET,
@@ -343,7 +343,7 @@ static void hrx_enable_scdc(struct syna_hrx_v4l2_dev *hrx_dev)
 	hrx_reg_write(hrx_dev, ~0x0, HDMI_SCDC_INT_MASK_N);
 }
 
-void hrx_config_video(struct syna_hrx_v4l2_dev *hrx_dev)
+static void hrx_config_video(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	/* Make HSync and VSync output positive polarity */
 	hrx_reg_mask_write(hrx_dev, 0x1, HDMI_VIDEO_CONFIG2,
@@ -370,14 +370,14 @@ void hrx_config_video(struct syna_hrx_v4l2_dev *hrx_dev)
 	hrx_dev->video_stable = false;
 }
 
-void hrx_config_packets(struct syna_hrx_v4l2_dev *hrx_dev)
+static void hrx_config_packets(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	/* Enable BCH and checksum error filter */
 	hrx_reg_write(hrx_dev, ~0x0, HDMI_PKTEX_BCH_ERRFILT_CONFIG);
 	hrx_reg_write(hrx_dev, ~0x0, HDMI_PKTEX_CHKSUM_ERRFILT_CONFIG);
 }
 
-void hrx_reset_audio(struct syna_hrx_v4l2_dev *hrx_dev)
+static void hrx_reset_audio(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	hrx_reg_write(hrx_dev, HDMI_GLOBAL_SWRESET_REQUEST_AUDIO,
 			HDMI_GLOBAL_SWRESET_REQUEST);
@@ -385,13 +385,13 @@ void hrx_reset_audio(struct syna_hrx_v4l2_dev *hrx_dev)
 }
 
 
-bool hrx_audio_valid(struct syna_hrx_v4l2_dev *hrx_dev)
+static bool hrx_audio_valid(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	return hrx_reg_read(hrx_dev, HDMI_MAINUNIT_STATUS) &
 			HDMI_MAINUNIT_STATUS_AUDPLL_LOCK_STABLE;
 }
 
-bool has_audio_locked(struct syna_hrx_v4l2_dev *hrx_dev)
+static bool has_audio_locked(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	return (hrx_reg_read(hrx_dev, HDMI_CMU_STATUS) &
 			HDMI_CMU_STATUS_AUDIO_CK_LOCKED);
@@ -573,7 +573,7 @@ static void hrx_reset_datapath(struct syna_hrx_v4l2_dev *hrx_dev)
 			HDMI_GLOBAL_SWRESET_REQUEST);
 }
 
-int hrx_query_dv_timings(struct syna_hrx_v4l2_dev *hrx_dev,
+static int hrx_query_dv_timings(struct syna_hrx_v4l2_dev *hrx_dev,
 		struct v4l2_dv_timings *timings)
 {
 	struct v4l2_bt_timings *bt = &timings->bt;
@@ -917,7 +917,7 @@ int hrx_get_tg_params(struct syna_hrx_v4l2_dev *hrx_dev, VIP_TG_PARAMS *pParams)
 	return r;
 }
 
-void hrx_audio_pll_init(struct syna_hrx_v4l2_dev *hrx_dev)
+static void hrx_audio_pll_init(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	int timeout = 10;
 	int pll_ready = 0, pll_lock = 0;
@@ -1185,7 +1185,7 @@ static void hrx_load_default_settings(struct syna_hrx_v4l2_dev *hrx_dev)
 	hrx_dev->hdmi_state = HDMI_STATE_POWER_OFF;
 }
 
-void hrx_enable_video_ints(struct syna_hrx_v4l2_dev *hrx_dev)
+static void hrx_enable_video_ints(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	/* Commented GCP interrupt to avoid Rx interrupt (aio_intr8))hang with QD Deep color input */
 	/*	hrx_reg_mask_write(hrx_dev, 0x1, HDMI_PKT_0_INT_MASK_N,
@@ -1209,7 +1209,7 @@ void hrx_enable_video_ints(struct syna_hrx_v4l2_dev *hrx_dev)
 			HDMI_PKT_0_INT_MASK_N_DRMIF_MASK);
 }
 
-void hrx_isr_enable(struct syna_hrx_v4l2_dev *hrx_dev)
+static void hrx_isr_enable(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	u32 val;
 	HDL_semaphore *pSemHandle;
@@ -1356,7 +1356,7 @@ static irqreturn_t syna_hrx_isr(int irq, void *arg)
 	return ret;
 }
 
-bool hrx_is_hdmi_mode(struct syna_hrx_v4l2_dev *hrx_dev)
+static bool hrx_is_hdmi_mode(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	bool IsHDMIMode = FALSE;
 	u32 val;
@@ -1379,7 +1379,7 @@ bool hrx_is_hdmi_mode(struct syna_hrx_v4l2_dev *hrx_dev)
 	return IsHDMIMode;
 }
 
-int hrx_try_read_vendor_pkt(struct syna_hrx_v4l2_dev *hrx_dev, u32 *VideoFrmt)
+static int hrx_try_read_vendor_pkt(struct syna_hrx_v4l2_dev *hrx_dev, u32 *VideoFrmt)
 {
 	union hdmi_vendor_any_infoframe *vendor;
 
@@ -1400,7 +1400,7 @@ int hrx_try_read_vendor_pkt(struct syna_hrx_v4l2_dev *hrx_dev, u32 *VideoFrmt)
 	return 0;
 }
 
-int get_input_res_pr(struct syna_hrx_v4l2_dev *hrx_dev, hrx_display_resolution *pRes, u8 *pPr)
+static int get_input_res_pr(struct syna_hrx_v4l2_dev *hrx_dev, hrx_display_resolution *pRes, u8 *pPr)
 {
 	u16 vic;
 	hrx_display_resolution mode;
@@ -1687,7 +1687,7 @@ static unsigned int hrx_get_color_depth(struct syna_hrx_v4l2_dev *hrx_dev)
 	}
 }
 
-u32 hrx_read_gcp(struct syna_hrx_v4l2_dev *hrx_dev)
+static u32 hrx_read_gcp(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	hrx_hdmi_rx_col_depth_type RxColDepth =  HRX_HDMI_RX_COL_DEPTH_8BIT;
 	u32 cd =  hrx_get_color_depth(hrx_dev);
@@ -1705,7 +1705,7 @@ u32 hrx_read_gcp(struct syna_hrx_v4l2_dev *hrx_dev)
 
 }
 
-void hrx_detect_hdmi_color_depth(struct syna_hrx_v4l2_dev *hrx_dev, phrx_hdmi_rx_col_depth_type pRxColDepth, u8 *PixRepValue)
+static void hrx_detect_hdmi_color_depth(struct syna_hrx_v4l2_dev *hrx_dev, phrx_hdmi_rx_col_depth_type pRxColDepth, u8 *PixRepValue)
 {
 	hrx_display_resolution DispId;
 
@@ -1714,7 +1714,7 @@ void hrx_detect_hdmi_color_depth(struct syna_hrx_v4l2_dev *hrx_dev, phrx_hdmi_rx
 
 }
 
-u32 hrx_get_n(struct syna_hrx_v4l2_dev *hrx_dev)
+static u32 hrx_get_n(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	u32 n, pb;
 
@@ -1733,7 +1733,7 @@ u32 hrx_get_n(struct syna_hrx_v4l2_dev *hrx_dev)
 	return n;
 }
 
-INT hrx_get_refresh_rate(struct syna_hrx_v4l2_dev *hrx_dev, u32 *refresh_rate)
+static INT hrx_get_refresh_rate(struct syna_hrx_v4l2_dev *hrx_dev, u32 *refresh_rate)
 {
 	u32 cd;
 	u16 Htotal, Vtotal;
@@ -1769,7 +1769,7 @@ INT hrx_get_refresh_rate(struct syna_hrx_v4l2_dev *hrx_dev, u32 *refresh_rate)
 }
 
 /* Added to resolve no audio during resolution switch */
-void hrx_audio_pll_config_static_in(struct syna_hrx_v4l2_dev *hrx_dev)
+static void hrx_audio_pll_config_static_in(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	u32 ref_rate; /* scale to 100 */
 	int cd, size, i;
@@ -1794,7 +1794,7 @@ void hrx_audio_pll_config_static_in(struct syna_hrx_v4l2_dev *hrx_dev)
 		SNPS_AUDPLL_CONFIG2_REFCLK_CNT_MASK);
 }
 
-void hrx_audio_pll_config_dynamic_in(struct syna_hrx_v4l2_dev *hrx_dev)
+static void hrx_audio_pll_config_dynamic_in(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	int timeout;
 	unsigned int pll_lock;
@@ -1853,7 +1853,7 @@ void hrx_audio_pll_config_dynamic_in(struct syna_hrx_v4l2_dev *hrx_dev)
 	}
 }
 
-void range_convert_refrate_hdmi(u32 RefRate, hrx_refresh_rate *RefRateIndex)
+static void range_convert_refrate_hdmi(u32 RefRate, hrx_refresh_rate *RefRateIndex)
 {
 	unsigned char Index;
 
@@ -1869,7 +1869,7 @@ void range_convert_refrate_hdmi(u32 RefRate, hrx_refresh_rate *RefRateIndex)
 	}
 }
 
-bool hdmi_rx_look_mode_param_table(u16 HTot,
+static bool hdmi_rx_look_mode_param_table(u16 HTot,
 		u16 VTot,
 		hrx_refresh_rate RefRate,
 		u16 LoopCnt,
@@ -1901,7 +1901,7 @@ bool hdmi_rx_look_mode_param_table(u16 HTot,
 }
 
 
-int hrx_hdmi_detect_mode(void *Data, hrx_refresh_rate *pRefreshRate, hrx_display_resolution *DispResId)
+static int hrx_hdmi_detect_mode(void *Data, hrx_refresh_rate *pRefreshRate, hrx_display_resolution *DispResId)
 {
 	hrx_application_timing_params *pModeParamTable = NULL;
 	hrx_signal_param_status *pDetectionParam;
@@ -1946,7 +1946,7 @@ int hrx_hdmi_detect_mode(void *Data, hrx_refresh_rate *pRefreshRate, hrx_display
 	return ModeDet;
 }
 
-int hdmi_rx_look_up_table(struct syna_hrx_v4l2_dev *hrx_dev, hrx_application_timing_params *pTiming_param,
+static int hdmi_rx_look_up_table(struct syna_hrx_v4l2_dev *hrx_dev, hrx_application_timing_params *pTiming_param,
 	hrx_auto_detect_video_params *pVideoParams)
 {
 
@@ -2114,7 +2114,7 @@ static int hrx_correct_syncPolarity(struct syna_hrx_v4l2_dev *hrx_dev, hrx_appli
 	return 0;
 }
 
-void read_spd_infoframe(struct syna_hrx_v4l2_dev *hrx_dev)
+static void read_spd_infoframe(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	int i;
 	u32 val, addr;
@@ -2135,7 +2135,7 @@ void read_spd_infoframe(struct syna_hrx_v4l2_dev *hrx_dev)
 	}
 }
 
-void hrx_avi_get_col_info(struct syna_hrx_v4l2_dev *hrx_dev, hrx_hdmi_rx_col_format_type *pRxColFormat, hrx_hdmi_rx_col_std *pRxColStd)
+static void hrx_avi_get_col_info(struct syna_hrx_v4l2_dev *hrx_dev, hrx_hdmi_rx_col_format_type *pRxColFormat, hrx_hdmi_rx_col_std *pRxColStd)
 {
 
 	u32 val_l = 0x0, val_h = 0x0;
@@ -2205,7 +2205,7 @@ void hrx_avi_get_col_info(struct syna_hrx_v4l2_dev *hrx_dev, hrx_hdmi_rx_col_for
 
 }
 
-int hrx_configure_timing_params(struct syna_hrx_v4l2_dev *hrx_dev)
+static int hrx_configure_timing_params(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	u8	PixelReptFactor = 0;
 	//Configure HDMI-Rx
@@ -2433,7 +2433,7 @@ static int syna_hrx_parse_dt(struct platform_device *pdev)
 	return 0;
 }
 
-int hrx_wait_video_stable(struct syna_hrx_v4l2_dev *hrx_dev)
+static int hrx_wait_video_stable(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	/*
 	 * Empiric value. Video should be stable way longer before the end
@@ -2444,7 +2444,7 @@ int hrx_wait_video_stable(struct syna_hrx_v4l2_dev *hrx_dev)
 	return 0;
 }
 
-int hrx_wait_audio_lock_poll(struct syna_hrx_v4l2_dev *hrx_dev)
+static int hrx_wait_audio_lock_poll(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	int timeout = 10;
 
@@ -2458,7 +2458,7 @@ int hrx_wait_audio_lock_poll(struct syna_hrx_v4l2_dev *hrx_dev)
 	return 0;
 }
 
-void hrx_restart_audio_fifo(struct syna_hrx_v4l2_dev *hrx_dev)
+static void hrx_restart_audio_fifo(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	hrx_reg_mask_write(hrx_dev, 0x1, HDMI_AUDIO_FIFO_CONTROL,
 			HDMI_AUDIO_FIFO_CONTROL_INIT_P_OFFSET,
@@ -2466,7 +2466,7 @@ void hrx_restart_audio_fifo(struct syna_hrx_v4l2_dev *hrx_dev)
 }
 
 
-int hrx_config_audio(struct syna_hrx_v4l2_dev *hrx_dev, bool just_reconfig)
+static int hrx_config_audio(struct syna_hrx_v4l2_dev *hrx_dev, bool just_reconfig)
 {
 	int ret;
 	u32 n = hrx_get_n(hrx_dev);
@@ -2512,7 +2512,7 @@ int hrx_config_audio(struct syna_hrx_v4l2_dev *hrx_dev, bool just_reconfig)
 	return 0;
 }
 
-unsigned int hrx_get_sample_width(struct syna_hrx_v4l2_dev *hrx_dev)
+static unsigned int hrx_get_sample_width(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	u32 lstat[HDMI_AUDIO_PROC_CHSTAT_SIZE];
 	u32 rstat[HDMI_AUDIO_PROC_CHSTAT_SIZE];
@@ -2569,14 +2569,14 @@ unsigned int hrx_get_sample_width(struct syna_hrx_v4l2_dev *hrx_dev)
 	}
 }
 
-u32 hrx_get_audio_format(struct syna_hrx_v4l2_dev *hrx_dev)
+static u32 hrx_get_audio_format(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	return hrx_reg_mask_read(hrx_dev, HDMI_AUDIO_PROC_STATUS1,
 			       HDMI_AUDIO_PROC_STATUS1_FMT_OFFSET,
 			       HDMI_AUDIO_PROC_STATUS1_FMT_MASK);
 }
 
-u32 hrx_get_audio_layout(struct syna_hrx_v4l2_dev *hrx_dev)
+static u32 hrx_get_audio_layout(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	return hrx_reg_mask_read(hrx_dev, HDMI_AUDIO_PROC_STATUS1,
 			       HDMI_AUDIO_PROC_STATUS1_LAYOUT_OFFSET,
@@ -2589,7 +2589,7 @@ static inline bool hdmi_is_on(struct syna_hrx_v4l2_dev *hrx_dev)
 		hrx_dev->hdmi_state == HDMI_STATE_VG_MODE;
 }
 
-int hrx_wait_phy_unlock_poll(struct syna_hrx_v4l2_dev *hrx_dev)
+static int hrx_wait_phy_unlock_poll(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	int timeout = hrx_dev->tmds_valid_wait_count;
 	bool has_timeout = timeout > 0;
@@ -2610,7 +2610,7 @@ int hrx_wait_phy_unlock_poll(struct syna_hrx_v4l2_dev *hrx_dev)
 	return 0;
 }
 
-int hrx_wait_phy_lock_poll(struct syna_hrx_v4l2_dev *hrx_dev)
+static int hrx_wait_phy_lock_poll(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	int timeout = hrx_dev->tmds_valid_wait_count;
 	bool has_timeout = timeout > 0;
@@ -2632,7 +2632,7 @@ int hrx_wait_phy_lock_poll(struct syna_hrx_v4l2_dev *hrx_dev)
 	return 0;
 }
 
-void hrx_enable_audio_ints(struct syna_hrx_v4l2_dev *hrx_dev)
+static void hrx_enable_audio_ints(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	hrx_reg_mask_write(hrx_dev, 0x1, HDMI_AVPUNIT_1_INT_MASK_N,
 			HDMI_AVPUNIT_1_INT_MASK_N_AFIFO_THR_PASS_OFFSET,
@@ -2667,7 +2667,7 @@ void hrx_enable_audio_ints(struct syna_hrx_v4l2_dev *hrx_dev)
 }
 
 /* Mute audio if both audio sample present and sample flat are enabled in ASP */
-bool hrx_check_sample_flat_enabled(struct syna_hrx_v4l2_dev *hrx_dev)
+static bool hrx_check_sample_flat_enabled(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 
 	u32 sample_flat = hrx_reg_mask_read(hrx_dev, HDMI_AUDIO_PROC_STATUS1,
@@ -2714,7 +2714,7 @@ static u32 round_freq(int freq)
 	return 0;
 }
 
-u32 hrx_get_cts(struct syna_hrx_v4l2_dev *hrx_dev)
+static u32 hrx_get_cts(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	u32 cts, pb;
 
@@ -2764,7 +2764,7 @@ static unsigned int hrx_get_sample_freq_n_cts(struct syna_hrx_v4l2_dev *hrx_dev)
 	return sf;
 }
 
-unsigned int hrx_get_sample_freq(struct syna_hrx_v4l2_dev *hrx_dev, bool check_aud_mute)
+static unsigned int hrx_get_sample_freq(struct syna_hrx_v4l2_dev *hrx_dev, bool check_aud_mute)
 {
 	u32 lstat[HDMI_AUDIO_PROC_CHSTAT_SIZE];
 	u32 rstat[HDMI_AUDIO_PROC_CHSTAT_SIZE];
@@ -3222,7 +3222,7 @@ void hrx_handle_clock_change(struct syna_hrx_v4l2_dev *hrx_dev)
 	}
 }
 
-int hrx_auto_detect_audio(struct syna_hrx_v4l2_dev *hrx_dev, phrx_auto_detect_audio_params pAudioParam)
+static int hrx_auto_detect_audio(struct syna_hrx_v4l2_dev *hrx_dev, phrx_auto_detect_audio_params pAudioParam)
 {
 	int RetStatus = 0;
 	hrx_auto_detect_audio_params tmpAudioParam;
@@ -3324,7 +3324,7 @@ void hrx_audio_reset (struct syna_hrx_v4l2_dev *hrx_dev)
 	HRX_LOG(HRX_DRV_DEBUG, "Reset audio since N value is 0 \n");
 }
 
-int hrx_hbr_mute_wa(struct syna_hrx_v4l2_dev *hrx_dev, int val)
+static int hrx_hbr_mute_wa(struct syna_hrx_v4l2_dev *hrx_dev, int val)
 {
 	u32 audio_format = 0;
 	int ret = 0;
@@ -3428,7 +3428,7 @@ static void hrx_handle_video_change(struct syna_hrx_v4l2_dev *hrx_dev)
 	hrx_dev->video_stable = true;
 }
 
-void hrx_handle_audio_change(struct syna_hrx_v4l2_dev *hrx_dev,
+static void hrx_handle_audio_change(struct syna_hrx_v4l2_dev *hrx_dev,
 		u32 avp1_stat, u32 pkt0_stat)
 {
 	bool restart = true;
@@ -3677,7 +3677,7 @@ int hrx_isr_state_update(struct syna_hrx_v4l2_dev *hrx_dev, MV_CC_MSG_t msg)
 
 	hrx_intr = msg.m_Param1;
 	irq = msg.m_Param2;
-	HRX_LOG(HRX_DRV_DEBUG, "intr = %x irq : %x\n", msg.m_Param1, msg.m_Param2);
+	HRX_LOG(HRX_DRV_DEBUG, "intr = %x irq : %llxx\n", msg.m_Param1, msg.m_Param2);
 
 	switch (hrx_dev->HrxState) {
 	case HRX_STATE_DISCONNECTED:

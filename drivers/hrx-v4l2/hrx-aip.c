@@ -325,60 +325,6 @@ EXIT:
 	return rc;
 }
 
-int aip_set_mode(struct syna_hrx_v4l2_dev *hrx_dev, UINT nMode)
-{
-	int rc;
-
-	rc = HRX_AIP_OK;
-
-	hrx_dev->nMode = nMode;
-
-	return rc;
-}
-
-int aip_freeze(struct syna_hrx_v4l2_dev *hrx_dev, u32 uiMode)
-{
-	int rc;
-
-	rc = HRX_AIP_OK;
-
-	if (hrx_dev->bFreeze == true)
-		return rc;
-
-	hrx_dev->bFreeze = true;
-	AIP_FREEZE_LOCK(hrx_dev);
-
-	return rc;
-}
-
-int aip_unfreeze(struct syna_hrx_v4l2_dev *hrx_dev, u32 uiMode)
-{
-	int rc;
-
-	rc = HRX_AIP_OK;
-
-	if (hrx_dev->bFreeze == FALSE)
-		return rc;
-
-	hrx_dev->bFreeze = FALSE;
-	AIP_FREEZE_UNLOCK(hrx_dev);
-
-	return rc;
-}
-
-int aip_set_init_pts(struct syna_hrx_v4l2_dev *hrx_dev, unsigned int nPtsHi, unsigned int nPtsLo)
-{
-	int rc;
-
-	rc = HRX_AIP_OK;
-
-	hrx_dev->sInitTime.nPtsHi = nPtsHi & 0x80000000;
-	hrx_dev->sInitTime.nPtsLo = nPtsLo;
-	hrx_dev->bInitTimeUpdated = true;
-
-	return rc;
-}
-
 int aip_select_input_source(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	int rc;

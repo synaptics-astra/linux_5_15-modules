@@ -40,7 +40,7 @@ int aip_isr_handler(struct syna_hrx_v4l2_dev *hrx_dev, u32 intr_id)
 	return 0;
 }
 
-void aip_data_isr(struct syna_hrx_v4l2_dev *hrx_dev, int nChanId)
+static void aip_data_isr(struct syna_hrx_v4l2_dev *hrx_dev, int nChanId)
 {
 	int rc;
 	AIP_BUFFER *pDataBuffer;
@@ -391,7 +391,7 @@ int aip_isr_task(void *pParam)
 }
 
 /* process control tag from interrupt service */
-int aip_main_task_process_tag(struct syna_hrx_v4l2_dev *hrx_dev)
+static int aip_main_task_process_tag(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	int rc;
 	AIP_BUFFER *pDataBuffer;
@@ -424,7 +424,7 @@ int aip_main_task_process_tag(struct syna_hrx_v4l2_dev *hrx_dev)
 	return rc;
 }
 
-int aip_main_task_process(struct syna_hrx_v4l2_dev *hrx_dev)
+static int aip_main_task_process(struct syna_hrx_v4l2_dev *hrx_dev)
 {
 	int rc;
 	AIP_AUDIO_TYPE *pAudioType;
@@ -993,7 +993,7 @@ int aip_main_task_process(struct syna_hrx_v4l2_dev *hrx_dev)
 	return rc;
 }
 
-int aip_main_task(void *pParam)
+static int aip_main_task(void *pParam)
 {
 	int rc;
 	struct syna_hrx_v4l2_dev *hrx_dev;
