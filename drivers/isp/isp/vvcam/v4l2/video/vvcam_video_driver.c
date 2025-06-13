@@ -197,11 +197,34 @@ static int vvcam_video_notifier_bound(struct v4l2_async_notifier *notifier,
     struct vvcam_video_dev *vvcam_vdev;
     struct video_device *vdev;
     int ret;
-
+#ifdef DOLPHIN
+    struct fwnode_handle *remote_ep = NULL;
+    int port_id = 0;
+    uint8_t found = 0;
+#endif
     while (1) {
+#ifdef DOLPHIN
+next_sd_ep:
+        port_id = 0;
+#endif
         ep = fwnode_graph_get_next_endpoint(sd->fwnode, ep);
         if (!ep)
             break;
+#ifdef DOLPHIN
+        remote_ep = fwnode_graph_get_remote_endpoint(ep);
+        if (!remote_ep)
+            break;
+
+        while (vvcam_mdev->video_ep[port_id]) {
+            if (vvcam_mdev->video_ep[port_id++] == remote_ep) {
+                found = 1;
+                break;
+            }
+        }
+
+        if (!found)
+            goto next_sd_ep;
+#endif
         ret = v4l2_fwnode_parse_link(ep, &link);
         if (ret < 0) {
             dev_err(dev, "failed to parse link for %pOF: %d\n", to_of_node(ep), ret);
@@ -218,10 +241,13 @@ static int vvcam_video_notifier_bound(struct v4l2_async_notifier *notifier,
         sink = &vdev->entity;
         sink_pad = 0;
         v4l2_fwnode_put_link(&link);
+        pr_info("%s: linking %s source_pad %d flags %ld and %s sink_pad %d flags %ld\n",
+                __func__, source->name, source_pad, source->pads[source_pad].flags,
+                sink->name, sink_pad, sink->pads[sink_pad].flags);
         ret = media_create_pad_link(source, source_pad, sink, sink_pad, MEDIA_LNK_FL_ENABLED);
         if (ret) {
             dev_err(dev, "failed to create %s:%u -> %s:%u link\n", source->name, source_pad,
-            sink->name, sink_pad);
+                    sink->name, sink_pad);
             break;
         }
         ++vvcam_mdev->active_device_cnt;
@@ -256,6 +282,7 @@ static int vvcam_video_notifier_complete(struct v4l2_async_notifier *notifier)
     struct media_pad *pad;
     struct vvcam_video_dev *vvcam_vdev;
     struct vvcam_mcm_mode mcm;
+    struct vvcam_dewarp_capability dewarp_cap;
 
     vvcam_vdev = vvcam_mdev->video_devs[0];
     if (vvcam_vdev == NULL)
@@ -279,6 +306,9 @@ static int vvcam_video_notifier_complete(struct v4l2_async_notifier *notifier)
 
     mcm.mcm_mode = vvcam_mdev->mcm_mode;
     v4l2_subdev_call(subdev, core, ioctl, VVCAM_PAD_SET_MCM_MODE, &mcm);
+    v4l2_subdev_call(subdev, core, ioctl, VVCAM_PAD_GET_DEWARP_CAPABILITY, &dewarp_cap);
+    vvcam_mdev->dewarp_capability = dewarp_cap.dewarp_capability;
+    pr_info("%s: Dewarp Capability %d\n", __func__, vvcam_mdev->dewarp_capability);
 #endif
     return v4l2_device_register_subdev_nodes(&vvcam_mdev->v4l2_dev);
 }
@@ -507,8 +537,9 @@ static int vvcam_video_async_register_subdev(struct vvcam_media_dev *vvcam_mdev)
                 port_id, 0, FWNODE_GRAPH_ENDPOINT_NEXT);
         if (!ep)
             break;
-
-
+#ifdef DOLPHIN
+        vvcam_mdev->video_ep[port_id] = ep;
+#endif
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 16, 0)
         asd = vvcam_video_async_nf_add_fwnode_remote(&vvcam_mdev->notifier,
                 ep, sizeof(struct v4l2_async_subdev));
@@ -516,8 +547,10 @@ static int vvcam_video_async_register_subdev(struct vvcam_media_dev *vvcam_mdev)
         asd = v4l2_async_notifier_add_fwnode_remote_subdev(&vvcam_mdev->notifier,
                 ep, struct v4l2_async_subdev);
 #endif
-        fwnode_handle_put(ep);
 
+#ifndef DOLPHIN
+        fwnode_handle_put(ep);
+#endif
         if (IS_ERR(asd)) {
             ret = PTR_ERR(asd);
             if (ret != -EEXIST) {
@@ -652,6 +685,7 @@ static int vvcam_video_probe(struct platform_device *pdev)
 #ifdef DOLPHIN
     vvcam_mdev->active_device_cnt = 0;
     vvcam_mdev->mcm_mode = ISP_MCM_MODE_DISABLED;
+    vvcam_mdev->dewarp_capability = DEWARP_CAPABILITY_DISABLED;
 #endif
     mdev->ops = &vvcam_video_media_ops;
     strscpy(mdev->model, "verisilicon_media", sizeof(mdev->model));

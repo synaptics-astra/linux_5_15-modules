@@ -42,23 +42,21 @@ EXPORT_SYMBOL(isp_rqstq_reset);
 int isp_rqstq_push(struct ISP_REQUEST_QUEUE *request_queue, void *request_descr)
 {
 	/* first check whether frame queue is full */
-	if (WRAPAROUND(request_queue->tail+1) == request_queue->head)
+	mutex_lock(&request_queue->isp_rqstq_lock);
+	if (WRAPAROUND(request_queue->tail+1) == request_queue->head) {
+		mutex_unlock(&request_queue->isp_rqstq_lock);
 		return 0;
+	}
 
 	/* push frame descriptor into frame queue if not full */
 	request_queue->request_descrs[request_queue->tail] = request_descr;
 
-#ifdef ISP_RQSTQ_LOCK_ENABLE
-	mutex_lock(&request_queue->isp_rqstq_lock);
-#endif
 
 	/* update shadow write pointer */
 	request_queue->tail = WRAPAROUND(request_queue->tail+1);
 	request_queue->count++;
 
-#ifdef ISP_RQSTQ_LOCK_ENABLE
 	mutex_unlock(&request_queue->isp_rqstq_lock);
-#endif
 
 	return 1;
 }
@@ -76,14 +74,18 @@ EXPORT_SYMBOL(isp_rqstq_push);
 int isp_rqstq_pop(struct ISP_REQUEST_QUEUE *request_queue, void **request_descr)
 {
 	/* first check whether frame queue is empty */
-	if (request_queue->head == request_queue->tail)
+	mutex_lock(&request_queue->isp_rqstq_lock);
+	if (request_queue->head == request_queue->tail) {
+		mutex_unlock(&request_queue->isp_rqstq_lock);
 		return 0;
+	}
 
 	/* pop a frame descriptor from frame queue if not empty */
 	*request_descr = request_queue->request_descrs[request_queue->head];
 
 	/* update shadow read pointer */
 	request_queue->shadow_head = WRAPAROUND(request_queue->head+1);
+	mutex_unlock(&request_queue->isp_rqstq_lock);
 
 	return 1;
 }
@@ -98,9 +100,7 @@ EXPORT_SYMBOL(isp_rqstq_pop);
  *****************************************************************/
 int isp_rqstq_pop_commit(struct ISP_REQUEST_QUEUE *request_queue)
 {
-#ifdef ISP_RQSTQ_LOCK_ENABLE
 	mutex_lock(&request_queue->isp_rqstq_lock);
-#endif
 
 	/* update shadow read pointer */
 	if (request_queue->head != request_queue->shadow_head) {
@@ -108,9 +108,7 @@ int isp_rqstq_pop_commit(struct ISP_REQUEST_QUEUE *request_queue)
 		request_queue->count--;
 	}
 
-#ifdef ISP_RQSTQ_LOCK_ENABLE
 	mutex_unlock(&request_queue->isp_rqstq_lock);
-#endif
 
 	return 1;
 }
@@ -137,22 +135,19 @@ EXPORT_SYMBOL(isp_rqstq_get_count);
 int isp_rqstq_push_shadow(struct ISP_REQUEST_QUEUE *request_queue, void *request_descr)
 {
 	/* first check whether frame queue is full */
-	if (WRAPAROUND(request_queue->tail+1) == request_queue->head)
+	mutex_lock(&request_queue->isp_rqstq_lock);
+	if (WRAPAROUND(request_queue->tail+1) == request_queue->head) {
+		mutex_unlock(&request_queue->isp_rqstq_lock);
 		return 0;
+	}
 
 	/* push frame descriptor into frame queue if not full */
 	request_queue->request_descrs[request_queue->tail] = request_descr;
 
-#ifdef ISP_RQSTQ_LOCK_ENABLE
-	mutex_lock(&request_queue->isp_rqstq_lock);
-#endif
-
 	/* update shadow write pointer */
 	request_queue->shadow_tail = WRAPAROUND(request_queue->tail+1);
 
-#ifdef ISP_RQSTQ_LOCK_ENABLE
 	mutex_unlock(&request_queue->isp_rqstq_lock);
-#endif
 
 	return 1;
 }
@@ -167,9 +162,7 @@ EXPORT_SYMBOL(isp_rqstq_push_shadow);
  *****************************************************************/
 int isp_rqstq_push_shadow_commit(struct ISP_REQUEST_QUEUE *request_queue)
 {
-#ifdef ISP_RQSTQ_LOCK_ENABLE
 	mutex_lock(&request_queue->isp_rqstq_lock);
-#endif
 
 	/* update shadow read pointer */
 	if (request_queue->tail != request_queue->shadow_tail) {
@@ -177,9 +170,7 @@ int isp_rqstq_push_shadow_commit(struct ISP_REQUEST_QUEUE *request_queue)
 		request_queue->count++;
 	}
 
-#ifdef ISP_RQSTQ_LOCK_ENABLE
 	mutex_unlock(&request_queue->isp_rqstq_lock);
-#endif
 
 	return 1;
 }
@@ -197,11 +188,13 @@ EXPORT_SYMBOL(isp_rqstq_push_shadow_commit);
 int isp_rqstq_pop_shadow(struct ISP_REQUEST_QUEUE *request_queue, void **request_descr)
 {
 	/* first check whether frame is temporariy pushed*/
+	mutex_lock(&request_queue->isp_rqstq_lock);
 	if (request_queue->tail == request_queue->shadow_tail)
 		return 0;
 
 	/* pop a frame descriptor from frame queue if some uncommitted frame is pushed*/
 	*request_descr = request_queue->request_descrs[request_queue->tail];
+	mutex_unlock(&request_queue->isp_rqstq_lock);
 
 	return 1;
 }

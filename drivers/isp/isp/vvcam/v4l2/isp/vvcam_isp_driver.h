@@ -213,7 +213,7 @@ struct vvcam_isp_dev {
      */
     uint8_t dnr3_mmu_ctrl_tmp; // Temp variable to receive control.
     uint8_t dnr3_mmu_enable; // Actual control variable.
-    uint8_t tiler_enable;
+    uint8_t dewarp_enable;
     struct tiler_dbg dbg;
 #endif
 };

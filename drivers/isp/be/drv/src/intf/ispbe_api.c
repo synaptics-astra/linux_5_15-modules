@@ -10,6 +10,7 @@
 #include "ispbe_err.h"
 #include "ispSS_clkrst.h"
 #include "common.h"
+#include "ispbe_isr_dbg.h"
 
 #include <linux/kthread.h>
 
@@ -22,6 +23,7 @@
 	  DhubSem_Id < ISP_DHUBSEM_TSB_MAX) ? 1:0)
 
 static struct ISPBE_CA_CTX g_ispbe_ca_ctx;
+static struct ispbe_isr_dbg g_ispbe_isr_dbg;
 
 static int ISPBE_GetModuleFromIntrNum(unsigned int intrNum)
 {
@@ -126,11 +128,34 @@ static int ISPBE_ISR_Handler_Task(void)
 {
 	MV_CC_MSG_t msg;
 	int rc;
+	enum ispbe_isr_type isr_type;
 
 	while (!g_ispbe_ca_ctx.isrTaskExitFlag) {
 		rc = ispss_wait_dhub_sem_intr(&msg);
-		if (!rc)
+		if (!rc) {
+			/* Determine ISR type based on interrupt number */
+			switch (msg.m_Param2) {
+			case ISP_DHUBSEM_TSB_tile_intr:
+				isr_type = ISPBE_ISR_TILER;
+				break;
+			case ISP_DHUBSEM_TSB_dwrp_intr:
+				isr_type = ISPBE_ISR_DEWARP;
+				break;
+			default:
+				isr_type = ISPBE_ISR_MAX; // Invalid
+				break;
+			}
+
+			if (isr_type < ISPBE_ISR_MAX) {
+				ispbe_isr_dbg_start(&g_ispbe_isr_dbg, isr_type, msg.m_Param2);
+			}
+
 			ISPBE_ProcessISR(msg.m_Param2, &msg);
+
+			if (isr_type < ISPBE_ISR_MAX) {
+				ispbe_isr_dbg_end(&g_ispbe_isr_dbg, isr_type);
+			}
+		}
 	}
 	return 0;
 }
@@ -203,6 +228,9 @@ INT ISPBE_CA_Initialize(void)
 	g_ispbe_ca_ctx.ispbe_isr_handler_task = kthread_run((void *)ISPBE_ISR_Handler_Task,
 			NULL, "ISPBE ISR Handler task");
 
+	/* Initialize ISR debugfs */
+	ispbe_isr_dbg_create(&g_ispbe_isr_dbg);
+
 	for (module = ISPBE_MODULE_MIN; module < ISPBE_MODULE_MAX; ++module)
 		g_ispbe_ca_ctx.clkgate_ctx.ispbe_clkgate_module_refcnt[module] = 0;
 
@@ -230,6 +258,8 @@ INT ISPBE_CA_DeInitialize(void)
 	ispss_enable_dhub_sem_intr(ISP_DHUBSEM_TSB_Scldn_intr1, 0);
 	ispss_enable_dhub_sem_intr(ISP_DHUBSEM_TSB_tile_intr, 0);
 	kthread_stop(g_ispbe_ca_ctx.ispbe_isr_handler_task);
+
+	ispbe_isr_dbg_remove(&g_ispbe_isr_dbg);
 
 	g_ispbe_ca_ctx.is_created = 0;
 	mutex_destroy(&g_ispbe_ca_ctx.clkgate_ctx.ispbe_clkgate_mutex);
@@ -348,7 +378,7 @@ INT ISPBE_MODULE_Close(enum ISPBE_MODULES module, INT clientID)
 	if (drv_ctx->fops.module_close != NULL) {
 		Ret = drv_ctx->fops.module_close(clientID);
 
-		if (Ret == ISPSS_EHARDWAREBUSY)
+		if (Ret == ISPSS_EHARDWAREBUSY || Ret == ISPSS_EQNOTEMPTY)
 			return Ret;
 
 		mutex_lock(&clkgate_ctx->ispbe_clkgate_mutex);

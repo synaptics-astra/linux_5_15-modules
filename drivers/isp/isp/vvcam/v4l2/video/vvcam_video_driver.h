@@ -118,7 +118,7 @@ struct vvcam_video_dev {
     struct v4l2_ctrl_handler ctrl_handler;
     uint8_t is_first_buffer;
     uint8_t mmu_enabled;
-    uint8_t tiler_enable;
+    uint8_t dewarp_enable;
     uint8_t port_num;
     uint8_t min_cap_buf_num;
     uint8_t sensor_out_state;
@@ -137,9 +137,11 @@ struct vvcam_media_dev {
     struct vvcam_video_params video_params[VVCAM_VIDEO_PORT_MAX];
     struct vvcam_video_dev *video_devs[VVCAM_VIDEO_PORT_MAX];
 #ifdef DOLPHIN
+    struct fwnode_handle *video_ep[VVCAM_VIDEO_PORT_MAX];
     struct device               *alloc_dev[MAX_MEMORY_DEVICE];
     uint8_t active_device_cnt;
     uint32_t mcm_mode;
+    uint32_t dewarp_capability;
 #endif
 #ifdef VVCAM_SUBDEV_PLATFORM_REGISTER
     struct vvcam_v4l2_link *pipeline_link;

@@ -58,7 +58,7 @@ static void shm_release(struct device *dev)
 int ispSS_SHM_Init(struct device *dev)
 {
 	int ret = 0, i = 0, j, k;
-	const char *cma_heap_name = "CMA-CUST-reserved";
+	const char *cma_heap_names[] = { "CMA-CUST-reserved", "system_cust" };
 
 	ret = mutex_lock_interruptible(&ispSS_shm_mutex);
 
@@ -87,7 +87,8 @@ int ispSS_SHM_Init(struct device *dev)
 		}
 
 		j++;
-		ispSS_shm_data->heap[j] = dma_heap_find(cma_heap_name);
+		ispSS_shm_data->heap[j] = dma_heap_find(cma_heap_names[i]);
+
 		if (!ispSS_shm_data->heap[j]) {
 			ret = -ENOMEM;
 			goto device_free;

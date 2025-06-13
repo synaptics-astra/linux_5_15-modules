@@ -445,7 +445,8 @@ handle_mem_error:
     return ret;
 }
 
-static int tiler_process_buffer(struct vvcam_isp_dev *isp_dev, int is_immediate, int pad_index)
+static int tiler_process_buffer(struct vvcam_isp_dev *isp_dev, int is_immediate,
+                int pad_index, struct vvcam_vb2_buffer *buf)
 {
     struct vvcam_isp_pad_data *cur_pad = &isp_dev->pad_data[pad_index];
     struct vvcam_vb2_buffer *pos, *next;
@@ -462,9 +463,13 @@ static int tiler_process_buffer(struct vvcam_isp_dev *isp_dev, int is_immediate,
     }
 
     if (found == false) {
-        pr_debug("%s: No buffer to push during INTR\n", __func__);
-        cur_pad->tiler_state = TILER_OP_STATE_WAITING;
-        return -1;
+        if (buf) {
+            pos = buf;
+        } else {
+            pr_err("%s: No buffer to push during INTR\n", __func__);
+            cur_pad->tiler_state = TILER_OP_STATE_WAITING;
+            return -1;
+        }
     }
 
     tiler_dbg_buf_push(&isp_dev->dbg);
@@ -515,7 +520,7 @@ static int vvcam_isp_tiler_callback(struct tiler_api_req *req)
 
     tiler_dbg_callback(&isp_dev->dbg);
     mutex_lock(&cur_pad->q_lock);
-    tiler_process_buffer(isp_dev, IMMDIATE_WRITE, pad_index);
+    tiler_process_buffer(isp_dev, IMMDIATE_WRITE, pad_index, tmp_tiler_data->buf);
     mutex_unlock(&cur_pad->q_lock);
     ret = vvcam_isp_tiler_intr_event(isp_dev, tmp_tiler_data->pad_index);
     if (ret)
@@ -549,11 +554,11 @@ static int vvcam_isp_process_tiler(struct vvcam_isp_dev *isp_dev, int pad_index,
 
         tiler_dbg_clear(&isp_dev->dbg);
         cur_pad->tiler_drv_ctx = pTiler;
-        tiler_process_buffer(isp_dev, IMMDIATE_WRITE, pad_index);
+        tiler_process_buffer(isp_dev, IMMDIATE_WRITE, pad_index, NULL);
         cur_pad->tiler_state = TILER_OP_STATE_RUNNING;
     } else if (cur_pad->tiler_state  == TILER_OP_STATE_WAITING) {
         pr_debug("%s: Process buffer again \n", __func__);
-        tiler_process_buffer(isp_dev, IMMDIATE_WRITE, pad_index);
+        tiler_process_buffer(isp_dev, IMMDIATE_WRITE, pad_index, NULL);
         cur_pad->tiler_state = TILER_OP_STATE_RUNNING;
     }
 
@@ -936,6 +941,7 @@ static int vvcam_isp_pad_s_stream(struct v4l2_subdev *sd, void *arg)
     isp_dev->pad_data[pad_stream->pad].stream = pad_stream->status;
     if (pad_stream->status == 0)
         INIT_LIST_HEAD(&isp_dev->pad_data[pad_stream->pad].queue);
+
     ret = vvcam_isp_s_stream_event(isp_dev, pad_stream->pad, pad_stream->status);
 #endif
 
@@ -1196,7 +1202,7 @@ static int vvcam_isp_set_format(struct v4l2_subdev *sd, void *arg)
 
     mutex_lock(&isp_dev->ctrl_lock);
     cur_pad->v4l2_format = v4l2_format_pad->v4l2_format;
-    if (v4l2_format_pad->tiler_enable == 0) {
+    if (v4l2_format_pad->dewarp_enable == 0) {
             cur_pad->tiler_state = TILER_OP_STATE_IDLE;
     } else {
             cur_pad->tiler_state = TILER_OP_STATE_STARTING;
@@ -1270,6 +1276,17 @@ unlock:
 
     return ret;
 }
+
+static int vvcam_get_dewarp_capability(struct v4l2_subdev *sd, void *arg)
+{
+    int ret = 0;
+    struct vvcam_dewarp_capability *dewarp_cap = (struct vvcam_dewarp_capability*) arg;
+
+    dewarp_cap->dewarp_capability =  DEWARP_CAPABILITY_DISABLED;
+
+    return ret;
+}
+
 #endif
 
 static long vvcam_isp_priv_ioctl(struct v4l2_subdev *sd,
@@ -1301,6 +1318,9 @@ static long vvcam_isp_priv_ioctl(struct v4l2_subdev *sd,
         break;
     case VVCAM_PAD_MTR_UPDATE:
         ret = vvcam_isp_mtr_update(sd, arg);
+        break;
+    case VVCAM_PAD_GET_DEWARP_CAPABILITY:
+        ret = vvcam_get_dewarp_capability(sd, arg);
         break;
 #endif
     case VVCAM_ISP_IOC_BUFDONE:

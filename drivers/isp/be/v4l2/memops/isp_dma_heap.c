@@ -720,6 +720,18 @@ void *isp_dma_heap_get_pagetbl_phyaddr(void *handle)
 }
 EXPORT_SYMBOL_GPL(isp_dma_heap_get_pagetbl_phyaddr);
 
+void *isp_dma_heap_get_vaddr(void *handle)
+{
+	struct isp_dma_buf *buf;
+
+	buf =  (struct isp_dma_buf *) handle;
+	if (!buf)
+		return NULL;
+
+	return buf->vaddr;
+}
+EXPORT_SYMBOL_GPL(isp_dma_heap_get_vaddr);
+
 MODULE_IMPORT_NS(SYNA_BM);
 MODULE_AUTHOR("Synaptics");
 MODULE_LICENSE("GPL");

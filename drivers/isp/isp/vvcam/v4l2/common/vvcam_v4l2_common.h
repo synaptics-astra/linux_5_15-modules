@@ -57,8 +57,17 @@
 #define __VVCAM_V4L2_COMMON_H__
 #include <linux/videodev2.h>
 
+#ifdef DOLPHIN
+#include "ispSS_shm.h"
+#endif
+
 struct vvcam_video_plane {
-    uint32_t dma_addr;
+    uint32_t dma_addr; // Physical addr ISP output buffer
+#ifdef DOLPHIN
+    uint64_t dma_vaddr;  // Virtual addr ISP output  buffer
+    uint32_t phy_addr; // Physical addr Dewarp out buffer
+    uint64_t vir_addr; // Virtual addr Dewarp out buffer
+#endif
     uint32_t size;
 };
 
@@ -69,10 +78,12 @@ struct vvcam_vb2_buffer {
     struct list_head list;
     uint32_t sequence;
 #ifdef DOLPHIN
+    SHM_HANDLE phShm[VIDEO_MAX_PLANES];
     uint32_t tiler_state;
     bool is_pushed_queue;
     /* Indicate whether that specific buffer is sent for tiler processing or not */
     bool is_pushed_tiler;
+    bool is_tiler_processed;
     uint64_t shm_handle;
 #endif
 };
@@ -94,7 +105,7 @@ struct isp_ctrl_context {
      * Values 2, 3 are for debugging purpose, not in use currently
      */
     u32 sensor_out_state;
-    u32 tiler_enable;
+    u32 dewarp_enable;
 };
 
 struct vvcam_stream_param {
@@ -105,7 +116,7 @@ struct vvcam_stream_param {
 struct vvcam_pad_set_format {
     uint32_t pad;
     struct v4l2_format v4l2_format;
-    uint32_t tiler_enable;
+    uint32_t dewarp_enable;
 };
 
 #endif
@@ -118,7 +129,8 @@ struct vvcam_pad_reqbufs {
 struct vvcam_pad_buf {
     uint32_t pad;
 #ifdef DOLPHIN
-    uint32_t tiler_enable;
+    uint32_t dewarp_enable;
+    struct v4l2_format *format;
 #endif
     struct vvcam_vb2_buffer *buf;
 };
@@ -171,6 +183,15 @@ struct vvcam_pad_mtr_update {
     uint32_t port;
 };
 
+struct vvcam_dewarp_capability {
+    uint32_t dewarp_capability;
+};
+
+typedef enum _DEWARP_CAPABILITY {
+    DEWARP_CAPABILITY_DISABLED,
+    DEWARP_CAPABILITY_ENABLED,
+}DEWARP_CAPABILITY;
+
 typedef enum _ISP_MCM_MODE {
     ISP_MCM_MODE_DISABLED,
     ISP_MCM_MODE_ENABLED,
@@ -199,6 +220,11 @@ typedef enum _ISP_MCM_MODE {
 #define VVCAM_PAD_SET_SENSOR_OUT_STATE\
     _IOWR('V',  BASE_VIDIOC_PRIVATE + 14, struct vvcam_sensor_out_state)
 #define VVCAM_PAD_MTR_UPDATE    _IOWR('V',  BASE_VIDIOC_PRIVATE + 15, struct vvcam_pad_mtr_update)
+#define VVCAM_PAD_BUF_INIT       _IOWR('V',  BASE_VIDIOC_PRIVATE + 16, struct vvcam_pad_buf)
+#define VVCAM_PAD_BUF_PREPARE    _IOWR('V',  BASE_VIDIOC_PRIVATE + 17, struct vvcam_pad_buf)
+#define VVCAM_PAD_BUF_CLEANUP    _IOWR('V',  BASE_VIDIOC_PRIVATE + 18, struct vvcam_pad_buf)
+#define VVCAM_PAD_GET_DEWARP_CAPABILITY  _IOWR('V',  BASE_VIDIOC_PRIVATE + 19, \
+        struct vvcam_dewarp_capability)
 #endif
 
 #endif

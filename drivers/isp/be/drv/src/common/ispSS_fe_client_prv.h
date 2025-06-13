@@ -16,6 +16,7 @@
 #include "ovpdnSclWrap.h"
 #include "ispBE_common.h"
 #include "tileproc.h"
+#include "deWarp.h"
 
 #define INVALID_PACK_SEL -1
 #define baseAddr_OVPDNSCL   (MEMMAP_ISP_REG_BASE + ISPSS_MEMMAP_DNSCL_REG_BASE)
@@ -63,7 +64,9 @@ const INT wrClientAddress[ISP_WR_CHANNEL_MAX] = {
 	baseAddr_OVPDNSCL+RA_OVPDNSCLWRAP_OVPSCL_WR1,
 	baseAddr_TILE+RA_TILEPROC_TILEWRAP+RA_TILEWRAP_WR0,
 	baseAddr_TILE+RA_TILEPROC_TILEWRAP+RA_TILEWRAP_WR1,
-	0, 0, 0, 0
+	baseAddr_DEWARP+RA_LDI_WCCispY,
+	baseAddr_DEWARP+RA_LDI_WCCispC,
+	0, 0
 };
 
 const INT rdClientAddress[ISP_RD_CHANNEL_MAX] = {
@@ -71,6 +74,8 @@ const INT rdClientAddress[ISP_RD_CHANNEL_MAX] = {
 	baseAddr_OVPDNSCL,
 	baseAddr_TILE+RA_TILEPROC_ClientIFm,
 	baseAddr_TILE+RA_TILEPROC_ClientIFm,
-	0, 0, 0, 0
+	baseAddr_DEWARP+RA_LDI_RCCmDo,
+	baseAddr_DEWARP+RA_LDI_RCCmDo,
+	0, 0
 };
 #endif

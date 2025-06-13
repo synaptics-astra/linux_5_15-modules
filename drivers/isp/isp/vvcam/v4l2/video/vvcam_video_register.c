@@ -73,6 +73,9 @@
 #include "vvcam_video_register.h"
 #include "vvcam_v4l2_common.h"
 #include "vvcam_video_event.h"
+#include "ispSS_shm.h"
+#include "tiler_drv_api.h"
+
 #ifdef DOLPHIN
 #include "vvcam_isp_ctrl.h"
 #include "isp_dma_heap.h"
@@ -82,6 +85,7 @@
 #include "vvcam_isp_3dnr.h"
 #include "mcm_event.h"
 #include "tiler_drv_api.h"
+#include "dewarp_subdev.h"
 #endif
 
 #ifdef DOLPHIN
@@ -337,11 +341,14 @@ static int vvcam_video_s_ctrl(struct v4l2_ctrl *ctrl)
             vvcam_vdev_pass_sensor_out_state(vvcam_vdev);
         }
         break;
-    case VVCAM_VIDEO_CID_TILER_ENABLED:
-        if ((pad_index == VVCAM_VIDEO_PORT_PAD_SP1)) {
-            vvcam_vdev->tiler_enable = ctrl->val;
+    case VVCAM_VIDEO_CID_DEWARP_ENABLED:
+        /* MCM MODE does not support DEWARP */;
+        if (vvcam_vdev->vvcam_mdev->mcm_mode == ISP_MCM_MODE_DISABLED &&
+                pad_index == VVCAM_VIDEO_PORT_PAD_SP1 &&
+                vvcam_vdev->vvcam_mdev->dewarp_capability == DEWARP_CAPABILITY_ENABLED) {
+            vvcam_vdev->dewarp_enable = ctrl->val;
         } else {
-            vvcam_vdev->tiler_enable = 0;
+            vvcam_vdev->dewarp_enable = 0;
             ctrl->val = 0;
         }
         break;
@@ -373,8 +380,8 @@ static int vvcam_video_g_ctrl(struct v4l2_ctrl *ctrl)
         ctrl->val = vvcam_vdev->sensor_out_state;
         ret = 0;
         break;
-    case VVCAM_VIDEO_CID_TILER_ENABLED:
-        ctrl->val = vvcam_vdev->tiler_enable;
+    case VVCAM_VIDEO_CID_DEWARP_ENABLED:
+        ctrl->val = vvcam_vdev->dewarp_enable;
         ret = 0;
         break;
     default:
@@ -425,10 +432,10 @@ const struct v4l2_ctrl_config vvcam_video_ctrls[] = {
     },
     {
         .ops   = &vvcam_video_ctrl_ops,
-        .id    = VVCAM_VIDEO_CID_TILER_ENABLED,
+        .id    = VVCAM_VIDEO_CID_DEWARP_ENABLED,
         .type  = V4L2_CTRL_TYPE_BOOLEAN,
         .flags = V4L2_CTRL_FLAG_VOLATILE | V4L2_CTRL_FLAG_EXECUTE_ON_WRITE,
-        .name  = "tiler_enable",
+        .name  = "dewarp_enable",
         .step  = 1,
         .min   = 0,
         .max   = 1,
@@ -466,8 +473,8 @@ int vvcam_video_create_ctrls(struct vvcam_video_dev *vvcam_vdev, int port)
         vvcam_video_ctrls[VVCAM_VIDEO_CID_MIN_CAP_BUF_NUM - VVCAM_VIDEO_CID_VIDEO_BASE].def;
     vvcam_vdev->sensor_out_state =
         vvcam_video_ctrls[VVCAM_VIDEO_CID_SENSOR_OUT_ENABLE - VVCAM_VIDEO_CID_VIDEO_BASE].def;
-    vvcam_vdev->tiler_enable =
-         vvcam_video_ctrls[VVCAM_VIDEO_CID_TILER_ENABLED - VVCAM_VIDEO_CID_VIDEO_BASE].def;
+    vvcam_vdev->dewarp_enable =
+         vvcam_video_ctrls[VVCAM_VIDEO_CID_DEWARP_ENABLED - VVCAM_VIDEO_CID_VIDEO_BASE].def;
 
     return 0;
 }
@@ -876,7 +883,7 @@ static int vvcam_videoc_try_fmt_vid_cap(struct file *file, void *priv,
     }
     /* SP1 has 4k support for tiler */
     if (!(((sd_fmt.pad % VVCAM_ISP_PORT_PAD_NR) == VVCAM_ISP_PORT_PAD_SOURCE_SP1)
-                && vvcam_vdev->tiler_enable))
+                && vvcam_vdev->dewarp_enable))
         ret = vvcam_video_try_size(&sd_fmt);
 
 #else
@@ -934,7 +941,7 @@ static int vvcam_videoc_s_fmt_vid_cap(struct file *file, void *priv,
     vvcam_video_vfmt_to_mfmt(f, &sd_fmt, vvcam_vdev->mmu_enabled);
     v4l2_format_pad.pad = pad->index;
     v4l2_format_pad.v4l2_format = *f;
-    v4l2_format_pad.tiler_enable = vvcam_vdev->tiler_enable;
+    v4l2_format_pad.dewarp_enable = vvcam_vdev->dewarp_enable;
     v4l2_subdev_call(subdev, core, ioctl, VVCAM_PAD_SET_FORMAT, &v4l2_format_pad);
 #else
     vvcam_video_vfmt_to_mfmt(f, &sd_fmt);
@@ -1457,6 +1464,8 @@ static int vvcam_video_release(struct file *file)
             vvcam_video_ctrls[VVCAM_VIDEO_CID_SENSOR_OUT_ENABLE - VVCAM_VIDEO_CID_VIDEO_BASE].def;
         vvcam_vdev_pass_sensor_out_state(vvcam_vdev);
         vvcam_vdev->vvcam_video_state = VVCAM_VIDEO_STATE_IDLE;
+        vvcam_vdev->dewarp_enable =
+            vvcam_video_ctrls[VVCAM_VIDEO_CID_DEWARP_ENABLED - VVCAM_VIDEO_CID_VIDEO_BASE].def;
     }
 #endif
     return ret;
@@ -1521,6 +1530,57 @@ static int vvcam_video_vb2_queue_setup(struct vb2_queue *queue,
     return 0;
 }
 
+static int vvcam_video_vb2_buf_init(struct vb2_buffer *vb)
+{
+    struct media_pad *pad;
+    struct v4l2_subdev *subdev;
+    struct vvcam_pad_buf pad_buf;
+    struct vvcam_video_dev *vvcam_vdev = vb->vb2_queue->drv_priv;
+    struct vb2_v4l2_buffer *vbuf = to_vb2_v4l2_buffer(vb);
+    struct vvcam_vb2_buffer *buf = container_of(vbuf,
+            struct vvcam_vb2_buffer, vb);
+
+    subdev = vvcam_video_remote_subdev(vvcam_vdev);
+    if (subdev) {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)
+        pad = media_pad_remote_pad_first(&vvcam_vdev->pad);
+#else
+        pad = media_entity_remote_pad(&vvcam_vdev->pad);
+#endif
+        pad_buf.pad = pad->index;
+        pad_buf.buf  = buf;
+        pad_buf.format = &vvcam_vdev->format;
+        v4l2_subdev_call(subdev, core, ioctl, VVCAM_PAD_BUF_INIT, &pad_buf);
+    }
+
+	return 0;
+}
+
+static void vvcam_video_vb2_buf_cleanup(struct vb2_buffer *vb)
+{
+    struct media_pad *pad;
+    struct v4l2_subdev *subdev;
+	struct vvcam_pad_buf pad_buf;
+    struct vvcam_video_dev *vvcam_vdev = vb->vb2_queue->drv_priv;
+    struct vb2_v4l2_buffer *vbuf = to_vb2_v4l2_buffer(vb);
+    struct vvcam_vb2_buffer *buf = container_of(vbuf,
+                        struct vvcam_vb2_buffer, vb);
+
+    subdev = vvcam_video_remote_subdev(vvcam_vdev);
+    if (subdev) {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)
+        pad = media_pad_remote_pad_first(&vvcam_vdev->pad);
+#else
+        pad = media_entity_remote_pad(&vvcam_vdev->pad);
+#endif
+        pad_buf.pad = pad->index;
+        pad_buf.buf  = buf;
+        pad_buf.format = &vvcam_vdev->format;
+        pad_buf.dewarp_enable = vvcam_vdev->dewarp_enable;
+        v4l2_subdev_call(subdev, core, ioctl, VVCAM_PAD_BUF_CLEANUP, &pad_buf);
+    }
+}
+
 static int vvcam_video_vb2_buf_prepare(struct vb2_buffer *vb)
 {
     struct vvcam_video_dev *vvcam_vdev = vb->vb2_queue->drv_priv;
@@ -1530,7 +1590,10 @@ static int vvcam_video_vb2_buf_prepare(struct vb2_buffer *vb)
     int i;
     struct v4l2_subdev *subdev;
     struct media_pad *pad;
-    //void* pBcmBuf = NULL;
+    struct vvcam_pad_buf pad_buf;
+    int isp_pad_index;
+
+    uint8_t pad_index = vvcam_vdev->port_num % VVCAM_VIDEO_PORT_PAD_NR;
 
     subdev = vvcam_video_remote_subdev(vvcam_vdev);
     if (!subdev) {
@@ -1551,9 +1614,15 @@ static int vvcam_video_vb2_buf_prepare(struct vb2_buffer *vb)
             return -EINVAL;
 
         buf->num_planes = 1;
-        buf->planes[0].dma_addr = vb2_dma_contig_plane_dma_addr(vb, 0);
+        if (pad_index == VVCAM_VIDEO_PORT_PAD_SP1 && vvcam_vdev->dewarp_enable) {
+            buf->planes[0].vir_addr = (unsigned long)vb2_plane_vaddr(vb, 0);
+            buf->planes[0].phy_addr = (unsigned long)vb2_dma_contig_plane_dma_addr(vb, 0);
+        } else {
+            buf->planes[0].dma_addr = vb2_dma_contig_plane_dma_addr(vb, 0);
+        }
         buf->planes[0].size     = format->fmt.pix.sizeimage;
         buf->sequence           = vb->index;
+        buf->tiler_state        = BUF_TILER_STATE_READY;
         vb2_set_plane_payload(vb, 0, buf->planes[0].size);
 
     } else if (format->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
@@ -1567,29 +1636,44 @@ static int vvcam_video_vb2_buf_prepare(struct vb2_buffer *vb)
                 buf->planes[i].dma_addr = (unsigned long) isp_dma_heap_get_pagetbl_phyaddr(
                         isp_dma_heap_plane_cookie(vb, i));
             } else {
-                buf->planes[i].dma_addr = (unsigned long) isp_dma_heap_get_phyaddr(
-                        isp_dma_heap_plane_cookie(vb, i));
+                if (pad_index == VVCAM_VIDEO_PORT_PAD_SP1 && vvcam_vdev->dewarp_enable) {
+                    buf->planes[i].phy_addr = (unsigned long) isp_dma_heap_get_phyaddr(
+                            isp_dma_heap_plane_cookie(vb, i));
+                    buf->planes[i].vir_addr = (unsigned long) isp_dma_heap_get_vaddr(
+                            isp_dma_heap_plane_cookie(vb, i));
+                } else {
+                    buf->planes[i].dma_addr = (unsigned long) isp_dma_heap_get_phyaddr(
+                            isp_dma_heap_plane_cookie(vb, i));
+                }
             }
 #else
             buf->planes[i].dma_addr = vb2_dma_contig_plane_dma_addr(vb, i);
 #endif
+            //buf->planes[i].vir_addr = (unsigned long)vb2_plane_vaddr(vb, i);
+            //buf->planes[i].phy_addr = (unsigned long)vb2_dma_contig_plane_dma_addr(vb, i);
             buf->planes[i].size     = format->fmt.pix_mp.plane_fmt[i].sizeimage;
 
             buf->is_pushed_queue = 0;
 #ifdef DOLPHIN
             buf->is_pushed_tiler = 0;
+            buf->is_tiler_processed = 0;
+
 #endif
             vb2_set_plane_payload(vb, i, buf->planes[i].size);
         }
 #ifdef DOLPHIN
+        buf->tiler_state        = BUF_TILER_STATE_READY;
         if (vvcam_vdev->mmu_enabled) {
+            isp_pad_index = vvcam_vdev->port_num > VVCAM_VIDEO_PORT_PAD_NR ?
+                vvcam_vdev->port_num + 2 : vvcam_vdev->port_num + 1;
             if (vvcam_vdev->is_first_buffer == 0 &&
                     vvcam_vdev->vvcam_mdev->mcm_mode == ISP_MCM_MODE_DISABLED) {
                 ISPSS_MTR_ConfigureMtr(format, buf->planes[0].dma_addr,
                         buf->planes[1].dma_addr,
-                        vvcam_isp_get_mtr_path(pad->index), NULL);
+                        vvcam_isp_get_mtr_path(isp_pad_index), NULL);
                 buf->is_pushed_queue = 1;
                 buf->is_pushed_tiler = 0;
+                buf->is_tiler_processed = 0;
             }
             if (!vvcam_vdev->is_first_buffer)
                 vvcam_vdev->is_first_buffer++;
@@ -1599,6 +1683,19 @@ static int vvcam_video_vb2_buf_prepare(struct vb2_buffer *vb)
         return -EINVAL;
     }
 
+    subdev = vvcam_video_remote_subdev(vvcam_vdev);
+    if (subdev) {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)
+        pad = media_pad_remote_pad_first(&vvcam_vdev->pad);
+#else
+        pad = media_entity_remote_pad(&vvcam_vdev->pad);
+#endif
+        pad_buf.pad = pad->index;
+        pad_buf.buf  = buf;
+        pad_buf.format = &vvcam_vdev->format;
+        pad_buf.dewarp_enable = vvcam_vdev->dewarp_enable;
+        v4l2_subdev_call(subdev, core, ioctl, VVCAM_PAD_BUF_PREPARE, &pad_buf);
+    }
     return 0;
 }
 
@@ -1622,7 +1719,7 @@ static void vvcam_video_vb2_buf_queue(struct vb2_buffer *vb)
 #endif
         memset(&pad_buf, 0, sizeof(pad_buf));
         pad_buf.pad = pad->index;
-        pad_buf.tiler_enable = vvcam_vdev->tiler_enable;
+        pad_buf.dewarp_enable = vvcam_vdev->dewarp_enable;
         pad_buf.buf = buf;
         v4l2_subdev_call(subdev, core, ioctl, VVCAM_PAD_BUF_QUEUE, &pad_buf);
     }
@@ -1651,10 +1748,10 @@ static int vvcam_video_vb2_start_streaming(struct vb2_queue *queue,
         memset(&stream_status.param.ctrl_ctx, 0, sizeof(struct isp_ctrl_context));
         stream_status.param.ctrl_ctx.iommu_enabled = vvcam_vdev->mmu_enabled;
         stream_status.param.ctrl_ctx.sensor_out_state = vvcam_vdev->sensor_out_state;
-        stream_status.param.ctrl_ctx.tiler_enable  = vvcam_vdev->tiler_enable;
+        stream_status.param.ctrl_ctx.dewarp_enable  = vvcam_vdev->dewarp_enable;
         stream_status.param.status = 1;
-        dev_info(vvcam_vdev->vvcam_mdev->dev, "%s: mmu %d, tiler %d\n",
-                __func__, vvcam_vdev->mmu_enabled, vvcam_vdev->tiler_enable);
+        dev_info(vvcam_vdev->vvcam_mdev->dev, "%s: mmu %d, dewarp %d\n",
+                __func__, vvcam_vdev->mmu_enabled, vvcam_vdev->dewarp_enable);
 #else
         stream_status.status = 1;
 #endif
@@ -1703,13 +1800,14 @@ static void vvcam_video_vb2_stop_streaming(struct vb2_queue *queue)
     }
     vvcam_vdev->vvcam_video_state =  VVCAM_VIDEO_STATE_STREAMING_STOPPING;
 #endif
-    vvcam_vdev->tiler_enable = 0;
 
     return;
 }
 
 static const struct vb2_ops vvcam_video_queue_ops = {
     .queue_setup     = vvcam_video_vb2_queue_setup,
+    .buf_init        = vvcam_video_vb2_buf_init,
+    .buf_cleanup     = vvcam_video_vb2_buf_cleanup,
     .buf_prepare     = vvcam_video_vb2_buf_prepare,
     .buf_queue       = vvcam_video_vb2_buf_queue,
     .wait_prepare    = vb2_ops_wait_prepare,
@@ -1737,7 +1835,7 @@ static int vvcam_video_queue_init(struct vvcam_video_dev *vvcam_vdev)
 #else
     queue->mem_ops = &vb2_dma_contig_memops;
 #endif
-    queue->buf_struct_size = sizeof(struct vvcam_vb2_buffer);
+    queue->buf_struct_size = sizeof(struct dw_vb2_buffer);
     queue->timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC |
             V4L2_BUF_FLAG_TSTAMP_SRC_SOE;
     queue->lock = &vvcam_vdev->video_lock;

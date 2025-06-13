@@ -2,6 +2,7 @@ obj-$(CONFIG_SYNA_ISP) += isp.o
 obj-$(CONFIG_SYNA_ISP_DMA_HEAP) += isp_dma_heap.o
 obj-$(CONFIG_SYNA_ISP_BE) += isp_be.o
 obj-$(CONFIG_SYNA_ISP_SCALER) += scaler.o
+obj-$(CONFIG_SYNA_ISP_DEWARP) += dewarp.o
 obj-$(CONFIG_VIDEO_VVCAM_DRIVER) += vvcam_isp.o
 obj-$(CONFIG_VIDEO_VVCAM_DRIVER) += vvcam_vb.o
 obj-$(CONFIG_VIDEO_VVCAM_DRIVER) += vvcam_video.o
@@ -41,9 +42,11 @@ HEADER_PATH +=  $(ISP_INC_PATH)    \
 		-I$(src)/be/drv/inc \
 		-I$(src)/be/v4l2/memops \
 		-I$(src)/be/v4l2/scaler \
-		-I$(src)/be/drv/src/tiler
+		-I$(src)/be/drv/src/tiler \
+		-I$(src)/be/drv/src/dewarp
 
 isp_be-objs += be/drv/src/intf/ispbe_api.o \
+		be/drv/src/intf/ispbe_isr_dbg.o \
 		be/drv/src/common/ispSS_shm.o \
 		be/drv/src/common/ispSS_fe_client.o \
 		be/drv/src/common/ispSS_bcmbuf.o \
@@ -70,12 +73,23 @@ scaler-objs += be/v4l2/scaler/m2m_scaler.o \
 		be/drv/src/scl/ispSS_be_scl_api.o \
 		be/drv/src/scl/ispSS_be_scl_apifuncs.o
 
+dewarp-objs += be/v4lsubdev/dewarp/dewarp_subdev.o \
+		be/drv/src/dewarp/ISP_BE_dewarp_api.o \
+		be/drv/src/dewarp/ISP_BE_dewarp_Lut_main.o \
+		be/drv/src/dewarp/ISP_BE_dewarp_apifuncs.o \
+		be/drv/src/dewarp/ISP_BE_dewarp_helper_apis.o \
+		be/v4lsubdev/dewarp/dewarp_drv_api.o \
+		be/v4lsubdev/dewarp/dewarp_procfs.o \
+		be/v4lsubdev/dewarp/dewarp_sysfs.o \
+		be/v4lsubdev/dewarp/dewarp_dbg.o
+
 HEADER_PATH += -I$(src)/isp/vvcam/common \
 		-I$(src)/isp/vvcam/v4l2/isp/isp_ctrl \
 		-I$(src)/isp/vvcam/v4l2/isp \
 		-I$(src)/isp/vvcam/v4l2/common/ \
-		-I$(src)/be/v4lsubdev \
-		-I$(src)/be/v4lsubdev/isp
+		-I$(src)/be/v4lsubdev/isp \
+		-I$(src)/be/v4lsubdev/mcm \
+		-I$(src)/be/v4lsubdev/dewarp
 
 ccflags-y += $(HEADER_PATH)
 
@@ -103,5 +117,5 @@ vvcam_video-objs += isp/vvcam/v4l2/video/vvcam_video_driver.o \
 		isp/vvcam/v4l2/video/vvcam_video_m2m_register.o \
 		isp/vvcam/v4l2/video/vvcam_video_event.o
 
-mcm_subdev-objs += be/v4lsubdev/mcm_subdev.o \
-		be/v4lsubdev/mcm_event.o
+mcm_subdev-objs += be/v4lsubdev/mcm/mcm_subdev.o \
+		be/v4lsubdev/mcm/mcm_event.o
