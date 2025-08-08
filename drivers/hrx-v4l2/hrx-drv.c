@@ -28,6 +28,7 @@
 resource_size_t hrx_base_glbl;
 resource_size_t vip_base_glbl;
 struct platform_device *pdev_glbl;
+static unsigned int hrx_pwr_val = 1;
 
 #define HDMI_SF_BYTE	0
 #define HDMI_SF_MASK	GENMASK(27, 24)
@@ -4018,6 +4019,65 @@ static int syna_hrx_v4l2_resume(struct device *dev)
 static SIMPLE_DEV_PM_OPS(syna_hrx_v4l2_pmops, syna_hrx_v4l2_suspend,
 						syna_hrx_v4l2_resume);
  #endif
+void hrx_set_sram_power(struct syna_hrx_v4l2_dev *hrx_dev, unsigned int val)
+{
+	hrx_reg_write(hrx_dev, val, RA_HDMI_RX_WRAP_videostramer_SRAMPWR);
+	hrx_reg_write(hrx_dev, val, RA_HDMI_RX_WRAP_audiofifo_SRAMPWR);
+	hrx_reg_write(hrx_dev, val, RA_HDMI_RX_WRAP_packetfifo_SRAMPWR);
+	hrx_reg_write(hrx_dev, val, RA_HDMI_RX_WRAP_repeatermem_SRAMPWR);
+	hrx_reg_write(hrx_dev, val, RA_HDMI_RX_WRAP_PHYSRAM_SRAMPWR);
+}
+
+static int hrx_pwr_config(const char *val, const struct kernel_param *param)
+{
+	int err;
+	unsigned int reg_addr, reg_val;
+	struct syna_hrx_v4l2_dev *hrx_dev;
+
+	hrx_dev = (struct syna_hrx_v4l2_dev *)dev_get_drvdata(&pdev_glbl->dev);
+
+	err = param_set_uint(val, param);
+	if (err) {
+		return err;
+	}
+
+	if (hrx_pwr_val == 0) {
+		HRX_LOG(HRX_DRV_ERROR, "power-off \n");
+		hrx_set_sram_power(hrx_dev, 7);
+
+		hrx_reg_write(hrx_dev, 0x103, HDMI_PHY_CONFIG);
+		hrx_reg_write(hrx_dev, 0x0, HDMI_EARCTX_PHY_CONFIG);
+
+		reg_addr = MEMMAP_AVIO_REG_BASE + AVIO_MEMMAP_AVIO_GBL_BASE + \
+			RA_avioGbl_HDMI_CLK_EN;
+		reg_val = glb_reg_read(reg_addr);
+		reg_val &= ~(MSK32avioGbl_HDMI_CLK_EN_HdmiRx);
+		glb_reg_write(reg_addr, reg_val);
+	} else {
+		HRX_LOG(HRX_DRV_ERROR, "power-on \n");
+		reg_addr = MEMMAP_AVIO_REG_BASE + AVIO_MEMMAP_AVIO_GBL_BASE + \
+			RA_avioGbl_HDMI_CLK_EN;
+		reg_val = glb_reg_read(reg_addr);
+		reg_val |= MSK32avioGbl_HDMI_CLK_EN_HdmiRx;
+		glb_reg_write(reg_addr, reg_val);
+
+		hrx_set_sram_power(hrx_dev, 0);
+
+		hrx_reg_write(hrx_dev, 0x8C00, HDMI_PHY_CONFIG);
+		hrx_reg_write(hrx_dev, 0x3, HDMI_EARCTX_PHY_CONFIG);
+
+	}
+
+	return 0;
+}
+
+static const struct kernel_param_ops hrx_sys_pwr_config= {
+	.set = hrx_pwr_config,
+	.get = &param_get_uint,
+};
+
+
+module_param_cb(hrx_pwr, &hrx_sys_pwr_config, &hrx_pwr_val, 0644);
 
 static const struct of_device_id hrx_match[] = {
 	{
