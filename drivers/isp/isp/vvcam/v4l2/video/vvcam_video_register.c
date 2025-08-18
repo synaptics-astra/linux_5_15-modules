@@ -942,15 +942,19 @@ static int vvcam_videoc_s_fmt_vid_cap(struct file *file, void *priv,
     v4l2_format_pad.pad = pad->index;
     v4l2_format_pad.v4l2_format = *f;
     v4l2_format_pad.dewarp_enable = vvcam_vdev->dewarp_enable;
-    v4l2_subdev_call(subdev, core, ioctl, VVCAM_PAD_SET_FORMAT, &v4l2_format_pad);
+    ret = v4l2_subdev_call(subdev, core, ioctl, VVCAM_PAD_SET_FORMAT, &v4l2_format_pad);
+    if (ret) {
+        dev_err(vvcam_vdev->vvcam_mdev->dev, " VVCAM_PAD_SET_FORMAT failed\n");
+        vvcam_vdev->dewarp_enable = 0;
+        return ret;
+    }
 #else
     vvcam_video_vfmt_to_mfmt(f, &sd_fmt);
 #endif
 
     ret = v4l2_subdev_call(subdev, pad, set_fmt, &sd_state, &sd_fmt);
-    if (ret) {
+    if (ret)
         return ret;
-    }
 
     vvcam_vdev->format = *f;
     pr_debug("%d x %d size %d fmt %s\n", f->fmt.pix.width, f->fmt.pix.height,

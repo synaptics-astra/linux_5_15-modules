@@ -30,6 +30,7 @@
 #include <media/v4l2-ctrls.h>
 
 #include "vvcam_v4l2_common.h"
+#include "vvcam_isp_driver.h"
 #include "ispSS_shm.h"
 #include "dewarp_drv_api.h"
 #include "dewarp_subdev.h"
@@ -42,6 +43,8 @@
 #define GET_CONNECTED_SOURCE_PAD(pad, flags) ((flags == MEDIA_PAD_FL_SOURCE) ? (pad) : (pad + 1))
 #define DEWARP_DEFAULT_LUT "isp/DEWARP_LUT.isp"
 #define DEWARP_ISR_THREAD_PRIORITY 30
+#define DEWARP_DEFAULT_WIDTH 3840
+#define DEWARP_DEFAULT_HEIGHT 2160
 
 #define READ_PARAM(devnode, prop, member)                           \
     do {                                                            \
@@ -52,7 +55,6 @@
     } while (0)
 
 #define DEWARP_PAD_SP1 3
-
 enum DEWARP_HW_STATE {
 	HW_FREE,
 	HW_BUSY
@@ -399,11 +401,23 @@ static int dewarp_subdev_pad_set_format(struct v4l2_subdev *sd, void *arg)
 	struct v4l2_subdev *subdev;
 	int ret = 0;
 	int pad_num;
+	struct v4l2_pix_format_mplane *pix_mp = &(v4l2_format_pad->v4l2_format.fmt.pix_mp);
 
 	pad_num = GET_CONNECTED_SINK_PAD(v4l2_format_pad->pad,
 				dw_dev->pads[v4l2_format_pad->pad].flags);
 	dw_dev->pad_data[v4l2_format_pad->pad].dewarp_enable = v4l2_format_pad->dewarp_enable;
 	dw_dev->pad_data[pad_num].dewarp_enable = v4l2_format_pad->dewarp_enable;
+
+	if ((pad_num % VVCAM_ISP_PORT_PAD_NR == VVCAM_ISP_PORT_PAD_SOURCE_SP1) &&
+			dw_dev->pad_data[pad_num].dewarp_enable) {
+		if (pix_mp->height != dw_dev->in_height &&
+				pix_mp->width != dw_dev->in_width) {
+			pr_err("%s: LuT file doesn't support resolution %dx%d",
+					__func__, pix_mp->width, pix_mp->height);
+			dw_dev->pad_data[pad_num].dewarp_enable = 0;
+			return -EINVAL;
+		}
+	}
 
 	pad = media_entity_remote_pad(&dw_dev->pads[pad_num]);
 	if (!pad)
@@ -942,7 +956,7 @@ next_sd_ep:
 		sink       = &dw_dev->sd.entity;
 		sink_pad   = link.remote_port;
 		v4l2_fwnode_put_link(&link);
-		pr_err("%s: linking %s source_pad %d flags %ld and %s sink_pad %d flags %ld\n",
+		pr_debug("%s: linking %s source_pad %d flags %ld and %s sink_pad %d flags %ld\n",
 				__func__, source->name, source_pad, source->pads[source_pad].flags,
 				sink->name, sink_pad, sink->pads[sink_pad].flags);
 		ret = media_create_pad_link(source, source_pad,
@@ -1216,6 +1230,8 @@ static int dewarp_subdev_probe(struct platform_device *pdev)
 
 	dw_dev->dewarp_task = NULL;
 	dw_dev->dw_process_done = 0;
+	dw_dev->in_width  =  DEWARP_DEFAULT_WIDTH;
+	dw_dev->in_height =  DEWARP_DEFAULT_HEIGHT;
 	create_process_dewarp_thread(dw_dev);
 
 	ret = dewarp_api_init();

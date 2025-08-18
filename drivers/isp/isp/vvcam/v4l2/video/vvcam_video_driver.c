@@ -241,7 +241,7 @@ next_sd_ep:
         sink = &vdev->entity;
         sink_pad = 0;
         v4l2_fwnode_put_link(&link);
-        pr_info("%s: linking %s source_pad %d flags %ld and %s sink_pad %d flags %ld\n",
+        pr_debug("%s: linking %s source_pad %d flags %ld and %s sink_pad %d flags %ld\n",
                 __func__, source->name, source_pad, source->pads[source_pad].flags,
                 sink->name, sink_pad, sink->pads[sink_pad].flags);
         ret = media_create_pad_link(source, source_pad, sink, sink_pad, MEDIA_LNK_FL_ENABLED);

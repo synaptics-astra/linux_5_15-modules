@@ -69,7 +69,10 @@ struct dewarp_subdev_dev {
 	uint32_t ctrl_pad;
 
 	unsigned long pde;
+
 	struct v4l2_format format;
+	uint32_t in_height;
+	uint32_t in_width;
 	struct DwpCtx *pDwpCtx;
 	struct dewarp_dbg dbg;
 	//struct work_struct dewarp_work;
